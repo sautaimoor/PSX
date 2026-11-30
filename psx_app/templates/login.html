@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PSX Smart Advisor - Sign in</title>
+<style>
+body{font-family:system-ui,Segoe UI,Roboto,sans-serif;background:#f4f6f9;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;color:#1d2433}
+form{background:#fff;padding:32px;border-radius:12px;box-shadow:0 2px 14px rgba(20,30,60,.1);width:340px}
+h1{font-size:20px;margin:0 0 6px} p{color:#5b6475;font-size:14px;margin:0 0 18px}
+input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #cdd3de;border-radius:8px;font-size:15px;margin-bottom:12px}
+button{width:100%;padding:11px;border:0;border-radius:8px;background:#1f6feb;color:#fff;font-size:15px;cursor:pointer}
+.err{color:#b42318;font-size:13px;margin-bottom:10px}
+</style></head><body>
+<form method="post">
+  <h1>PSX Smart Advisor</h1>
+  <p>{% if first_run %}First run: choose a password for this dashboard.{% else %}Sign in to continue.{% endif %}</p>
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  <input type="password" name="password" placeholder="Password" autofocus required>
+  <button>{% if first_run %}Set password{% else %}Sign in{% endif %}</button>
+</form></body></html>

@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PSX Smart Advisor & Autopilot Simulator</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#1d2433;--mut:#667085;--line:#e4e8ef;--blue:#1f6feb;--green:#067647;--red:#b42318;--amb:#b54708}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;margin-right:auto}
+main{max-width:1280px;margin:0 auto;padding:16px 20px 60px}
+select,input,button,textarea{font:inherit}
+select,input[type=text],input[type=number],input[type=password],input[type=url]{padding:7px 9px;border:1px solid #cdd3de;border-radius:7px;background:#fff}
+button{padding:7px 12px;border:1px solid #cdd3de;border-radius:7px;background:#fff;cursor:pointer}
+button.pri{background:var(--blue);border-color:var(--blue);color:#fff}button.dng{color:var(--red);border-color:#f1b8b2}
+button.sm{padding:3px 8px;font-size:12px}button:disabled{opacity:.5;cursor:default}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:#eef1f6;color:var(--mut)}
+.chip.ok{background:#dcfae6;color:var(--green)}.chip.warn{background:#fef0c7;color:var(--amb)}.chip.bad{background:#fee4e2;color:var(--red)}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:6px}
+@media(max-width:800px){.cards{grid-template-columns:repeat(2,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card .l{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.card .v{font-size:22px;font-weight:650;margin-top:4px}
+.card .s{font-size:12px;color:var(--mut);margin-top:2px}.pos{color:var(--green)}.neg{color:var(--red)}
+.sub{color:var(--mut);font-size:12.5px;margin:2px 2px 14px}
+nav{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;flex-wrap:wrap}
+nav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:10px 14px;color:var(--mut)}
+nav button.on{color:var(--blue);border-color:var(--blue);font-weight:600}
+.tab{display:none}.tab.on{display:block}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:#f8fafc;font-size:12px;color:var(--mut);font-weight:600}
+th:first-child,td:first-child,td.l,th.l{text-align:left}tr:last-child td{border-bottom:0}
+.wrap{overflow-x:auto;margin-bottom:18px}
+h2{font-size:15px;margin:18px 0 4px}h3{font-size:14px;margin:0 0 8px}
+.tiernote{color:var(--mut);font-size:12.5px;margin-bottom:8px}
+.v-b{padding:2px 8px;border-radius:6px;font-weight:600;font-size:12px;background:#eef1f6}
+.v-SB{background:#067647;color:#fff}.v-B{background:#dcfae6;color:var(--green)}.v-N{background:#eef1f6;color:#475467}
+.v-S{background:#fee4e2;color:var(--red)}.v-SS{background:#b42318;color:#fff}
+.tag{font-size:11px;padding:1px 6px;border-radius:5px;margin-left:5px}
+.tag.isl{background:#dcfae6;color:var(--green)}.tag.con{background:#eef1f6;color:#475467}.tag.unv{background:#fef0c7;color:var(--amb)}
+.tag.src{background:#fef0c7;color:var(--amb)}.tag.A{background:#e0eaff;color:#1849a9}.tag.M{background:#eef1f6;color:#475467}.tag.G{background:#fef0c7;color:var(--amb)}
+.macro{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.macro .card{padding:10px 12px}.macro .v{font-size:17px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mut)}
+label.f input,label.f select{color:var(--ink);font-size:14px}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+.chk{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:13px}
+.modal{position:fixed;inset:0;background:rgba(15,20,35,.4);display:none;align-items:center;justify-content:center;z-index:9}
+.modal.on{display:flex}.modal .box{background:#fff;border-radius:12px;padding:20px;width:360px}
+#toast{position:fixed;bottom:18px;right:18px;background:#1d2433;color:#fff;padding:10px 14px;border-radius:8px;display:none;max-width:420px;z-index:10}
+.mut{color:var(--mut)}.small{font-size:12px}footer{color:var(--mut);font-size:12px;margin-top:30px}
+.pill{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:#eef1f6;margin:2px 3px 2px 0}
+</style></head><body>
+<header>
+  <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
+  <span id="chipMarket" class="chip">market</span><span id="chipData" class="chip">data</span><span id="chipInv" class="chip">investing</span>
+  <select id="profileSel"></select><a href="/logout" class="small mut">Sign out</a>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><div class="l">Total Invested</div><div class="v" id="sInvested">-</div><div class="s" id="sInvestedS"></div></div>
+    <div class="card"><div class="l">Available Mock Cash</div><div class="v" id="sCash">-</div><div class="s" id="sCashS"></div></div>
+    <div class="card"><div class="l">Total Profit</div><div class="v pos" id="sProfit">-</div><div class="s" id="sProfitS"></div></div>
+    <div class="card"><div class="l">Total Loss</div><div class="v neg" id="sLoss">-</div><div class="s" id="sLossS"></div></div>
+  </div>
+  <div class="sub" id="scoreSub"></div>
+  <nav id="tabs">
+    <button data-t="opp" class="on">Opportunities</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
+    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="auto">Autopilot &amp; WAHA Settings</button><button data-t="url">URL Manager</button>
+  </nav>
+
+  <section class="tab on" id="t-opp">
+    <div class="macro" id="macro"></div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="islOnly"> Islamic (Shariah) only</label>
+      <input type="text" id="oppSearch" placeholder="Filter symbol / name">
+      <label class="chk"><input type="checkbox" id="showUnrated"> Show unrated</label>
+      <button id="btnRefreshU">Refresh market data</button><span class="mut small" id="uStatus"></span>
+    </div>
+    <div id="tiers"></div>
+  </section>
+
+  <section class="tab" id="t-prof">
+    <div class="grid2">
+      <div class="panel"><h3>New investor profile</h3>
+        <div class="form">
+          <label class="f">Name<input type="text" id="npName" placeholder="e.g. sub aggressive"></label>
+          <label class="f">Virtual budget (PKR)<input type="number" id="npBudget" value="1000000" min="1000"></label>
+          <label class="chk"><input type="checkbox" id="npShariah"> Shariah-only</label>
+          <button class="pri" id="btnCreate">Create profile</button>
+        </div></div>
+      <div class="panel"><h3>Mock purchasing desk (active profile)</h3>
+        <div class="form">
+          <label class="f">Symbol<input type="text" id="mdSym" list="symlist" placeholder="OGDC"></label>
+          <label class="f">Side<select id="mdSide"><option>BUY</option><option>SELL</option></select></label>
+          <label class="f">Shares<input type="number" id="mdQty" value="100" min="1"></label>
+          <button class="pri" id="btnOrder">Place mock order</button>
+        </div>
+        <div class="small mut" id="mdQuote" style="margin-top:6px"></div><datalist id="symlist"></datalist>
+      </div>
+    </div>
+    <div class="panel"><h3>Profiles</h3><div class="wrap" style="margin:0"><table id="profTable"></table></div></div>
+    <div class="grid2">
+      <div class="panel"><h3>Watchlist (autopilot watches these for STRONG BUY)</h3><div id="watchList"></div></div>
+      <div class="panel"><h3>Add custom company (Investing.com URL)</h3>
+        <div class="form">
+          <label class="f">PSX symbol<input type="text" id="ccSym" placeholder="OGDC"></label>
+          <label class="f" style="grid-column:span 2">Investing.com equity URL<input type="url" id="ccUrl" placeholder="https://www.investing.com/equities/oil---gas-dev-technical"></label>
+          <button id="btnCustom">Link &amp; watch</button>
+        </div></div>
+    </div>
+  </section>
+
+  <section class="tab" id="t-port">
+    <h2>Holdings</h2><div class="wrap"><table id="holdTable"></table></div>
+    <div class="row"><h2 style="margin:0">Trade history</h2>
+      <label class="chk"><input type="checkbox" id="allEpochs"> include before last reset</label>
+      <select id="srcFilter"><option value="">All sources</option><option>MANUAL</option><option>AUTOPILOT</option><option>GUARDRAIL</option></select>
+      <button id="btnSendWA">Send to WhatsApp now</button></div>
+    <div class="wrap"><table id="tradeTable"></table></div>
+    <h2>Activity log</h2><div class="wrap"><table id="evTable"></table></div>
+  </section>
+
+  <section class="tab" id="t-auto">
+    <div class="grid2">
+      <div class="panel"><h3>Autopilot &amp; guardrails <span class="mut small" id="apName"></span></h3>
+        <div class="form">
+          <label class="chk"><input type="checkbox" id="apOn"> Autopilot on</label>
+          <label class="f">Check every<select id="apInt"><option value="6">6 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="240">4 hours</option></select></label>
+          <label class="f">Max profit % (auto-sell)<input type="number" id="apMaxP" step="0.5" min="0.5"></label>
+          <label class="f">Max loss % (auto-sell)<input type="number" id="apMaxL" step="0.5" min="0.5" max="99"></label>
+          <label class="f">Max allocation per stock %<input type="number" id="apAlloc" step="1" min="1" max="100"></label>
+          <label class="chk"><input type="checkbox" id="apHours"> PSX market hours only</label>
+          <label class="chk"><input type="checkbox" id="apWA"> WhatsApp each cycle</label>
+          <label class="chk"><input type="checkbox" id="apManage"> Autopilot may sell my manual buys</label>
+          <button class="pri" id="btnApSave">Save</button><button id="btnApRun">Run a cycle now</button>
+        </div>
+        <div class="small mut" id="apInfo" style="margin-top:8px"></div>
+        <div class="small mut" style="margin-top:6px">Order of authority: guardrails &rarr; autopilot signals &rarr; manual. Paused profiles don't run automated actions; manual orders still work. Autopilot only <b>buys</b> on a fresh Investing.com STRONG BUY; locally computed verdicts can only trigger sells.</div>
+      </div>
+      <div class="panel"><h3>Auto-buy: let the app pick stocks <span class="small mut" id="scName"></span></h3>
+        <div class="small mut">Set a spending limit. The scanner checks every discovered stock, ranks them, and buys the best set-ups within that limit. Autopilot then manages them (max profit / max loss rules and STRONG SELL exits). It only buys stocks with a fresh Investing.com STRONG BUY. Ranking favours broad moving-average agreement, a healthy RSI, positive MACD and momentum, and room to move. It is a rule-based ranking, not a prediction, and cannot promise profit. Simulated money only.</div>
+        <div class="form" style="margin-top:8px">
+          <label class="f">Spending limit (PKR)<input type="number" id="scBudget" min="0" step="1000" placeholder="e.g. 500000"></label>
+          <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5"></label>
+          <label class="f">Risk allowed<select id="scRisk"><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
+          <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
+          <label class="chk"><input type="checkbox" id="scOn"> Auto-buy on</label>
+          <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button>
+        </div>
+        <div class="small" id="scInfo" style="margin-top:8px"></div>
+        <div class="wrap" style="margin:8px 0 0"><table id="scTable"></table></div>
+      </div>
+      <div class="panel"><h3>WAHA (WhatsApp)</h3>
+        <div class="form">
+          <label class="f">WAHA URL<input type="text" id="wUrl" placeholder="http://localhost:3000"></label>
+          <label class="f">Session name<input type="text" id="wSess"></label>
+          <label class="f">API key (optional)<input type="password" id="wKey"></label>
+          <label class="f">Your WhatsApp number<input type="text" id="wNum" placeholder="923001234567"></label>
+          <button class="pri" id="btnWSave">Save</button><button id="btnWTest">Send test</button>
+        </div>
+        <h3 style="margin-top:16px">Send to a WhatsApp group</h3>
+        <div class="small mut">The WhatsApp account connected to WAHA must be a member of the group. A link alone cannot send messages; the app needs the group's id, which it finds for you.</div>
+        <div class="form" style="margin-top:8px">
+          <label class="f" style="min-width:340px">Group invite link<input type="text" id="gLink" placeholder="https://chat.whatsapp.com/..."></label>
+          <button class="pri" id="btnGFind">Find group</button><button id="btnGList">Load my groups</button>
+        </div>
+        <div id="gResult" class="small" style="margin-top:8px"></div>
+        <div class="small" style="margin-top:8px">Sending to: <b id="gCurrent">no group</b> <button class="sm dng" id="btnGClear" style="display:none">Remove group</button>
+          <span class="mut">&nbsp;Messages go to your number and the group if both are set. Clear the number above to send only to the group.</span></div>
+        <div class="small mut" style="margin-top:8px">Long-term review message every <span id="revDays">180</span> days is sent automatically for profiles with WhatsApp on.</div>
+      </div>
+      <div class="panel"><h3>Risk tiers &amp; trading costs</h3>
+        <div class="form">
+          <label class="f">Low volatility below (% daily)<input type="number" id="sLow" step="0.1"></label>
+          <label class="f">High risk from (% daily)<input type="number" id="sHigh" step="0.1"></label>
+          <label class="f">Commission per side (bps)<input type="number" id="sFee" step="1"></label>
+          <label class="f">Re-buy cooldown (days)<input type="number" id="sCool" step="1"></label>
+          <label class="f">Universe<select id="sUni"><option value="indices">Index constituents</option><option value="all">Whole market watch</option></select></label>
+          <button class="pri" id="btnSSave">Save</button>
+        </div></div>
+      <div class="panel"><h3>Data health</h3><div id="health" class="small"></div></div>
+    </div>
+    <div class="panel small">Wrong or missing Investing.com page for a stock? Fix it in the <a href="#" onclick="document.querySelector('[data-t=url]').click();return false">URL Manager</a>.</div>
+  </section>
+
+  <section class="tab" id="t-url">
+    <div class="panel"><h3>Data source URLs</h3>
+      <div class="small mut">Every address the app reads. If one stops working (the site changed), edit it here and press Test. Placeholders such as <code>{code}</code>, <code>{slug}</code>, <code>{date}</code>, <code>{symbol}</code> must stay in the URL. Only dps.psx.com.pk and investing.com (https) are accepted.</div>
+      <div class="row"><button class="pri" id="btnTestAll">Test all</button><span class="small mut" id="testAllMsg"></span></div>
+      <div class="wrap" style="margin:0"><table id="urlTable"></table></div></div>
+    <div class="panel"><h3>Investing.com page for each stock</h3>
+      <div class="small mut">PSX symbols are matched to Investing.com pages automatically (name + price) and confirmed against the ticker on the page. Anything missing or wrong can be pasted here, e.g. <code>https://www.investing.com/equities/oil---gas-dev-technical</code>.</div>
+      <div class="row"><input type="text" id="mapQ" placeholder="Search symbol / name"><select id="mapF"><option value="all">All companies</option><option value="attention">Held / watched and not verified</option><option value="missing">Missing</option><option value="unverified">Unverified</option><option value="manual">Set manually</option></select>
+        <button id="btnAutofill">Auto-match all index companies</button><span class="small mut" id="mapMsg"></span></div>
+      <div class="wrap" style="margin:0"><table id="mapTable"></table></div></div>
+  </section>
+  <footer>Simulated trading with virtual money. Verdicts are technical indicators, not investment advice. Investing.com data may be delayed.</footer>
+</main>
+
+<div class="modal" id="buyModal"><div class="box">
+  <h3 id="bmTitle"></h3><div class="small mut" id="bmInfo"></div>
+  <label class="f" style="margin:12px 0">Shares<input type="number" id="bmQty" min="1" value="100"></label>
+  <div id="bmCost" class="small" style="margin-bottom:12px"></div>
+  <div class="row"><button class="pri" id="bmOk">Buy</button><button id="bmCancel">Cancel</button></div>
+</div></div>
+<div id="toast"></div>
+
+<script>
+const CSRF="{{ csrf }}";
+const S={profiles:[],pid:null,opp:null,pf:null,settings:null};
+const $=id=>document.getElementById(id);
+const fmt=(x,d=2)=>x==null?'-':Number(x).toLocaleString('en-PK',{minimumFractionDigits:d,maximumFractionDigits:d});
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,body){
+  const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':CSRF},body:JSON.stringify(body)};
+  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
+  if(r.status===401){location='/login';throw new Error('signed out')}
+  if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j;
+}
+function toast(m,bad){const t=$('toast');t.textContent=m;t.style.background=bad?'#b42318':'#1d2433';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5500)}
+async function act(fn,ok){try{const r=await fn();if(ok)toast(ok);return r}catch(e){toast(e.message,true)}}
+const vcls=v=>({'STRONG BUY':'v-SB','BUY':'v-B','NEUTRAL':'v-N','SELL':'v-S','STRONG SELL':'v-SS'}[v]||'v-N');
+const verdict=(v,src)=>v?`<span class="v-b ${vcls(v)}">${v}</span>${src&&src!=='investing'&&src!=='demo'?'<span class="tag src" title="Computed from PSX prices, not Investing.com">computed</span>':''}${src==='demo'?'<span class="tag src">demo</span>':''}`:'<span class="mut">-</span>';
+const shTag=s=>s==='Islamic'?'<span class="tag isl">Islamic</span>':s==='Conventional'?'<span class="tag con">Conventional</span>':'<span class="tag unv" title="KMI list not loaded">Unverified</span>';
+const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,d)}</span>`;
+
+// ---------- tabs ----------
+$('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
+  document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
+  if(t==='port')loadPortfolio();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='prof')renderProfiles()};
+
+// ---------- profiles / scorecard ----------
+async function loadProfiles(){
+  S.profiles=(await api('/api/profiles')).profiles;
+  const sel=$('profileSel');const keep=S.pid;
+  sel.innerHTML=S.profiles.map(p=>`<option value="${p.id}">${esc(p.name)}${p.paused?' (paused)':''}</option>`).join('')||'<option value="">No profiles yet</option>';
+  S.pid=S.profiles.find(p=>p.id==keep)?keep:(S.profiles[0]?.id||null);sel.value=S.pid||'';
+  renderProfiles();await loadScore();
+}
+$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto()};
+async function loadScore(){
+  if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Mock Purchasing</a> and create one (name + starting cash) to see these figures.';return}
+  const pf=S.pf=await api('/api/portfolio/'+S.pid),c=pf.scorecard;
+  $('sInvested').textContent='PKR '+fmt(c.total_invested);$('sInvestedS').textContent=`Market value PKR ${fmt(c.market_value)}`;
+  $('sCash').textContent='PKR '+fmt(c.available_cash);$('sCashS').textContent=`Started with PKR ${fmt(c.start_cash)}`;
+  $('sProfit').textContent='+PKR '+fmt(c.total_profit);$('sProfitS').textContent=`+${fmt(c.total_profit_pct)}% on winning positions`;
+  $('sLoss').textContent='-PKR '+fmt(c.total_loss);$('sLossS').textContent=`-${fmt(c.total_loss_pct)}% on losing positions`;
+  $('scoreSub').innerHTML=`Equity PKR ${fmt(c.equity)} &middot; Overall ${pl(c.overall_pl)} (${fmt(c.overall_pl_pct)}%) &middot; Realized ${pl(c.realized)} &middot; Fees paid PKR ${fmt(c.fees)}`;
+}
+function renderProfiles(){
+  const rows=S.profiles.map(p=>`<tr><td class="l"><b>${esc(p.name)}</b>${p.shariah_only?'<span class="tag isl">Shariah-only</span>':''}${p.paused?'<span class="tag unv">paused</span>':''}</td>
+    <td>${fmt(p.start_cash)}</td><td>${fmt(p.cash)}</td><td>${p.autopilot_on?'On / '+p.interval_min+'m':'Off'}</td>
+    <td><button class="sm" onclick="selectProfile(${p.id})">Select</button>
+    <button class="sm" onclick="pauseP(${p.id},${p.paused?0:1})">${p.paused?'Resume':'Pause'}</button>
+    <button class="sm dng" onclick="resetP(${p.id})">Reset</button></td></tr>`).join('');
+  $('profTable').innerHTML=`<tr><th class="l">Profile</th><th>Start (PKR)</th><th>Cash (PKR)</th><th>Autopilot</th><th></th></tr>`+(rows||'<tr><td colspan=5 class="l mut">Create a profile to begin.</td></tr>');
+  const p=S.profiles.find(x=>x.id==S.pid);
+  $('watchList').innerHTML=p?(p.watchlist.map(s=>`<span class="pill">${s} <a href="#" onclick="unwatch('${s}');return false">&times;</a></span>`).join('')||'<span class="mut">Nothing watched yet. Use "Watch" in Opportunities.</span>'):'';
+}
+window.selectProfile=id=>{$('profileSel').value=id;$('profileSel').onchange({target:{value:id}})};
+window.pauseP=async(id,p)=>{await act(()=>api(`/api/profiles/${id}/${p?'pause':'resume'}`,{}),p?'Paused':'Resumed');loadProfiles()};
+window.resetP=async id=>{if(!confirm('Reset this profile to its starting capital? Open positions are cleared (trade history is kept).'))return;await act(()=>api(`/api/profiles/${id}/reset`,{}),'Profile reset');loadProfiles()};
+window.unwatch=async s=>{await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:false}));loadProfiles()};
+$('btnCreate').onclick=async()=>{const r=await act(()=>api('/api/profiles',{name:$('npName').value,budget:+$('npBudget').value,shariah_only:$('npShariah').checked}),'Profile created');if(r){S.pid=r.id;$('npName').value='';await loadProfiles()}};
+$('btnOrder').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);
+  const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:$('mdSym').value.trim().toUpperCase(),side:$('mdSide').value,shares:+$('mdQty').value}));
+  if(r){toast(`${r.trade.side} ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio()}};
+$('mdSym').oninput=()=>{const c=(S.opp?.companies||[]).find(x=>x.symbol===$('mdSym').value.trim().toUpperCase());$('mdQuote').textContent=c?`${c.name||''} - PKR ${fmt(c.price)} (${c.change_pct==null?'-':fmt(c.change_pct)}%) - ${c.verdict||'no verdict'}`:''};
+$('btnCustom').onclick=async()=>{const r=await act(()=>api('/api/companies/custom',{symbol:$('ccSym').value,url:$('ccUrl').value,profile_id:S.pid}));
+  if(r){toast(r.warning?('Linked, but: '+r.warning):('Linked. Verdict: '+(r.signal?.verdict||'n/a')),!!r.warning);loadProfiles();loadOpp()}};
+
+// ---------- opportunities ----------
+async function loadOpp(){
+  S.opp=await api('/api/opportunities?islamic='+($('islOnly').checked?1:0));renderOpp();
+  $('symlist').innerHTML=S.opp.companies.map(c=>`<option value="${c.symbol}">${esc(c.name||'')}</option>`).join('');
+}
+function renderOpp(){
+  const o=S.opp;if(!o)return;
+  $('macro').innerHTML=o.macro.map(m=>`<div class="card"><div class="l">${m.label}</div><div class="v">${m.last==null?`<span class="mut" title="${esc(m.error||'Waiting for the first fetch from Investing.com')}">-</span>`:fmt(m.last)}</div>
+    ${m.last!=null&&m.stale?`<div class="small mut">as of ${esc((m.asof||'').slice(5,16).replace('T',' '))}</div>`:''}${m.last==null&&m.error?`<div class="small neg" style="white-space:normal">${esc(m.error)}</div>`:''}
+    <div class="s">${m.change_pct==null?'':pl(m.change_pct)+'% &middot; '}${m.psx_url?`<a href="${m.psx_url}" target="_blank" rel="noopener">PSX</a> `:''}${m.investing_url?`<a href="${m.investing_url}" target="_blank" rel="noopener">Investing</a>`:''}</div></div>`).join('');
+  const q=$('oppSearch').value.trim().toLowerCase(),un=$('showUnrated').checked;
+  const defs=[['SAFE','Safe Saving (low risk)','Dividend-paying blue chips (KSE-30 / PSX Div 20) with low daily volatility - steadier, income-oriented.'],
+    ['MEDIUM','Medium / Neutral (50% risk - 50% safe)','Established companies with moderate swings and balanced growth/dividend potential.'],
+    ['HIGH','High risk (huge profit or huge loss)','High-volatility stocks capable of sharp gains - or steep losses. Size positions accordingly.']];
+  if(un)defs.push(['UNRATED','Unrated','Not enough price history yet to measure volatility.']);
+  let html='';
+  if(!o.companies.length)html='<div class="panel">No companies yet. '+(o.status.running?'Discovery is running: '+esc(o.status.message||''):'Click "Refresh market data" (needs access to dps.psx.com.pk).')+'</div>';
+  for(const [k,t,n] of defs){
+    const list=o.companies.filter(c=>c.tier===k&&(!q||c.symbol.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q)));
+    if(!list.length&&k==='UNRATED')continue;
+    html+=`<h2>${t} <span class="mut small">(${list.length})</span></h2><div class="tiernote">${n}</div><div class="wrap"><table>
+      <tr><th class="l">Company</th><th>Price (PKR)</th><th>Chg %</th><th>Volatility %</th><th>Verdict</th><th>RSI(14)</th><th>MACD</th><th>MA buy/sell</th><th></th></tr>`+
+      list.map(c=>`<tr><td class="l">${c.investing_url?`<a href="${c.investing_url}" target="_blank" rel="noopener" title="Open on Investing.com"><b>${c.symbol}</b></a>`:`<b>${c.symbol}</b> <a href="#" class="small" title="No Investing.com page yet. Click to find or add it." onclick="goMap('${c.symbol}');return false">find page</a>`}${shTag(c.shariah)}<div class="mut small">${esc(c.name||'')}</div></td>
+      <td>${fmt(c.price)}</td><td>${c.change_pct==null?'-':pl(c.change_pct)}</td><td>${c.volatility==null?'-':fmt(c.volatility)}</td>
+      <td>${verdict(c.verdict,c.signal_source)}</td><td>${c.rsi==null?'-':fmt(c.rsi,1)}</td><td>${c.macd==null?'-':fmt(c.macd)}</td>
+      <td>${c.rsi==null&&!c.ma_buy&&!c.ma_sell?'-':`<span class="pos">${c.ma_buy||0}</span> / <span class="neg">${c.ma_sell||0}</span>`}</td>
+      <td><button class="sm pri" onclick="openBuy('${c.symbol}')">Buy</button> <button class="sm" onclick="watchSym('${c.symbol}')">Watch</button> <button class="sm" title="Fetch Investing.com verdict now" onclick="refSig('${c.symbol}',this)">&#8635;</button></td></tr>`).join('')+'</table></div>';
+  }
+  $('tiers').innerHTML=html;
+  $('uStatus').textContent=o.status.running?('Working: '+(o.status.message||'')):(o.status.message||'');
+  if(o.companies.length&&!o.kmiall_loaded)$('uStatus').textContent+=' - KMI All-Shares list not loaded; non-KMI-30 stocks show "Unverified".';
+}
+['islOnly','oppSearch','showUnrated'].forEach(i=>$(i).addEventListener(i==='islOnly'?'change':'input',()=>i==='islOnly'?loadOpp():renderOpp()));
+$('btnRefreshU').onclick=async()=>{const r=await act(()=>api('/api/universe/refresh',{}));if(r)toast(r.started?'Discovery started - this takes a few minutes the first time':r.message)};
+window.watchSym=async s=>{if(!S.pid)return toast('Create a profile first',true);await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:true}),s+' added to watchlist');loadProfiles()};
+window.refSig=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/signal/refresh',{symbol:s}));b.disabled=false;
+  if(r){toast(r.signal.note?r.signal.note:`${s}: ${r.signal.verdict} (${r.signal.source})`,!!r.signal.note);loadOpp()}};
+let buySym=null;
+window.openBuy=s=>{if(!S.pid)return toast('Create a profile first',true);buySym=s;const c=S.opp.companies.find(x=>x.symbol===s);
+  $('bmTitle').textContent='Buy '+s;$('bmInfo').textContent=`${c.name||''} - PKR ${fmt(c.price)} - ${c.verdict||'no verdict'}`;
+  $('bmQty').value=Math.max(1,Math.floor(50000/c.price));calcCost();$('buyModal').classList.add('on')};
+function calcCost(){const c=S.opp.companies.find(x=>x.symbol===buySym),q=+$('bmQty').value||0,fee=(S.settings?.fee_bps??15)/10000;
+  $('bmCost').textContent=`Estimated cost PKR ${fmt(q*c.price*(1+fee))} (incl. ~${fmt(q*c.price*fee)} fees)`}
+$('bmQty').oninput=calcCost;$('bmCancel').onclick=()=>$('buyModal').classList.remove('on');
+$('bmOk').onclick=async()=>{const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:buySym,side:'BUY',shares:+$('bmQty').value}));
+  if(r){$('buyModal').classList.remove('on');toast(`Bought ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio()}};
+
+// ---------- portfolio ----------
+async function loadPortfolio(){
+  if(!S.pid){$('holdTable').innerHTML='';return}
+  await loadScore();const pf=S.pf;
+  $('holdTable').innerHTML=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th><th></th></tr>`+
+   (pf.holdings.map(h=>`<tr><td class="l"><b>${h.symbol}</b>${h.manual_lock?'<span class="tag M" title="Bought manually - autopilot will not sell on signals">manual</span>':'<span class="tag A">auto</span>'}<div class="mut small">${esc(h.name||'')}</div></td>
+   <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
+   <td>${h.rsi==null?'-':fmt(h.rsi,1)}</td><td>${h.ma_buy??0} / ${h.ma_sell??0}</td><td>${verdict(h.verdict,h.signal_source)}</td>
+   <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button></td></tr>`).join('')||'<tr><td colspan=11 class="l mut">No open positions.</td></tr>');
+  const t=await api(`/api/trades/${S.pid}?all=${$('allEpochs').checked?1:0}`),f=$('srcFilter').value;
+  $('tradeTable').innerHTML=`<tr><th class="l">Time (PKT)</th><th class="l">Stock</th><th>Side</th><th>Shares</th><th>Price</th><th>Fee</th><th>Realized P/L</th><th class="l">Source</th><th class="l">Reason</th></tr>`+
+   (t.trades.filter(x=>!f||x.source===f).map(x=>`<tr><td class="l">${x.ts.replace('T',' ').slice(0,16)}</td><td class="l"><b>${x.symbol}</b></td><td>${x.side}</td><td>${fmt(x.shares,0)}</td><td>${fmt(x.price)}</td><td>${fmt(x.fee)}</td>
+   <td>${x.side==='SELL'?pl(x.realized):'-'}</td><td class="l"><span class="tag ${x.source==='MANUAL'?'M':x.source==='AUTOPILOT'?'A':'G'}">${x.source}</span></td><td class="l mut small">${esc(x.reason||'')}</td></tr>`).join('')||'<tr><td colspan=9 class="l mut">No trades yet.</td></tr>');
+  $('evTable').innerHTML=(t.events.map(e=>`<tr><td class="l small mut">${e.ts.replace('T',' ').slice(0,16)}</td><td class="l small">${e.kind}</td><td class="l small">${esc(e.message)}</td></tr>`).join('')||'<tr><td class="l mut">Nothing yet.</td></tr>');
+}
+window.sellH=async(s,n,all)=>{let q=n;if(!all){q=parseInt(prompt(`Shares of ${s} to sell (you hold ${n}):`,Math.floor(n/2)));if(!q)return}
+  const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:s,side:'SELL',shares:q}));if(r){toast(`Sold ${r.trade.shares} ${s} @ ${fmt(r.trade.price)} (realized ${fmt(r.trade.realized)})`);loadProfiles();loadPortfolio()}};
+$('allEpochs').onchange=$('srcFilter').onchange=loadPortfolio;
+$('btnSendWA').onclick=()=>S.pid&&act(()=>api('/api/whatsapp/send',{profile_id:S.pid}),'Sent to WhatsApp');
+
+// ---------- autopilot & settings ----------
+async function loadAuto(){
+  const [st,se]=await Promise.all([api('/api/settings'),api('/api/status')]);
+  S.settings=st.settings;const s=st.settings;
+  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;$('wNum').value=s.waha_number;showGroup(s);
+  $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
+  const p=S.profiles.find(x=>x.id==S.pid);$('apName').textContent=p?'- '+p.name:'';
+  if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
+    $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;
+    $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
+  loadScan();
+  const u=se.universe||{};
+  $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
+    `Discovery: ${esc(u.message||'not run yet')}${u.finished?' (finished '+u.finished.slice(0,16).replace('T',' ')+')':''}`,
+    `Last quote refresh: ${se.last_quotes?se.last_quotes.slice(0,16).replace('T',' '):'never'}`,
+    `Investing.com: ${se.investing_blocked_until?`<b class="neg">blocked until ${se.investing_blocked_until.slice(11,16)} (${esc(se.investing_block_reason)}) - using computed fallback</b>`:(se.investing_last_ok?'last OK '+se.investing_last_ok.slice(0,16).replace('T',' '):'not contacted yet')}`,
+    se.demo?'<b class="neg">DEMO MODE - synthetic data</b>':''].filter(Boolean).map(x=>`<div style="margin:3px 0">${x}</div>`).join('');
+}
+$('btnApSave').onclick=async()=>{if(!S.pid)return;await act(()=>api(`/api/profiles/${S.pid}/update`,{autopilot_on:$('apOn').checked?1:0,interval_min:+$('apInt').value,
+  max_profit_pct:+$('apMaxP').value,max_loss_pct:+$('apMaxL').value,max_alloc_pct:+$('apAlloc').value,market_hours_only:$('apHours').checked?1:0,
+  whatsapp_on:$('apWA').checked?1:0,manage_manual:$('apManage').checked?1:0}),'Saved');await loadProfiles();loadAuto()};
+$('btnApRun').onclick=async()=>{if(!S.pid)return;$('btnApRun').disabled=true;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));$('btnApRun').disabled=false;
+  if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle done - no trades')+(r.notes?.length?' ['+r.notes[0]+']':''));loadProfiles();loadPortfolio()}};
+$('btnWSave').onclick=()=>act(()=>api('/api/settings',{waha_url:$('wUrl').value.trim(),waha_session:$('wSess').value.trim(),waha_api_key:$('wKey').value,waha_number:$('wNum').value.trim()}),'WAHA settings saved').then(loadAuto);
+function showGroup(s){$('gCurrent').textContent=s.waha_group_id?(s.waha_group_name||s.waha_group_id):'no group';$('btnGClear').style.display=s.waha_group_id?'':'none'}
+function groupChoices(gs){return gs.map(g=>`<div style="margin:3px 0">${esc(g.name||'(no name)')} <span class="mut">${esc(g.id)}</span> <button class="sm pri" onclick="pickGroup('${esc(g.id)}','${esc((g.name||'').replace(/'/g,''))}')">Use this group</button></div>`).join('')}
+window.pickGroup=async(id,name)=>{const r=await act(()=>api('/api/whatsapp/group/save',{id,name}),'Group saved - press Send test to confirm');if(r){$('gResult').innerHTML='';loadAuto()}};
+$('btnGFind').onclick=async()=>{const link=$('gLink').value.trim();if(!link)return toast('Paste the group invite link first',true);
+  const r=await act(()=>api('/api/whatsapp/group/resolve',{link}));if(!r)return;
+  if(r.id&&r.member!==false){$('gResult').innerHTML=`Found <b>${esc(r.name||'the group')}</b>. ${groupChoices([{id:r.id,name:r.name}])}`}
+  else if(r.id){$('gResult').innerHTML=`Found <b>${esc(r.name||'the group')}</b>, but the WhatsApp account connected to WAHA is not a member yet. Join with that account (or press below), then press Find group again.<br><button class="sm pri" id="btnGJoin">Join this group with the WAHA account</button>`;$('btnGJoin').onclick=async()=>{const j=await act(()=>api('/api/whatsapp/group/join',{link}),'Joined');if(j)$('btnGFind').click()}}
+  else{$('gResult').innerHTML=`Could not identify the group automatically${r.name?' ('+esc(r.name)+')':''}. ${r.error?'<span class="neg">'+esc(r.error)+'</span><br>':''}${r.groups.length?'Pick it from the groups this account is in:'+groupChoices(r.groups):'The WAHA account is not in any group yet. Join with it, then try again.'}<br><button class="sm pri" id="btnGJoin">Join this group with the WAHA account</button>`;
+    $('btnGJoin').onclick=async()=>{const j=await act(()=>api('/api/whatsapp/group/join',{link}),'Joined');if(j)pickGroup(j.id,r.name||'')}}};
+$('btnGList').onclick=async()=>{const r=await act(()=>api('/api/whatsapp/groups'));if(r)$('gResult').innerHTML=r.groups.length?groupChoices(r.groups):'No groups found for this WhatsApp account.'};
+$('btnGClear').onclick=async()=>{await act(()=>api('/api/whatsapp/group/save',{id:''}),'Group removed');loadAuto()};
+$('btnWTest').onclick=()=>act(()=>api('/api/whatsapp/test',{}),'Test message sent');
+$('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
+
+// ---------- auto-buy scanner ----------
+async function loadScan(){
+  if(!S.pid){$('scInfo').textContent='Create a profile first.';return}
+  const r=await api('/api/scan/'+S.pid);const c=r.config;S.scan=r;
+  $('scName').textContent=S.profiles.find(x=>x.id==S.pid)?.name?'- '+S.profiles.find(x=>x.id==S.pid).name:'';
+  if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
+  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scOn').checked=!!c.on;
+  const l=r.last;
+  $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
+    (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Investing verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}</td></tr>`).join(''):'';
+  clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
+}
+function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,on:$('scOn').checked}}
+$('btnScSave').onclick=async()=>{const r=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()),$('scOn').checked?'Saved. Auto-buy is on and autopilot is switched on':'Saved');if(r){await loadProfiles();loadScan()}};
+$('btnScRun').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);
+  if(!confirm('Scan all stocks now and buy the best set-ups with simulated money, within your spending limit?'))return;
+  const s=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()));if(!s)return;
+  const r=await act(()=>api(`/api/scan/${S.pid}/run`,{}));if(r){toast(r.started?'Scanning...':'A scan is already running');loadScan()}};
+
+// ---------- URL manager ----------
+window.goMap=s=>{document.querySelector('[data-t=url]').click();$('mapQ').value=s;$('mapF').value='all';loadMap()};
+async function loadUrls(){
+  const r=await api('/api/urls');let g='';
+  $('urlTable').innerHTML='<tr><th class="l">Purpose</th><th class="l">URL</th><th>Status</th><th></th></tr>'+r.urls.map(u=>{
+    const c=u.check,st=c?`<span class="tag ${c.ok?'isl':'unv'}" title="${esc(c.detail)}">${c.ok?'OK':'FAIL'}</span><div class="mut small" style="max-width:260px;white-space:normal">${esc(c.detail)}<br>${(c.ts||'').slice(11,16)} &middot; ${c.ms} ms</div>`:'<span class="mut small">not tested</span>';
+    const head=u.group!==g?`<tr><td colspan="4" class="l" style="background:#f8fafc"><b>${esc(u.group)}</b></td></tr>`:'';g=u.group;
+    return head+`<tr><td class="l"><b>${esc(u.label)}</b><div class="mut small" style="max-width:240px;white-space:normal">${esc(u.used)}</div></td>
+      <td class="l"><input type="text" id="u-${u.id}" value="${esc(u.url)}" style="width:430px;max-width:100%"> ${u.overridden?'<span class="tag unv">edited</span>':''}</td>
+      <td style="text-align:left">${st}</td>
+      <td><button class="sm" onclick="testUrl('${u.id}',this)">Test</button> <button class="sm pri" onclick="saveUrl('${u.id}')">Save</button> ${u.overridden?`<button class="sm" onclick="resetUrl('${u.id}')">Reset</button>`:''}</td></tr>`}).join('');
+}
+window.saveUrl=async id=>{const r=await act(()=>api('/api/urls',{id,url:$('u-'+id).value}),'URL saved - press Test to confirm');if(r)loadUrls()};
+window.resetUrl=async id=>{await act(()=>api('/api/urls/reset',{id}),'Back to default');loadUrls()};
+window.testUrl=async(id,btn)=>{if(btn)btn.disabled=true;const r=await act(()=>api('/api/urls/test',{id}));if(btn)btn.disabled=false;if(r){toast((r.ok?'OK: ':'FAILED: ')+r.detail,!r.ok);loadUrls()}};
+$('btnTestAll').onclick=async()=>{const ids=(await api('/api/urls')).urls.map(u=>u.id);$('btnTestAll').disabled=true;
+  for(let i=0;i<ids.length;i++){$('testAllMsg').textContent=`Testing ${i+1}/${ids.length}... (Investing.com requests are spaced out on purpose)`;try{await api('/api/urls/test',{id:ids[i]})}catch(e){}}
+  $('testAllMsg').textContent='Done.';$('btnTestAll').disabled=false;loadUrls()};
+async function loadMap(){
+  const r=await api('/api/symbolmap?q='+encodeURIComponent($('mapQ').value)+'&filter='+$('mapF').value);
+  $('mapMsg').textContent=`${r.total} shown - ${r.mapped} mapped, ${r.verified} verified`;
+  $('mapTable').innerHTML='<tr><th class="l">Symbol</th><th class="l">Company</th><th>Price</th><th class="l">Investing.com page</th><th>Status</th><th class="l">Set / change (paste URL)</th><th></th></tr>'+
+   (r.map.map(m=>`<tr><td class="l"><b>${m.symbol}</b>${m.held?'<span class="tag A">held/watched</span>':''}</td><td class="l small">${esc(m.name||'')}</td><td>${fmt(m.price)}</td>
+   <td class="l">${m.slug?`<a target="_blank" rel="noopener" href="${esc(m.url)}">${esc(m.slug)}</a>`:'<span class="mut">not mapped</span>'}</td>
+   <td>${m.verified?'<span class="tag isl">verified</span>':m.slug?'<span class="tag unv">unverified</span>':'<span class="tag con">missing</span>'}${m.manual?'<span class="tag M">manual</span>':''}</td>
+   <td class="l"><input type="text" id="mp-${m.symbol}" placeholder="https://www.investing.com/equities/..." style="width:300px"></td>
+   <td><button class="sm pri" onclick="saveMap('${m.symbol}')">Save</button> <button class="sm" onclick="findMap('${m.symbol}',this)">Find</button> <button class="sm" onclick="testMap('${m.symbol}',this)">Test</button>${m.slug?` <button class="sm dng" onclick="clearMap('${m.symbol}')">Clear</button>`:''}</td></tr>`).join('')||'<tr><td colspan=7 class="l mut">Nothing matches. Run discovery first if the list is empty.</td></tr>');
+}
+$('mapQ').oninput=()=>{clearTimeout($('mapQ')._h);$('mapQ')._h=setTimeout(loadMap,300)};$('mapF').onchange=loadMap;
+window.saveMap=async s=>{const v=$('mp-'+s).value.trim();if(!v)return toast('Paste an Investing.com equity URL first',true);await act(()=>api('/api/symbolmap',{symbol:s,url:v}),'Saved - press Test to confirm');loadMap()};
+window.testMap=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/symbolmap/test',{symbol:s}));b.disabled=false;if(r){toast(`${s}: ${r.message}${r.ok?' Verdict '+r.verdict:''}`,!r.ok);loadMap()}};
+window.findMap=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/symbolmap/suggest?symbol='+encodeURIComponent(s)));b.disabled=false;if(!r)return;
+  const old=document.getElementById('sg-'+s);if(old){old.remove();return}
+  const tr=b.closest('tr'),row=document.createElement('tr');row.id='sg-'+s;
+  row.innerHTML=`<td colspan="7" class="l" style="background:#f8fafc"><b>Closest Investing.com pages for ${esc(s)}</b> <span class="mut small">(${esc(r.name)}${r.price?', PSX price '+fmt(r.price):''})</span>
+   ${r.candidates.map(c=>`<div style="margin:4px 0"><span class="tag ${c.score>=80?'isl':'unv'}">${c.score}% match</span> <a target="_blank" rel="noopener" href="${esc(c.page_url)}">${esc(c.name)}</a> <span class="mut small">${esc(c.slug)}${c.price?' &middot; last '+fmt(c.price):''}</span> <button class="sm pri" onclick="useCand('${s}','${esc(c.slug)}')">Use this</button></div>`).join('')||'<div class="mut">No candidates. Press Refresh lists, or paste the URL yourself.</div>'}
+   <button class="sm" onclick="refreshLists('${s}')">Refresh lists from Investing.com</button></td>`;tr.after(row)};
+window.useCand=async(s,slug)=>{await act(()=>api('/api/symbolmap',{symbol:s,url:slug}),'Saved - press Test to confirm');loadMap()};
+window.refreshLists=async s=>{const r=await act(()=>api('/api/symbolmap/suggest?symbol='+encodeURIComponent(s)+'&refresh=1'));if(r){toast('Lists refreshed');document.getElementById('sg-'+s)?.remove();loadMap()}};
+window.clearMap=async s=>{await act(()=>api('/api/symbolmap/clear',{symbol:s}),'Cleared - it will be matched again automatically');loadMap()};
+$('btnAutofill').onclick=async()=>{$('btnAutofill').disabled=true;const r=await act(()=>api('/api/symbolmap/autofill',{}));$('btnAutofill').disabled=false;
+  if(r){toast(r.ok?`Matched ${r.mapped}; ${r.unmatched_count} need a manual URL`:r.message,!r.ok);loadMap()}};
+
+// ---------- header chips + boot ----------
+async function chips(){try{const s=await api('/api/status');
+  $('chipMarket').textContent=s.market_open?'Market open':'Market closed';$('chipMarket').className='chip '+(s.market_open?'ok':'');
+  const u=s.universe||{};$('chipData').textContent=u.running?'Discovering…':(s.companies+' companies');$('chipData').className='chip '+(u.running?'warn':s.companies?'ok':'bad');
+  $('chipInv').textContent=s.investing_blocked_until?'Investing.com blocked - fallback':'Investing.com ok';$('chipInv').className='chip '+(s.investing_blocked_until?'warn':'');
+  if(s.demo)$('chipData').textContent+=' (DEMO)'}catch(e){}}
+(async()=>{await loadProfiles();await loadOpp();chips();
+  try{S.settings=(await api('/api/settings')).settings}catch(e){}
+  setInterval(()=>{chips();if(!document.hidden){loadOpp();loadScore()}},60000);
+  setInterval(()=>{if(S.opp?.status?.running)loadOpp()},5000)})();
+</script></body></html>

@@ -1,0 +1,77 @@
+"""Paths, constants and default settings."""
+import os
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+BASE = Path(os.environ.get("PSX_HOME") or Path(__file__).resolve().parent.parent)
+DATA_DIR = BASE / "data"
+HISTORY_DIR = DATA_DIR / "history"
+SIGNAL_DIR = DATA_DIR / "signals"
+NEWS_DIR = DATA_DIR / "news"
+CACHE_DIR = DATA_DIR / "cache"
+DB_PATH = BASE / "psx_autopilot.db"
+TZ = ZoneInfo("Asia/Karachi")
+
+
+def demo_mode() -> bool:
+    """Read at call time so tests and the CLI can switch it on."""
+    return os.environ.get("PSX_DEMO") == "1"
+
+
+PSX_BASE = "https://dps.psx.com.pk"
+INVESTING_BASE = "https://www.investing.com"
+
+# PSX index pages used for discovery. KMI all-shares code is configurable (setting kmi_all_code).
+CORE_INDICES = [
+    ("KSE100", "in_kse100"),
+    ("KSE30", "in_kse30"),
+    ("KMI30", "in_kmi30"),
+    ("PSXDIV20", "in_psxdiv20"),
+]
+KMI_ALL_CANDIDATES = ["KMIALLSHR", "KMIALL", "KMIAS"]
+
+# Macro strip (spec 2.1): label, PSX index code (or None), Investing.com source id (see urls.py)
+MACRO_INDICES = [
+    ("KSE-100", "KSE100", "inv_idx_kse100"),
+    ("KSE-30", "KSE30", "inv_idx_kse30"),
+    ("KMI-30", "KMI30", "inv_idx_kmi30"),
+    ("KSE All Share", None, "inv_idx_ksi"),
+    ("KMI All Shares", None, "inv_idx_kmiall"),
+    ("PSX Div 20", "PSXDIV20", None),
+]
+
+# Known-good example given in the requirements (a seed, not a stock list).
+SEED_SYMBOL_MAP = {"OGDC": "oil---gas-dev"}
+
+DEFAULT_SETTINGS = {
+    "waha_url": "",
+    "waha_session": "default",
+    "waha_api_key": "",
+    "waha_number": "",
+    "waha_group_id": "",        # e.g. 120363012345678901@g.us (the WAHA WhatsApp account must be a member)
+    "waha_group_name": "",
+    "fee_bps": 15,              # commission+levies per side, basis points
+    "low_vol": 1.5,             # daily % stdev below this => low volatility
+    "high_vol": 2.5,            # daily % stdev at/above this => high risk
+    "vol_window": 90,           # trading days used for volatility
+    "history_days": 300,        # calendar days of PSX daily files to keep (about 205 trading days, enough for MA200)
+    "signal_ttl_min": 50,       # reuse an Investing.com verdict younger than this
+    "buy_signal_max_age_min": 180,
+    "cooldown_days": 2,         # no autopilot re-buy after an automated sell
+    "review_days": 180,         # long-term WhatsApp review
+    "universe": "indices",      # "indices" (index constituents) or "all" (whole market watch)
+    "kmi_all_code": "KMIALLSHR",
+    "quote_refresh_sec": 300,
+    "psx_delay_sec": 0.25,
+    "investing_delay_min": 3.0,
+    "investing_delay_max": 6.0,
+    # weekday (0=Mon) -> [[start, end], ...] in PKT. Edit in Settings if PSX changes timings.
+    "market_windows": {
+        "0": [["09:15", "15:30"]], "1": [["09:15", "15:30"]], "2": [["09:15", "15:30"]],
+        "3": [["09:15", "15:30"]],
+        "4": [["09:15", "12:00"], ["14:30", "16:30"]],
+        "5": [], "6": [],
+    },
+    "holidays": [],             # ["2026-12-25", ...]
+    "url_overrides": {},        # edited from the URL Manager page
+}

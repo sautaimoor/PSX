@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""PSX Smart Advisor CLI.
+
+  python psx_cli.py check              syntax + import + self-test of the offline logic (no network)
+  python psx_cli.py selftest           live connectivity test of PSX and Investing.com (saves raw samples)
+  python psx_cli.py discover [--islamic] [--refresh]   discover companies, print the 3 risk tiers
+  python psx_cli.py signal OGDC        show the Investing.com (or computed) verdict for one symbol
+  python psx_cli.py parse-file page.html   test the Investing.com parser on a saved page
+  python psx_cli.py serve [--host 127.0.0.1] [--port 5000] [--prod]   dashboard + autopilot scheduler
+  python psx_cli.py run-cycle <profile_id>   run one autopilot cycle now
+  python psx_cli.py set-password       set / reset the dashboard password
+Add --demo to any command to use synthetic data in a separate ./demo_home folder (never mixes with real data).
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if "--demo" in sys.argv:
+    sys.argv.remove("--demo")
+    os.environ["PSX_DEMO"] = "1"
+    os.environ.setdefault("PSX_HOME", str(ROOT / "demo_home"))
+sys.path.insert(0, str(ROOT))
+
+
+def _tier_table(rows):
+    names = {"SAFE": "SAFE SAVING (low risk)", "MEDIUM": "MEDIUM / 50-50", "HIGH": "HIGH RISK", "UNRATED": "UNRATED"}
+    for tier in ("SAFE", "MEDIUM", "HIGH", "UNRATED"):
+        sub = [r for r in rows if r["tier"] == tier]
+        if not sub:
+            continue
+        print(f"\n== {names[tier]} ({len(sub)}) ==")
+        print(f"{'SYMBOL':<9}{'PRICE':>10}{'CHG%':>7}{'VOL%':>6}  {'SHARIAH':<13}{'VERDICT':<12}{'RSI':>6}{'MACD':>9}  MA b/s  SRC")
+        for r in sub:
+            s = r["sig"] or {}
+            print(f"{r['symbol']:<9}{r['price_p']/100 if r['price_p'] else 0:>10,.2f}"
+                  f"{(r['change_pct'] if r['change_pct'] is not None else 0):>7.2f}"
+                  f"{(r['volatility'] if r['volatility'] is not None else 0):>6.2f}  {r['shariah'] or '-':<13}"
+                  f"{s.get('verdict') or '-':<12}{(s.get('rsi') if s.get('rsi') is not None else float('nan')):>6.1f}"
+                  f"{(s.get('macd') if s.get('macd') is not None else float('nan')):>9.2f}  "
+                  f"{s.get('ma_buy') or 0:>2}/{s.get('ma_sell') or 0:<2}  {s.get('source') or '-'}")
+
+
+def cmd_discover(a):
+    from psx_app import db, universe, signals
+    db.init()
+    if a.refresh or not db.row("SELECT 1 FROM companies LIMIT 1"):
+        print("Discovering companies (first run downloads history for each; this can take several minutes)...")
+        res = universe.refresh_universe()
+        print("Result:", res)
+    rows = db.rows("SELECT * FROM companies ORDER BY symbol")
+    if a.islamic:
+        rows = [r for r in rows if r["shariah"] == "Islamic"]
+    for r in rows:
+        r["sig"] = signals.best(r["symbol"])
+    _tier_table(rows)
+    print(f"\n{len(rows)} companies. Database: {db.config.DB_PATH}")
+
+
+def cmd_check(a):
+    import py_compile
+    import tempfile
+    import unittest
+    bad = 0
+    for f in sorted(list(ROOT.glob("*.py")) + list((ROOT / "psx_app").glob("*.py")) + list((ROOT / "tests").glob("*.py"))):
+        try:
+            py_compile.compile(str(f), doraise=True)
+            print(f"  syntax ok   {f.relative_to(ROOT)}")
+        except py_compile.PyCompileError as e:
+            bad += 1
+            print(f"  SYNTAX ERROR {f.relative_to(ROOT)}: {e.msg}")
+    if bad:
+        return 1
+    print("Running offline test-suite (synthetic data, temporary database)...")
+    tmp = tempfile.mkdtemp(prefix="psxcheck_")
+    os.environ["PSX_HOME"], os.environ["PSX_DEMO"] = tmp, "1"
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT))
+    res = unittest.TextTestRunner(verbosity=1).run(suite)
+    print("CHECK PASSED" if res.wasSuccessful() else "CHECK FAILED")
+    return 0 if res.wasSuccessful() else 1
+
+
+def cmd_selftest(a):
+    from psx_app import config, psx_source, investing, db, urls
+    db.init()
+    out = config.DATA_DIR / "selftest"
+    out.mkdir(parents=True, exist_ok=True)
+    ok = True
+
+    def step(name, fn):
+        nonlocal ok
+        try:
+            msg = fn()
+            print(f"[PASS] {name}: {msg}")
+        except Exception as e:
+            ok = False
+            print(f"[FAIL] {name}: {type(e).__name__}: {e}")
+
+    def psx_index():
+        html = psx_source._get(urls.build("psx_index", code="KSE100"))
+        (out / "psx_KSE100.html").write_text(html, encoding="utf-8")
+        rows = psx_source.parse_index_html(html)
+        assert rows, "no constituents parsed (see data/selftest/psx_KSE100.html)"
+        return f"{len(rows)} constituents, e.g. {rows[0]}"
+
+    def psx_summary():
+        from psx_app import history
+        for ds in reversed(history._candidate_dates(10)):
+            rows = psx_source.fetch_summary(ds)
+            if rows:
+                sample = next((r for r in rows if r["symbol"] == "OGDC"), rows[0])
+                return (f"{len(rows)} symbols for {ds}, e.g. {sample['symbol']} close {sample['close']} "
+                        f"ldcp {sample['ldcp']} ({sample['name']})")
+        raise RuntimeError("no daily summary file found in the last 10 days")
+
+    def psx_kmi():
+        for code in [db.get_setting("kmi_all_code")] + config.KMI_ALL_CANDIDATES:
+            try:
+                rows = psx_source.fetch_index(code)
+                return f"index {code}: {len(rows)} members"
+            except Exception:
+                continue
+        raise RuntimeError("no KMI all-shares index page worked; Shariah tagging will show 'Unverified' outside KMI-30")
+
+    def inv_tech():
+        html = investing.http_get(investing.technical_url("oil---gas-dev"))
+        (out / "investing_ogdc_technical.html").write_text(html, encoding="utf-8")
+        p = investing.parse_technical(html)
+        p.pop("text_has_symbol", None)
+        return (f"verdict={p['verdict']} (page said {p['verdict_page']}) ticker={p['ticker']} rsi={p['rsi']} macd={p['macd']} "
+                f"MA {p['ma_buy']}b/{p['ma_sell']}s IND {p['ind_buy']}b/{p['ind_sell']}s")
+
+    def inv_news():
+        html = investing.http_get(urls.build("inv_news", slug="oil---gas-dev"))
+        (out / "investing_ogdc_news.html").write_text(html, encoding="utf-8")
+        items = investing.parse_news(html)
+        assert items, "no headlines parsed (see data/selftest/investing_ogdc_news.html)"
+        return f"{len(items)} headlines, first: {items[0]['title'][:70]}"
+
+    def inv_components():
+        html = investing.http_get(urls.build("inv_components_1"))
+        (out / "investing_components.html").write_text(html, encoding="utf-8")
+        pairs = investing.parse_components(html)
+        assert pairs, "no components parsed"
+        return f"{len(pairs)} companies, e.g. {pairs[0]}"
+
+    for name, fn in [("PSX KSE-100 constituents", psx_index), ("PSX daily price files (history)", psx_summary),
+                     ("PSX KMI all-shares list", psx_kmi), ("Investing.com technical page (OGDC)", inv_tech),
+                     ("Investing.com news page (OGDC)", inv_news), ("Investing.com index components", inv_components)]:
+        step(name, fn)
+    print(f"\nRaw samples saved in {out}. If anything failed, zip that folder and send it to Claude to adjust the parsers.")
+    return 0 if ok else 1
+
+
+def cmd_parse(a):
+    from psx_app import investing
+    p = investing.parse_technical(Path(a.file).read_text(encoding="utf-8", errors="ignore"))
+    p.pop("text_has_symbol", None)
+    print(json.dumps(p, indent=2, default=str))
+
+
+def cmd_signal(a):
+    from psx_app import db, signals
+    db.init()
+    print(json.dumps(signals.get_signal(a.symbol.upper(), force=True), indent=2, default=str))
+
+
+def cmd_cycle(a):
+    from psx_app import db, autopilot
+    db.init()
+    print(json.dumps(autopilot.run_cycle(a.profile_id, force=True), indent=2, default=str))
+
+
+def cmd_password(a):
+    import getpass
+    from werkzeug.security import generate_password_hash
+    from psx_app import db
+    db.init()
+    pw = getpass.getpass("New dashboard password: ")
+    if len(pw) < 6:
+        print("Use at least 6 characters.")
+        return 1
+    db.set_kv("password_hash", generate_password_hash(pw))
+    print("Password updated.")
+
+
+def cmd_serve(a):
+    import logging
+    from psx_app import web, scheduler, config
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    app = web.create_app()
+    scheduler.start()
+    mode = "DEMO (synthetic data)" if config.demo_mode() else "LIVE"
+    print(f"PSX Smart Advisor [{mode}] on http://{a.host}:{a.port}  (Ctrl+C to stop)")
+    if a.host not in ("127.0.0.1", "localhost"):
+        print("NOTE: reachable from other devices. Use a strong password; do not expose it to the internet without HTTPS or a VPN.")
+    if a.prod:
+        try:
+            from waitress import serve
+        except ImportError:
+            print("waitress is not installed (pip install waitress); falling back to the Flask server.")
+        else:
+            serve(app, host=a.host, port=a.port, threads=8)
+            return
+    app.run(host=a.host, port=a.port, debug=False, use_reloader=False, threaded=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="PSX Smart Advisor CLI")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("discover"); d.add_argument("--islamic", action="store_true"); d.add_argument("--refresh", action="store_true"); d.set_defaults(fn=cmd_discover)
+    sub.add_parser("check").set_defaults(fn=cmd_check)
+    sub.add_parser("selftest").set_defaults(fn=cmd_selftest)
+    p = sub.add_parser("parse-file"); p.add_argument("file"); p.set_defaults(fn=cmd_parse)
+    s = sub.add_parser("signal"); s.add_argument("symbol"); s.set_defaults(fn=cmd_signal)
+    r = sub.add_parser("run-cycle"); r.add_argument("profile_id", type=int); r.set_defaults(fn=cmd_cycle)
+    sub.add_parser("set-password").set_defaults(fn=cmd_password)
+    v = sub.add_parser("serve"); v.add_argument("--host", default=os.environ.get("PSX_HOST", "127.0.0.1"))
+    v.add_argument("--port", type=int, default=int(os.environ.get("PSX_PORT", "5000")))
+    v.add_argument("--prod", action="store_true", help="use the waitress production server"); v.set_defaults(fn=cmd_serve)
+    a = ap.parse_args()
+    sys.exit(a.fn(a) or 0)
+
+
+if __name__ == "__main__":
+    main()

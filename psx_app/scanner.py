@@ -1,0 +1,239 @@
+"""Auto-buy scanner: looks at every discovered company, ranks the ones with the best technical set-up and buys
+within a spending limit the user sets. The normal autopilot cycle then manages those positions (guardrails and
+STRONG SELL exits), because the buys are stored as AUTOPILOT trades, not manual ones.
+
+Ranking is a transparent heuristic, not a profit forecast: it favours stocks whose Investing.com verdict is a fresh
+STRONG BUY, with broad moving-average agreement, healthy (not overbought) RSI, positive MACD and momentum, and enough
+volatility to give room to move. Nothing here can guarantee a profit.
+"""
+import logging
+import threading
+import time
+from . import db, trading, signals, investing, xmlstore, market
+from .util import iso, now_pkt, age_minutes
+
+log = logging.getLogger("psx.scanner")
+RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE", "MEDIUM", "HIGH")}
+DEFAULT_CFG = {"on": False, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12}
+MAX_SCAN_SECONDS = 300
+_running = {}
+_lock = threading.Lock()
+
+
+def get_cfg(pid):
+    cfg = dict(DEFAULT_CFG)
+    cfg.update(db.get_kv(f"scan:{pid}", {}) or {})
+    return cfg
+
+
+def set_cfg(pid, raw):
+    trading.get_profile(pid)
+    cfg = get_cfg(pid)
+    try:
+        if "budget" in raw:
+            cfg["budget"] = float(raw["budget"])
+            if cfg["budget"] < 0:
+                raise ValueError
+        if "max_positions" in raw:
+            cfg["max_positions"] = int(raw["max_positions"])
+            if not 1 <= cfg["max_positions"] <= 20:
+                raise ValueError
+        if "min_score" in raw:
+            cfg["min_score"] = float(raw["min_score"])
+            if not 0 <= cfg["min_score"] <= 100:
+                raise ValueError
+    except (TypeError, ValueError):
+        raise trading.OrderError("Budget must be a positive number, positions 1-20, minimum score 0-100")
+    if "risk" in raw:
+        if raw["risk"] not in RISK_TIERS:
+            raise trading.OrderError("Risk must be safe, balanced or all")
+        cfg["risk"] = raw["risk"]
+    if "on" in raw:
+        cfg["on"] = bool(raw["on"])
+    if cfg["on"] and cfg["budget"] <= 0:
+        raise trading.OrderError("Enter a spending limit (PKR) before turning auto-buy on")
+    db.set_kv(f"scan:{pid}", cfg)
+    if cfg["on"]:                                    # auto-buy needs the autopilot running to manage what it buys
+        trading.update_profile(pid, {"autopilot_on": 1})
+    return cfg
+
+
+def invested_by_scan(pid):
+    """Cost basis (PKR) of open positions that the scanner opened and autopilot manages."""
+    r = db.row(
+        "SELECT COALESCE(SUM(h.cost_p),0) s, COUNT(*) n FROM holdings h JOIN profiles p ON p.id=h.profile_id "
+        "WHERE h.profile_id=? AND h.manual_lock=0 AND EXISTS(SELECT 1 FROM trades t WHERE t.profile_id=h.profile_id "
+        "AND t.epoch=p.epoch AND t.symbol=h.symbol AND t.side='BUY' AND t.reason LIKE 'AUTO-BUY%')", (pid,))
+    return r["s"] / 100.0, r["n"]
+
+
+def score(ma_buy, ma_sell, rsi, macd, mom20, vol, chg):
+    """0-100 heuristic. Returns (score, parts)."""
+    total = (ma_buy or 0) + (ma_sell or 0)
+    breadth = 30.0 * ((ma_buy or 0) / total if total else 0.5)
+    if rsi is None:
+        r = 10.0
+    elif 45 <= rsi <= 65:
+        r = 20.0
+    elif rsi < 45:
+        r = 20.0 * max(0.0, (rsi - 25) / 20)
+    elif rsi <= 75:
+        r = 20.0 * (75 - rsi) / 10
+    else:
+        r = 0.0
+    m = 10.0 if (macd is not None and macd > 0) else 0.0
+    mo = 0.0 if (mom20 is None or mom20 <= 0) else 20.0 * min(mom20, 15.0) / 15.0
+    up = 0.0 if vol is None else 20.0 * min(vol, 3.5) / 3.5
+    pen = -10.0 if (chg is not None and chg >= 5.0) else 0.0          # don't chase a stock already near its daily limit
+    return round(max(0.0, breadth + r + m + mo + up + pen), 1)
+
+
+def _features(sym):
+    bars, _ = xmlstore.load_history(sym)
+    closes = [b["c"] for b in bars]
+    mom = (closes[-1] / closes[-21] - 1) * 100 if len(closes) > 21 and closes[-21] else None
+    return mom
+
+
+def _candidates(pid, cfg, p):
+    tiers = RISK_TIERS[cfg["risk"]]
+    held = {h["symbol"] for h in db.rows("SELECT symbol FROM holdings WHERE profile_id=?", (pid,))}
+    today = now_pkt().date().isoformat()
+    out = []
+    for c in db.rows("SELECT * FROM companies WHERE price_p>0 AND tier IN (%s)" % ",".join("?" * len(tiers)), tiers):
+        s = c["symbol"]
+        if s in held or trading.in_cooldown(pid, s):
+            continue
+        if p["shariah_only"] and c["shariah"] != "Islamic":
+            continue
+        if c["change_pct"] is not None and c["change_pct"] >= trading.CIRCUIT_PCT - 1.0:
+            continue
+        if db.row("SELECT 1 FROM trades WHERE profile_id=? AND symbol=? AND side='BUY' AND ts>=?", (pid, s, today)):
+            continue
+        sig = signals.best(s)
+        if not sig or not sig.get("reliable") or sig.get("verdict") in ("SELL", "STRONG SELL"):
+            continue
+        mom = _features(s)
+        pre = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, c["volatility"], c["change_pct"])
+        out.append((pre, s, c, mom))
+    out.sort(key=lambda x: x[0], reverse=True)
+    return out
+
+
+def scan(pid, force=False):
+    """One scan-and-buy pass. Returns a summary dict (also saved for the dashboard)."""
+    cfg = get_cfg(pid)
+    p = trading.get_profile(pid)
+    res = {"ts": iso(), "bought": [], "considered": [], "notes": []}
+    if p["paused"]:
+        res["notes"].append("Profile is paused")
+    elif cfg["budget"] <= 0:
+        res["notes"].append("No spending limit set")
+    elif not force and p["market_hours_only"] and not market.is_open():
+        res["notes"].append("Market closed")
+    else:
+        used, n_open = invested_by_scan(pid)
+        remaining = cfg["budget"] - used
+        slots = cfg["max_positions"] - n_open
+        res.update(limit=cfg["budget"], used=round(used, 2), remaining=round(max(remaining, 0), 2))
+        if remaining < 1:
+            res["notes"].append(f"Spending limit reached (PKR {used:,.0f} of {cfg['budget']:,.0f} in use)")
+        elif slots <= 0:
+            res["notes"].append(f"Already holding {n_open} auto-bought positions (maximum {cfg['max_positions']})")
+        else:
+            cands = _candidates(pid, cfg, p)[:cfg["shortlist"]]
+            if not cands:
+                res["notes"].append("No stock passed the first filters (risk level, Shariah, circuit, cooldown, weak local indicators)")
+            started, strong = time.time(), []
+            for pre, sym, comp, mom in cands:
+                if time.time() - started > MAX_SCAN_SECONDS:
+                    res["notes"].append("Stopped early: scan time limit reached; the rest are checked next time")
+                    break
+                sig = signals.get_signal(sym)
+                row = {"symbol": sym, "name": comp["name"], "pre": pre, "verdict": sig.get("verdict"), "source": sig.get("source")}
+                if sig.get("verdict") != "STRONG BUY":
+                    row["result"] = f"verdict {sig.get('verdict')}"
+                elif not signals.may_trigger_buy(sig):
+                    row["result"] = "no fresh Investing.com verdict"
+                else:
+                    sc = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, comp["volatility"], comp["change_pct"])
+                    row.update(score=sc, rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
+                    if sc < cfg["min_score"]:
+                        row["result"] = f"score {sc} below minimum {cfg['min_score']:g}"
+                    else:
+                        row["result"] = "qualified"
+                        strong.append((sc, sym, comp, sig, mom))
+                res["considered"].append(row)
+                if investing.is_blocked():
+                    res["notes"].append("Investing.com is blocking requests; stopped. Remaining stocks are checked next time")
+                    break
+            strong.sort(key=lambda x: x[0], reverse=True)
+            picks = strong[:slots]
+            if picks:
+                equity = trading.portfolio(pid)["scorecard"]["equity"]
+                fee_mult = 1 + db.get_setting("fee_bps") / 10000.0
+                per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0)
+                for sc, sym, comp, sig, mom in picks:
+                    cash = trading.get_profile(pid)["cash_p"] / 100.0
+                    spend = min(per, cash, remaining)
+                    shares = int(spend / ((comp["price_p"] / 100.0) * fee_mult))
+                    if shares < 1:
+                        res["notes"].append(f"{sym}: share price is above the amount available for it (PKR {spend:,.0f})")
+                        continue
+                    why = (f"AUTO-BUY score {sc:g}: MAs {sig.get('ma_buy')}b/{sig.get('ma_sell')}s, RSI {sig.get('rsi')}, "
+                           f"20d {'-' if mom is None else f'{mom:+.1f}%'}, vol {comp['volatility'] and round(comp['volatility'], 1)}%")
+                    try:
+                        t = trading.place_order(pid, sym, "BUY", shares, "AUTOPILOT", why)
+                        res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc,
+                                              "amount": round(t["shares"] * t["price"], 2), "why": why})
+                        remaining -= t["shares"] * t["price"] * fee_mult
+                    except trading.OrderError as e:
+                        res["notes"].append(f"{sym}: buy blocked ({e})")
+            elif cands:
+                res["notes"].append("No stock has a fresh Investing.com STRONG BUY with a high enough score right now")
+    db.set_kv(f"scan_last:{pid}", res)
+    if res["bought"]:
+        db.log_event(pid, "autopilot", "Auto-buy: " + "; ".join(f"BOUGHT {b['shares']} {b['symbol']} @ {b['price']:,.2f}" for b in res["bought"]))
+    else:
+        db.log_event(pid, "autopilot", "Auto-buy scan: nothing bought" + (f" ({res['notes'][0]})" if res["notes"] else ""))
+    return res
+
+
+def maybe_scan(pid):
+    """Called from the autopilot cycle: runs a scan if auto-buy is on. Returns action strings."""
+    cfg = get_cfg(pid)
+    if not cfg["on"]:
+        return [], []
+    res = scan(pid)
+    return [f"BOUGHT {b['shares']} {b['symbol']} @ {b['price']:,.2f} - AUTO-BUY score {b['score']:g}" for b in res["bought"]], res["notes"][:3]
+
+
+def start_background(pid, force=True):
+    """Manual 'Scan & buy now': runs in a thread because Investing.com requests are deliberately slow."""
+    with _lock:
+        if _running.get(pid):
+            return False
+        _running[pid] = True
+    db.set_kv(f"scan_state:{pid}", {"running": True, "started": iso()})
+
+    def work():
+        try:
+            scan(pid, force=force)
+        except Exception as e:
+            log.exception("scan failed")
+            db.set_kv(f"scan_last:{pid}", {"ts": iso(), "bought": [], "considered": [], "notes": [f"Scan failed: {e}"]})
+        finally:
+            db.set_kv(f"scan_state:{pid}", {"running": False, "finished": iso()})
+            _running[pid] = False
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def state(pid):
+    cfg = get_cfg(pid)
+    used, n = invested_by_scan(pid)
+    st = db.get_kv(f"scan_state:{pid}", {}) or {}
+    if st.get("running") and (age_minutes(st.get("started")) or 0) > 15:     # leftover from a killed process
+        st = {"running": False}
+    return {"config": cfg, "used": round(used, 2), "open_positions": n, "running": bool(st.get("running")),
+            "last": db.get_kv(f"scan_last:{pid}", None)}
