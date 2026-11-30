@@ -5,6 +5,7 @@ Manual buys are locked from autopilot *signal* sells unless the profile opts in
 (`manage_manual`); guardrails always apply because they are risk limits.
 """
 import logging
+import threading
 from datetime import timedelta
 from . import db, trading, signals, universe, market, waha, investing, xmlstore, config, scanner
 from .util import iso, now_pkt, age_minutes, parse_iso
@@ -33,7 +34,23 @@ def _refresh_news(symbols):
             log.info("news %s: %s", s, e)
 
 
+_pid_locks = {}
+_pid_locks_guard = threading.Lock()
+
+
 def run_cycle(pid, force=False, notify=True):
+    """One autopilot pass for a profile. A profile never runs two cycles at once (scheduled + 'Run now')."""
+    with _pid_locks_guard:
+        lock = _pid_locks.setdefault(pid, threading.Lock())
+    if not lock.acquire(blocking=False):
+        return {"skipped": "a cycle for this profile is already running"}
+    try:
+        return _run_cycle(pid, force, notify)
+    finally:
+        lock.release()
+
+
+def _run_cycle(pid, force=False, notify=True):
     p = trading.get_profile(pid)
     if p["paused"]:
         return {"skipped": "profile is paused"}

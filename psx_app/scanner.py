@@ -120,8 +120,22 @@ def _candidates(pid, cfg, p):
     return out
 
 
+_scan_locks = {}
+
+
 def scan(pid, force=False):
-    """One scan-and-buy pass. Returns a summary dict (also saved for the dashboard)."""
+    """One scan-and-buy pass. Only one scan per profile at a time, otherwise two could buy the same stock."""
+    with _lock:
+        lk = _scan_locks.setdefault(pid, threading.Lock())
+    if not lk.acquire(blocking=False):
+        return {"ts": iso(), "bought": [], "considered": [], "notes": ["A scan is already running for this profile"]}
+    try:
+        return _scan(pid, force)
+    finally:
+        lk.release()
+
+
+def _scan(pid, force=False):
     cfg = get_cfg(pid)
     p = trading.get_profile(pid)
     res = {"ts": iso(), "bought": [], "considered": [], "notes": []}

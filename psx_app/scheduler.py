@@ -18,6 +18,28 @@ def _bg_universe():
         log.warning("universe refresh failed: %s", e)
 
 
+_cycling = set()
+_cycling_lock = threading.Lock()
+
+
+def _dispatch_cycle(pid):
+    with _cycling_lock:
+        if pid in _cycling:
+            return False
+        _cycling.add(pid)
+
+    def work():
+        try:
+            autopilot.run_cycle(pid)
+        except Exception:
+            log.exception("autopilot cycle failed for profile %s", pid)
+        finally:
+            with _cycling_lock:
+                _cycling.discard(pid)
+    threading.Thread(target=work, daemon=True, name=f"cycle-{pid}").start()
+    return True
+
+
 def tick():
     if not _bg.acquire(blocking=False):
         return  # previous tick still running
@@ -35,11 +57,8 @@ def tick():
         if la is None or la > (10 if is_open else 60):
             universe.refresh_macro()
             db.set_kv("last_macro_at", iso())
-        for pid in autopilot.due_profiles():
-            try:
-                autopilot.run_cycle(pid)
-            except Exception:
-                log.exception("autopilot cycle failed for profile %s", pid)
+        for pid in autopilot.due_profiles():      # each profile runs in its own thread, so a slow scan only delays itself
+            _dispatch_cycle(pid)
         for pid in autopilot.due_reviews():
             try:
                 autopilot.run_review(pid)

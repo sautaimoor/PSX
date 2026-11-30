@@ -188,8 +188,13 @@ def cmd_password(a):
 
 def cmd_serve(a):
     import logging
-    from psx_app import web, scheduler, config
+    from psx_app import web, scheduler, config, instance
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    try:
+        instance.acquire()
+    except instance.AlreadyRunning as e:
+        print("\nNOT STARTED: " + str(e))
+        return 1
     app = web.create_app()
     scheduler.start()
     mode = "DEMO (synthetic data)" if config.demo_mode() else "LIVE"

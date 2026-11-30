@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 import shutil
 import tempfile
@@ -11,7 +12,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner  # noqa: E402
+from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -633,6 +634,103 @@ class TestSignals(Base):
         investing.set_mapping("HUBC", "oil---gas-dev")                         # wrong page for HUBC
         with self.assertRaises(investing.ParseError):
             investing.technical_for("HUBC")
+
+
+class TestInstanceAndThreads(Base):
+    def test_second_copy_refused_then_allowed_after_release(self):
+        import subprocess
+        import sys
+        code = ("import os,sys; from psx_app import instance\n"
+                "try:\n instance.acquire(); print('GOT')\n"
+                "except instance.AlreadyRunning as e: print('REFUSED', e)\n")
+        env = dict(os.environ)
+        run = lambda: subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                                     cwd=str(config.BASE.parent if False else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))).stdout
+        instance.acquire()
+        try:
+            out = run()
+            self.assertIn("REFUSED", out)
+            self.assertIn(str(os.getpid()), out)
+            instance.acquire()                                  # same process may call again harmlessly
+        finally:
+            instance.release()
+        self.assertIn("GOT", run())                             # lock is free again once released (or after a crash)
+
+    def test_cycle_is_not_run_twice_at_once(self):
+        self.seed()
+        pid = trading.create_profile("Lk", 100000)
+        started, release, results = threading.Event(), threading.Event(), []
+        orig = autopilot._run_cycle
+
+        def slow(pid_, force, notify):
+            started.set()
+            release.wait(5)
+            return {"actions": [], "notes": []}
+        autopilot._run_cycle = slow
+        self.addCleanup(setattr, autopilot, "_run_cycle", orig)
+        t = threading.Thread(target=lambda: results.append(autopilot.run_cycle(pid, force=True)))
+        t.start()
+        self.assertTrue(started.wait(3))
+        self.assertEqual(autopilot.run_cycle(pid, force=True), {"skipped": "a cycle for this profile is already running"})
+        release.set()
+        t.join(5)
+        self.assertEqual(results[0], {"actions": [], "notes": []})
+        self.assertNotIn("skipped", autopilot.run_cycle(pid, force=True, notify=False))     # free again
+
+    def test_tick_does_not_wait_for_a_slow_profile(self):
+        self.seed()
+        p1 = trading.create_profile("Slow", 100000)
+        p2 = trading.create_profile("Fast", 100000)
+        for p in (p1, p2):
+            trading.update_profile(p, {"autopilot_on": 1, "market_hours_only": 0})
+        gate, done = threading.Event(), []
+        orig = autopilot.run_cycle
+
+        def fake(pid, **k):
+            if pid == p1:
+                gate.wait(5)
+            done.append(pid)
+        autopilot.run_cycle = fake
+        self.addCleanup(setattr, autopilot, "run_cycle", orig)
+        t0 = time.time()
+        scheduler.tick()
+        self.assertLess(time.time() - t0, 3)                                  # tick returned although p1 is still busy
+        for _ in range(50):
+            if p2 in done:
+                break
+            time.sleep(0.05)
+        self.assertIn(p2, done)                                               # the other profile was not delayed
+        self.assertNotIn(p1, done)
+        self.assertFalse(scheduler._dispatch_cycle(p1))                       # p1 already running: not started twice
+        gate.set()
+        for _ in range(50):
+            if p1 in done and p1 not in scheduler._cycling:
+                break
+            time.sleep(0.05)
+        self.assertIn(p1, done)
+
+    def test_concurrent_scans_do_not_double_buy(self):
+        self.seed()
+        pid = trading.create_profile("Sc", 1_000_000)
+        scanner.set_cfg(pid, {"budget": 100000})
+        gate, started = threading.Event(), threading.Event()
+        orig = scanner._scan
+
+        def slow(pid_, force=False):
+            started.set()
+            gate.wait(5)
+            return {"ts": util.iso(), "bought": [], "considered": [], "notes": ["first"]}
+        scanner._scan = slow
+        self.addCleanup(setattr, scanner, "_scan", orig)
+        out = []
+        t = threading.Thread(target=lambda: out.append(scanner.scan(pid, force=True)))
+        t.start()
+        self.assertTrue(started.wait(3))
+        r = scanner.scan(pid, force=True)
+        self.assertIn("already running", r["notes"][0])
+        gate.set()
+        t.join(5)
+        self.assertEqual(out[0]["notes"], ["first"])
 
 
 class TestScanner(Base):
