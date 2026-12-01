@@ -43,20 +43,104 @@ def check_group_id(gid):
     return gid
 
 
-def targets():
-    """Chat ids that receive messages: your own number and/or the group."""
+MAX_RECIPIENTS = 20
+
+
+def _clean(r):
+    """One stored recipient: {id, kind, label, enabled}. Returns None for anything malformed."""
+    if not isinstance(r, dict):
+        return None
+    rid = str(r.get("id") or "")
+    if GROUP_RE.match(rid):
+        kind = "group"
+    elif re.fullmatch(r"\d{10,15}@c\.us", rid):
+        kind = "number"
+    else:
+        return None
+    return {"id": rid, "kind": kind, "label": str(r.get("label") or "")[:60], "enabled": bool(r.get("enabled", True))}
+
+
+def _save(lst):
+    db.set_setting("waha_recipients", lst)
+
+
+def recipients():
+    """Everyone messages can go to. Each entry can be switched off (kept in the list but skipped) or removed.
+    The single number / group fields of older versions are folded into this list the first time it is read."""
+    stored = db.get_setting("waha_recipients")
+    lst = [c for c in (_clean(r) for r in (stored if isinstance(stored, list) else [])) if c]
     s = db.all_settings()
-    out = []
-    if s["waha_number"]:
-        out.append(normalize_number(s["waha_number"]) + "@c.us")
-    if s.get("waha_group_id"):
-        out.append(check_group_id(s["waha_group_id"]))
+    legacy = False
+    for key, kind in (("waha_number", "number"), ("waha_group_id", "group")):
+        raw = s.get(key)
+        if not raw:
+            continue
+        legacy = True
+        try:
+            rid = normalize_number(raw) + "@c.us" if kind == "number" else check_group_id(raw)
+        except WahaError:
+            rid = None
+        if rid and not any(r["id"] == rid for r in lst):
+            lst.append({"id": rid, "kind": kind, "enabled": True,
+                        "label": (s.get("waha_group_name") or "") if kind == "group" else "My number"})
+        db.set_setting(key, "")
+    if legacy:
+        db.set_setting("waha_group_name", "")
+        _save(lst)
+    return lst
+
+
+def add_recipient(raw, label=""):
+    """Add a WhatsApp number (03001234567, +92 300 1234567 ...) or a group id (...@g.us). Adding an existing one just
+    switches it back on."""
+    raw = (raw or "").strip()
+    rid = check_group_id(raw) if GROUP_RE.match(raw) else normalize_number(raw) + "@c.us"
+    lst = recipients()
+    cur = next((r for r in lst if r["id"] == rid), None)
+    if cur:
+        cur["enabled"] = True
+        if label:
+            cur["label"] = label[:60]
+    else:
+        if len(lst) >= MAX_RECIPIENTS:
+            raise WahaError(f"At most {MAX_RECIPIENTS} recipients. Remove one first")
+        cur = {"id": rid, "kind": "group" if rid.endswith("@g.us") else "number", "enabled": True, "label": (label or "")[:60]}
+        lst.append(cur)
+    _save(lst)
+    return cur
+
+
+def set_recipient_enabled(rid, enabled):
+    lst = recipients()
+    r = next((x for x in lst if x["id"] == rid), None)
+    if not r:
+        raise WahaError("That recipient is not in the list")
+    r["enabled"] = bool(enabled)
+    _save(lst)
+    return r
+
+
+def remove_recipient(rid):
+    lst = recipients()
+    new = [x for x in lst if x["id"] != rid]
+    if len(new) == len(lst):
+        raise WahaError("That recipient is not in the list")
+    _save(new)
+    return next(x for x in lst if x["id"] == rid)
+
+
+def targets():
+    """Chat ids that receive messages: only the recipients that are switched on."""
+    seen, out = set(), []
+    for r in recipients():
+        if r["enabled"] and r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(r["id"])
     return out
 
 
 def configured():
-    s = db.all_settings()
-    return bool(s["waha_url"] and (s["waha_number"] or s.get("waha_group_id")))
+    return bool(db.all_settings()["waha_url"] and targets())
 
 
 def _call(method, path, **kw):
@@ -137,17 +221,27 @@ def join_group(raw):
     return gid
 
 
-def send_text(text):
+def send_text(text, only=None):
+    """Send to every enabled recipient, or just to `only` (a chat id from the list, even if switched off: used by the
+    per-recipient Test button)."""
     s = db.all_settings()
-    if not (s["waha_url"] and (s["waha_number"] or s.get("waha_group_id"))):
-        raise WahaError("WAHA URL and a WhatsApp number or group are not configured")
+    if only:
+        names = {r["id"]: r for r in recipients()}
+        if only not in names:
+            raise WahaError("That recipient is not in the list")
+        chat_ids = [only]
+    else:
+        names = {r["id"]: r for r in recipients()}
+        chat_ids = targets()
+    if not (s["waha_url"] and chat_ids):
+        raise WahaError("WAHA URL and at least one switched-on WhatsApp number or group are needed")
     url = s["waha_url"].rstrip("/") + "/api/sendText"
     headers = {"Content-Type": "application/json"}
     if s["waha_api_key"]:
         headers["X-Api-Key"] = s["waha_api_key"]
     chunks = _chunks(text)
     errors = []
-    for chat_id in targets():
+    for chat_id in chat_ids:
         for ch in chunks:
             try:
                 r = requests.post(url, json={"session": s["waha_session"] or "default", "chatId": chat_id, "text": ch},
@@ -155,7 +249,8 @@ def send_text(text):
             except requests.RequestException as e:
                 raise WahaError(f"Could not reach WAHA at {s['waha_url']}: {e}")
             if r.status_code >= 300:
-                where = "the group" if chat_id.endswith("@g.us") else "your number"
+                rec = names.get(chat_id) or {}
+                where = rec.get("label") or ("the group" if chat_id.endswith("@g.us") else chat_id.split("@")[0])
                 errors.append(f"{where}: HTTP {r.status_code} {r.text[:150]}")
                 break
     if errors:

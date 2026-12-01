@@ -1,6 +1,6 @@
 """Mock trading engine: profiles, orders (with fees + circuit limits), realized/unrealized P&L."""
 from datetime import timedelta
-from . import db, signals
+from . import db, signals, ledger
 from .util import to_p, pkr, iso, now_pkt, safe_symbol
 
 CIRCUIT_PCT = 7.4   # PSX daily limit is +/-7.5%; block trades that would hit a locked limit
@@ -13,6 +13,7 @@ class OrderError(Exception):
 PROFILE_EDITABLE = {
     "shariah_only": int, "paused": int, "autopilot_on": int, "interval_min": int, "max_profit_pct": float,
     "max_loss_pct": float, "max_alloc_pct": float, "market_hours_only": int, "whatsapp_on": int, "manage_manual": int,
+    "keep_if_strong": int, "trail_pct": float,
 }
 
 
@@ -29,11 +30,12 @@ def create_profile(name, budget_pkr, shariah_only=False):
             cur = c.execute("INSERT INTO profiles(name,start_cash_p,cash_p,shariah_only,created) VALUES(?,?,?,?,?)",
                             (name, cash, cash, int(bool(shariah_only)), iso()))
             pid = cur.lastrowid
+            ledger.add(c, pid, 0, "FUNDING", cash, cash, "Starting capital")
     except Exception as e:
         if "UNIQUE" in str(e):
             raise OrderError(f"A profile named '{name}' already exists")
         raise
-    db.log_event(pid, "profile", f"Profile created with PKR {budget_pkr:,.2f}")
+    db.log_event(pid, "user", f"Created the profile with PKR {budget_pkr:,.2f}" + (" (Shariah-only)" if shariah_only else ""))
     return pid
 
 
@@ -68,6 +70,8 @@ def update_profile(pid, fields):
             raise OrderError(f"{k} must be greater than 0")
         if k == "max_loss_pct" and v >= 100:
             raise OrderError("Max loss must be below 100%")
+        if k == "trail_pct" and not 0.5 <= v <= 100:
+            raise OrderError("Protect-gains distance must be between 0.5 and 100 percentage points")
         if k == "max_alloc_pct" and not 1 <= v <= 100:
             raise OrderError("Max allocation must be 1-100%")
         sets.append(f"{k}=?")
@@ -85,7 +89,10 @@ def reset_profile(pid):
         c.execute("DELETE FROM holdings WHERE profile_id=?", (pid,))
         c.execute("DELETE FROM cooldowns WHERE profile_id=?", (pid,))
         c.execute("UPDATE profiles SET cash_p=start_cash_p, epoch=epoch+1, next_run=NULL, last_review=NULL WHERE id=?", (pid,))
-    db.log_event(pid, "profile", f"Profile reset to PKR {pkr(p['start_cash_p']):,.2f}")
+        if p["cash_p"] != p["start_cash_p"]:
+            ledger.add(c, pid, p["epoch"] + 1, "RESET", p["start_cash_p"] - p["cash_p"], p["start_cash_p"],
+                       "Profile reset: open positions cleared, cash restored to the capital base")
+    db.log_event(pid, "user", f"Reset the profile to PKR {pkr(p['start_cash_p']):,.2f} (open positions cleared, history kept)")
 
 
 # ---------------- orders ----------------
@@ -154,6 +161,7 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
             "INSERT INTO trades(profile_id,epoch,ts,symbol,side,shares,price_p,fee_p,source,reason,realized_p) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (pid, p["epoch"], now_s, symbol, side, shares, price, fee, source, reason, realized))
         tid = cur.lastrowid
+        ledger.add_trade(c, pid, p["epoch"], side, symbol, shares, price, gross, fee, p["cash_p"], tid, source, now_s)
     return {"id": tid, "symbol": symbol, "side": side, "shares": shares, "price": pkr(price), "fee": pkr(fee),
             "realized": pkr(realized), "source": source}
 

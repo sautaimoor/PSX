@@ -14,7 +14,7 @@ from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
 RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE", "MEDIUM", "HIGH")}
-DEFAULT_CFG = {"on": False, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12}
+DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12}
 MAX_SCAN_SECONDS = 300
 _running = {}
 _lock = threading.Lock()
@@ -50,11 +50,28 @@ def set_cfg(pid, raw):
         cfg["risk"] = raw["risk"]
     if "on" in raw:
         cfg["on"] = bool(raw["on"])
+    if "auto_sell" in raw:
+        cfg["auto_sell"] = bool(raw["auto_sell"])
+    if raw.get("hand_over"):                         # "hand everything over": buy, sell and manage even manual positions
+        cfg["on"], cfg["auto_sell"] = True, True
     if cfg["on"] and cfg["budget"] <= 0:
         raise trading.OrderError("Enter a spending limit (PKR) before turning auto-buy on")
+    before = db.get_kv(f"scan:{pid}", None)
     db.set_kv(f"scan:{pid}", cfg)
-    if cfg["on"]:                                    # auto-buy needs the autopilot running to manage what it buys
-        trading.update_profile(pid, {"autopilot_on": 1})
+    fields = {}
+    if cfg["on"] or cfg["auto_sell"]:                # the autopilot has to be running for either to work
+        fields["autopilot_on"] = 1
+    if raw.get("hand_over"):
+        fields["manage_manual"] = 1
+    if fields:
+        trading.update_profile(pid, fields)
+    if before != cfg or raw.get("hand_over"):
+        risk = {"safe": "Safe only", "balanced": "Safe + Medium", "all": "All risk levels"}[cfg["risk"]]
+        db.log_event(pid, "user", "Handed everything over to the autopilot" if raw.get("hand_over") else "Changed auto-buy / auto-sell settings",
+                     {"children": [
+                         {"t": f"Auto-buy {'ON' if cfg['on'] else 'OFF'}" + (f": limit PKR {cfg['budget']:,.0f}, up to {cfg['max_positions']} stocks, {risk}, minimum score {cfg['min_score']:g}" if cfg["on"] else ""), "k": "info"},
+                         {"t": f"Auto-sell {'ON' if cfg['auto_sell'] else 'OFF'}" + ("" if cfg["auto_sell"] else " - the autopilot will only alert you, never sell"), "k": "warn" if not cfg["auto_sell"] else "info"}]
+                         + ([{"t": "Also managing positions you bought by hand", "k": "info"}] if raw.get("hand_over") else [])})
     return cfg
 
 
@@ -123,22 +140,22 @@ def _candidates(pid, cfg, p):
 _scan_locks = {}
 
 
-def scan(pid, force=False):
+def scan(pid, force=False, log=True):
     """One scan-and-buy pass. Only one scan per profile at a time, otherwise two could buy the same stock."""
     with _lock:
         lk = _scan_locks.setdefault(pid, threading.Lock())
     if not lk.acquire(blocking=False):
         return {"ts": iso(), "bought": [], "considered": [], "notes": ["A scan is already running for this profile"]}
     try:
-        return _scan(pid, force)
+        return _scan(pid, force, log)
     finally:
         lk.release()
 
 
-def _scan(pid, force=False):
+def _scan(pid, force=False, log=True):
     cfg = get_cfg(pid)
     p = trading.get_profile(pid)
-    res = {"ts": iso(), "bought": [], "considered": [], "notes": []}
+    res = {"ts": iso(), "bought": [], "considered": [], "notes": [], "trade_ids": []}
     if p["paused"]:
         res["notes"].append("Profile is paused")
     elif cfg["budget"] <= 0:
@@ -198,6 +215,7 @@ def _scan(pid, force=False):
                            f"20d {'-' if mom is None else f'{mom:+.1f}%'}, vol {comp['volatility'] and round(comp['volatility'], 1)}%")
                     try:
                         t = trading.place_order(pid, sym, "BUY", shares, "AUTOPILOT", why)
+                        res["trade_ids"].append(t["id"])
                         res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc,
                                               "amount": round(t["shares"] * t["price"], 2), "why": why})
                         remaining -= t["shares"] * t["price"] * fee_mult
@@ -206,20 +224,37 @@ def _scan(pid, force=False):
             elif cands:
                 res["notes"].append("No stock has a fresh Investing.com STRONG BUY with a high enough score right now")
     db.set_kv(f"scan_last:{pid}", res)
-    if res["bought"]:
-        db.log_event(pid, "autopilot", "Auto-buy: " + "; ".join(f"BOUGHT {b['shares']} {b['symbol']} @ {b['price']:,.2f}" for b in res["bought"]))
-    else:
-        db.log_event(pid, "autopilot", "Auto-buy scan: nothing bought" + (f" ({res['notes'][0]})" if res["notes"] else ""))
+    if log:
+        db.log_event(pid, "scan", scan_title(res), scan_detail(res))
     return res
 
 
+def scan_title(res):
+    if res["bought"]:
+        return "Auto-buy scan: bought " + ", ".join(f"{b['shares']} {b['symbol']}" for b in res["bought"])
+    return "Auto-buy scan: nothing bought" + (f" - {res['notes'][0]}" if res["notes"] else "")
+
+
+def scan_detail(res):
+    kids = []
+    cons = res.get("considered") or []
+    if cons:
+        q = sum(1 for c in cons if c.get("result") == "qualified")
+        kids.append({"t": f"Checked the {len(cons)} best-looking stocks on Investing.com; {q} had a fresh STRONG BUY with a high enough score", "k": "info"})
+    for b in res["bought"]:
+        kids.append({"t": f"Picked {b['symbol']} (score {b['score']:g}): {b['why'].split(': ', 1)[-1]}", "k": "buy"})
+    for c in cons:
+        if c.get("result") != "qualified":
+            kids.append({"t": f"Skipped {c['symbol']}: {c['result']}", "k": "skip"})
+    kids += [{"t": n, "k": "warn"} for n in res.get("notes", [])]
+    return {"children": kids[:16], "trade_ids": res.get("trade_ids", [])}
+
+
 def maybe_scan(pid):
-    """Called from the autopilot cycle: runs a scan if auto-buy is on. Returns action strings."""
-    cfg = get_cfg(pid)
-    if not cfg["on"]:
-        return [], []
-    res = scan(pid)
-    return [f"BOUGHT {b['shares']} {b['symbol']} @ {b['price']:,.2f} - AUTO-BUY score {b['score']:g}" for b in res["bought"]], res["notes"][:3]
+    """Called from the autopilot cycle (which writes the timeline entry). Returns the scan result or None if auto-buy is off."""
+    if not get_cfg(pid)["on"]:
+        return None
+    return scan(pid, log=False)
 
 
 def start_background(pid, force=True):
@@ -232,7 +267,7 @@ def start_background(pid, force=True):
 
     def work():
         try:
-            scan(pid, force=force)
+            scan(pid, force=force, log=True)
         except Exception as e:
             log.exception("scan failed")
             db.set_kv(f"scan_last:{pid}", {"ts": iso(), "bought": [], "considered": [], "notes": [f"Scan failed: {e}"]})

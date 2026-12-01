@@ -83,6 +83,7 @@ def refresh_universe(force_history=False):
         rows, kmiall_loaded, errors = _fetch_flags()
         if not rows:
             _set_status(running=False, message="PSX unreachable: " + "; ".join(errors)[:300], ok=False)
+            db.log_event(0, "alert", "Could not reach PSX to refresh market data", {"children": [{"t": e, "k": "warn"} for e in errors[:3]]})
             raise psx_source.PSXError("No companies discovered: " + "; ".join(errors)[:300])
         now_s, today = iso(), now_pkt().date().isoformat()
         with db.tx() as c:
@@ -116,6 +117,10 @@ def refresh_universe(force_history=False):
                     errors=errors[:6], kmiall_loaded=bool(kmiall_loaded),
                     message=f"{len(syms)} companies, {hist_fail} with under 30 days of history ({hs['bars_added']} bars added, {hs['adjusted']} corporate-action adjustments)")
         db.set_kv("last_universe_at", iso())
+        db.log_event(0, "system", f"Market data refreshed: {len(syms)} companies",
+                     {"children": [{"t": f"{hs['bars_added']} new daily price bars downloaded from PSX", "k": "info"},
+                                   {"t": f"{hist_fail} companies still have fewer than 30 days of history", "k": "warn" if hist_fail else "ok"}]
+                      + [{"t": e, "k": "warn"} for e in errors[:3]]})
         return {"count": len(syms), "history_failures": hist_fail, "errors": errors}
     finally:
         _lock.release()

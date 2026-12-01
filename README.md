@@ -6,16 +6,21 @@ autopilot with profit/loss guardrails) and sends WhatsApp updates through WAHA. 
 
 ## Quick start (Windows)
 
-* Double-click **`start_psx.bat`**: first run creates the environment and installs packages, then opens the dashboard.
-* **`run_checks.bat`**: offline tests + live test of PSX / Investing.com (do this once first).
-* `start_psx.bat demo`: same app with fake data in `demo_home`.
-* **`autostart_on.bat` / `autostart_off.bat`**: start automatically when you log in to Windows.
+* Double-click **`bat\control.bat`**: a menu that starts, stops and restarts the server, opens the dashboard, pushes/pulls
+  updates through GitHub, runs the checks, backs up the database and turns auto-start on or off. It shows whether the
+  server is running, the version, auto-start and the last backup at the top. It also takes a command:
+  `bat\control.bat status|start|stop|restart|open|local|demo|push|pull|backup|checks|autostart`.
+* All scripts live in the **`bat`** folder; the address, port and GitHub settings are in **`bat\config.bat`** (or menu option S).
+* First run creates the environment and installs packages. Do `bat\run_checks.bat` once first (offline tests + live test of PSX / Investing.com).
+* `bat\start_psx.bat demo`: same app with fake data in `demo_home`.
+* `bat\autostart_on.bat` / `autostart_off.bat`: start automatically when you log in to Windows.
+* `bat\backup_db.bat`: copies the database to `backups\` (newest 14 kept); `pull_on_prod.bat` does this before every update.
 
 ## Production (LAN) and public access
 
-* **`start_prod.bat`** serves the dashboard at **http://192.168.10.4:8501/** (edit HOST/PORT inside the file if the PC's IP changes)
-  with the waitress production server. `autostart_on.bat` now starts this one at Windows login.
-* **`open_firewall_lan.bat`** (run as Administrator) lets only `192.168.10.x` reach port 8501.
+* **`bat\start_prod.bat`** serves the dashboard at **http://192.168.10.4:8501/** (change HOST/PORT in `bat\config.bat` if the PC's IP changes)
+  with the waitress production server. `bat\autostart_on.bat` starts this one at Windows login.
+* **`bat\open_firewall_lan.bat`** (run as Administrator) lets only your local network (taken from HOST) reach the port.
 * Public address `119.160.105.112:84` = a router port-forward: external TCP 84 -> 192.168.10.4:8501.
 * Built-in protections: login required, password set only from the local network on first run (8+ characters),
   5 wrong passwords lock that IP for 15 minutes, CSRF tokens, security headers, 12-hour sessions.
@@ -105,3 +110,51 @@ allocation per stock". Autopilot then manages them like any other position (max 
 "Scan & buy now" runs it immediately. The score (0-100) rewards broad moving-average agreement, RSI between 45 and 65,
 positive MACD, 20-day momentum and volatility, and penalises stocks already near their daily limit. It is a rule-based
 ranking, not a forecast: it can't guarantee profit. All money is simulated.
+
+## Auto-sell, hand-over and the Timeline
+In the Auto-buy panel, **Auto-buy** and **Auto-sell** are separate switches. With auto-sell ON the autopilot sells on your
+max profit / max loss rules and on STRONG SELL. With it OFF it never sells; it only records an ALERT. **Hand everything over**
+turns on both, enables autopilot, and lets it manage positions you bought by hand too.
+
+The **Timeline** tab shows, per profile, a live "right now" panel (what is switched on, what is running, next check) and a
+dated tree of everything: what you did, each autopilot cycle (what it checked, why it acted or didn't, the trades it made),
+guardrail sells, WhatsApp messages and system events such as market-data refreshes or Investing.com limiting requests.
+Filters: Everything / What I did / What the autopilot did / System / Trades only.
+
+## Ledger
+Tab **Ledger**: one line for every movement of a profile's cash with a running balance: starting capital, cash added or
+withdrawn, each purchase and sale, and each commission on its own line. A check confirms the ledger balance equals the
+profile's cash. Filters: All / Buys & sells / Fees / Cash in-out. **Download CSV** exports the whole ledger. **Add cash**
+and **Withdraw cash** change the capital base (so a deposit is not counted as profit). Databases from before the ledger
+existed are rebuilt automatically from the trade history on first start.
+
+## Mobile app
+See MOBILE_API.md: view-only token-secured API (profiles, dashboard, holdings, trades, ledger, notifications).
+
+## WhatsApp recipients
+Autopilot & WAHA Settings > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
+messages, off = kept in the list but skipped), a **Test** button that messages only that recipient, and **Remove**.
+Add a number (03001234567 or 923001234567) or a group (paste its invite link and press Find group, or pick it from the
+groups your WAHA account is in). Each profile with "WhatsApp each cycle" on sends its own message, so with two such
+profiles every recipient gets two messages per cycle; the list tells you when that is the case. The single number and
+group fields of older versions are moved into this list automatically on first start.
+
+## Keep winners while Investing.com still says STRONG BUY
+Under Max profit / Max loss in the Autopilot panel:
+- **At max profit, keep the stock while Investing.com still says STRONG BUY** (off by default). When profit reaches
+  Max profit and the fresh Investing.com verdict is STRONG BUY, the stock is kept. It is sold on the next check where
+  the verdict is no longer STRONG BUY (or no fresh Investing.com verdict is available).
+- **Then sell if profit falls this many points below its high** (default 3). Once a stock is being kept past its target,
+  the app remembers the highest profit it reached and sells if profit falls that many points below it, even if the
+  verdict is still STRONG BUY, so a long run is not given back. Max loss still applies as before.
+- Everything is shown in the Timeline ("kept: still STRONG BUY ...", "Gain protection: ...").
+- With auto-sell off, none of this sells anything; you still get an alert when it would have sold.
+
+## Range guide (day range and 52-week range)
+Under the limits, type a stock (or pick one you hold) and press **Show ranges**. It reads the day range and 52-week
+range from the PSX company page (Investing.com if PSX has none, then our stored closing prices for the 52-week range)
+and draws them with your stop and target prices, your average cost and the current price. It tells you whether your
+target is above the 52-week high, whether your stop is below the 52-week low, and whether the stop is smaller than two
+days of normal movement for that stock. Two buttons fill the boxes with the 52-week-high profit and 52-week-low loss
+reference points (press Save to apply). The picture updates as you edit the numbers. These are reference points from
+past prices, not a forecast.

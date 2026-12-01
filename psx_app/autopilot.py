@@ -34,6 +34,33 @@ def _refresh_news(symbols):
             log.info("news %s: %s", s, e)
 
 
+# --- "keep while still STRONG BUY": remember the highest profit % a held position reached after passing max profit ---
+def _pk(pid, sym):
+    return f"hold_peak:{pid}:{sym}"
+
+
+def _peak(pid, sym, opened):
+    v = db.get_kv(_pk(pid, sym))
+    return v["peak"] if isinstance(v, dict) and v.get("opened") == opened else None
+
+
+def _set_peak(pid, sym, opened, peak):
+    db.set_kv(_pk(pid, sym), {"peak": round(peak, 4), "opened": opened})
+
+
+def _clear_peak(pid, sym):
+    with db.tx() as c:
+        c.execute("DELETE FROM kv WHERE key=?", (_pk(pid, sym),))
+
+
+def _drop_stale_peaks(pid, held):
+    prefix = f"hold_peak:{pid}:"
+    with db.tx() as c:
+        for r in c.execute("SELECT key FROM kv WHERE key LIKE ?", (prefix + "%",)).fetchall():
+            if r["key"][len(prefix):] not in held:
+                c.execute("DELETE FROM kv WHERE key=?", (r["key"],))
+
+
 _pid_locks = {}
 _pid_locks_guard = threading.Lock()
 
@@ -59,43 +86,88 @@ def _run_cycle(pid, force=False, notify=True):
             return {"skipped": "autopilot is off"}
         if p["market_hours_only"] and not market.is_open():
             return {"skipped": "market closed"}
-    actions, notes = [], []
+    cfg = scanner.get_cfg(pid)
+    auto_sell = cfg["auto_sell"]
+    actions, notes, kids, trade_ids = [], [], [], []
+    kids.append({"t": f"Mode: auto-buy {'ON' if cfg['on'] else 'OFF'}, auto-sell {'ON' if auto_sell else 'OFF'}"
+                      + (", managing manual positions too" if p["manage_manual"] else "") + (" (run by you)" if force else ""), "k": "info"})
     universe.ensure_quotes(240 if not force else 60)
 
-    # 1) guardrails on every holding
+    def sold(h, why, source):
+        t = trading.place_order(pid, h["symbol"], "SELL", h["shares"], source, why)
+        trade_ids.append(t["id"])
+        actions.append(f"SOLD {t['shares']} {t['symbol']} @ {t['price']:,.2f} - {why}")
+        kids.append({"t": f"Sold {t['symbol']}: {why}", "k": "sell"})
+
+    # 1) guardrails on every holding (max profit / max loss)
     pf = trading.portfolio(pid)
+    keep, trail = bool(p["keep_if_strong"]), p["trail_pct"]
+    opened = {r["symbol"]: r["opened"] for r in db.rows("SELECT symbol, opened FROM holdings WHERE profile_id=?", (pid,))}
+    _drop_stale_peaks(pid, opened)
     for h in pf["holdings"]:
-        why = None
+        sym, why = h["symbol"], None
+        peak = _peak(pid, sym, opened.get(sym))
         if h["pl_pct"] >= p["max_profit_pct"]:
             why = f"Max profit {p['max_profit_pct']:g}% reached ({h['pl_pct']:+.2f}%)"
+            if keep:
+                sig = signals.get_signal(sym)
+                strong = sig.get("verdict") == "STRONG BUY" and signals.may_trigger_buy(sig)
+                if strong and peak is not None and h["pl_pct"] <= peak - trail:
+                    why = f"Gain protection: profit fell to {h['pl_pct']:+.2f}% from its high of {peak:+.2f}% (limit {trail:g} points)"
+                elif strong:
+                    peak = max(peak if peak is not None else h["pl_pct"], h["pl_pct"])
+                    _set_peak(pid, sym, opened.get(sym), peak)
+                    kids.append({"t": f"{sym}: {why}, but Investing.com still says STRONG BUY, so it is kept. "
+                                      f"It will be sold when the verdict weakens or profit falls to {peak - trail:+.2f}% (high {peak:+.2f}% minus {trail:g})",
+                                 "k": "ok"})
+                    continue
+                else:
+                    now_v = sig.get("verdict") or "no verdict"
+                    why += (f" and Investing.com no longer says STRONG BUY ({now_v})" if sig.get("verdict")
+                            else " and there is no fresh Investing.com STRONG BUY")
+        elif keep and peak is not None and h["pl_pct"] <= peak - trail and h["pl_pct"] > -p["max_loss_pct"]:
+            why = f"Gain protection: profit fell to {h['pl_pct']:+.2f}% from its high of {peak:+.2f}% (limit {trail:g} points)"
         elif h["pl_pct"] <= -p["max_loss_pct"]:
             why = f"Max loss {p['max_loss_pct']:g}% reached ({h['pl_pct']:+.2f}%)"
-        if why:
-            try:
-                t = trading.place_order(pid, h["symbol"], "SELL", h["shares"], "GUARDRAIL", why)
-                actions.append(f"SOLD {t['shares']} {t['symbol']} @ {t['price']:,.2f} - {why}")
-            except trading.OrderError as e:
-                notes.append(f"{h['symbol']}: guardrail sell blocked ({e})")
+        if not why:
+            continue
+        if not auto_sell:
+            actions.append(f"ALERT {h['symbol']}: {why} - auto-sell is OFF, not sold")
+            kids.append({"t": f"{h['symbol']}: {why}. Auto-sell is OFF so nothing was sold - your decision", "k": "warn"})
+            continue
+        try:
+            sold(h, why, "GUARDRAIL")
+            _clear_peak(pid, sym)
+        except trading.OrderError as e:
+            notes.append(f"{h['symbol']}: guardrail sell blocked ({e})")
+            kids.append({"t": f"{h['symbol']}: guardrail sell blocked ({e})", "k": "warn"})
 
-    # 2) technical exits (STRONG SELL)
+    # 2) technical exits (STRONG SELL) + a status line for every holding
     pf = trading.portfolio(pid)
-    held = [h["symbol"] for h in pf["holdings"]]
     for h in pf["holdings"]:
         sig = signals.get_signal(h["symbol"])
         if sig.get("note"):
             notes.append(f"{h['symbol']}: {sig['note']}")
-        if sig.get("verdict") == "STRONG SELL" and sig.get("reliable", 1):
+        verdict = sig.get("verdict")
+        label = f"{h['symbol']}: {verdict or 'no verdict'} ({sig.get('source')}), P/L {h['pl_pct']:+.1f}%"
+        if verdict == "STRONG SELL" and sig.get("reliable", 1):
             if h["manual_lock"] and not p["manage_manual"]:
                 notes.append(f"{h['symbol']}: STRONG SELL ignored (manual position, autopilot not allowed to sell it)")
+                kids.append({"t": f"{label} - STRONG SELL ignored: it is a position you bought by hand", "k": "skip"})
+                continue
+            if not auto_sell:
+                actions.append(f"ALERT {h['symbol']}: STRONG SELL - auto-sell is OFF, not sold")
+                kids.append({"t": f"{label} - STRONG SELL, but auto-sell is OFF so it was kept", "k": "warn"})
                 continue
             try:
-                t = trading.place_order(pid, h["symbol"], "SELL", h["shares"], "AUTOPILOT",
-                                        f"STRONG SELL ({sig.get('source')})")
-                actions.append(f"SOLD {t['shares']} {t['symbol']} @ {t['price']:,.2f} - STRONG SELL")
+                sold(h, f"STRONG SELL ({sig.get('source')})", "AUTOPILOT")
             except trading.OrderError as e:
                 notes.append(f"{h['symbol']}: exit blocked ({e})")
+                kids.append({"t": f"{label} - exit blocked ({e})", "k": "warn"})
+        else:
+            kids.append({"t": f"{label} - kept", "k": "ok"})
 
-    # 3) technical entries (STRONG BUY from Investing.com only)
+    # 3) technical entries from the watchlist (STRONG BUY from Investing.com only)
     pf = trading.portfolio(pid)
     equity = pf["scorecard"]["equity"]
     held = {h["symbol"] for h in pf["holdings"]}
@@ -112,9 +184,11 @@ def _run_cycle(pid, force=False, notify=True):
             continue
         sig = signals.get_signal(sym)
         if sig.get("verdict") != "STRONG BUY":
+            kids.append({"t": f"Watching {sym}: {sig.get('verdict') or 'no verdict'} - no entry", "k": "skip"})
             continue
         if not signals.may_trigger_buy(sig):
             notes.append(f"{sym}: STRONG BUY ignored - needs a fresh Investing.com verdict (have {sig.get('source')})")
+            kids.append({"t": f"Watching {sym}: STRONG BUY ignored - needs a fresh Investing.com verdict (have {sig.get('source')})", "k": "skip"})
             continue
         cash_p = trading.get_profile(pid)["cash_p"]
         budget_p = min(int(equity * 100 * p["max_alloc_pct"] / 100.0), cash_p)
@@ -122,22 +196,31 @@ def _run_cycle(pid, force=False, notify=True):
         shares = int(budget_p / (comp["price_p"] * fee_mult))
         if shares < 1:
             notes.append(f"{sym}: not enough cash for 1 share within the allocation limit")
+            kids.append({"t": f"{sym}: not enough cash for 1 share within the allocation limit", "k": "warn"})
             continue
         try:
             t = trading.place_order(pid, sym, "BUY", shares, "AUTOPILOT", f"STRONG BUY ({sig.get('source')})")
+            trade_ids.append(t["id"])
             actions.append(f"BOUGHT {t['shares']} {t['symbol']} @ {t['price']:,.2f} - STRONG BUY")
+            kids.append({"t": f"Bought {t['symbol']} from your watchlist: STRONG BUY", "k": "buy"})
             buys += 1
         except trading.OrderError as e:
             notes.append(f"{sym}: entry blocked ({e})")
+            kids.append({"t": f"{sym}: entry blocked ({e})", "k": "warn"})
 
     # 3b) auto-buy scanner: ranks every stock and buys within the user's spending limit
+    scan_res = None
     try:
-        a, n = scanner.maybe_scan(pid)
-        actions += a
-        notes += n
+        scan_res = scanner.maybe_scan(pid)
+        if scan_res:
+            trade_ids += scan_res.get("trade_ids", [])
+            actions += [f"BOUGHT {b['shares']} {b['symbol']} @ {b['price']:,.2f} - AUTO-BUY score {b['score']:g}" for b in scan_res["bought"]]
+            notes += scan_res["notes"][:3]
+            kids += [{"t": c["t"], "k": c["k"]} for c in scanner.scan_detail(scan_res)["children"]]
     except Exception as e:
         log.exception("scanner failed")
         notes.append(f"auto-buy scan failed: {e}")
+        kids.append({"t": f"Auto-buy scan failed: {e}", "k": "warn"})
 
     # 4) housekeeping
     after = trading.portfolio(pid)
@@ -147,14 +230,19 @@ def _run_cycle(pid, force=False, notify=True):
         c.execute("UPDATE profiles SET last_run=?, next_run=? WHERE id=?",
                   (iso(now), iso(now + timedelta(minutes=p["interval_min"])), pid))
     summary = {"actions": actions, "notes": notes[:10]}
-    db.log_event(pid, "autopilot", "; ".join(actions) if actions else "Cycle ran, no trades" + (f" ({'; '.join(notes[:3])})" if notes else ""))
+    n_trades = len(trade_ids)
+    title = (f"Autopilot cycle: {n_trades} trade{'s' if n_trades != 1 else ''}" if n_trades else "Autopilot cycle: no trades")
+    if any(a.startswith("ALERT") for a in actions):
+        title += " - needs your attention"
+    db.log_event(pid, "autopilot", title, {"children": kids[:30], "trade_ids": trade_ids, "forced": bool(force)})
     if notify and p["whatsapp_on"] and waha.configured():
         try:
             waha.notify(pid, "cycle", actions)
             summary["whatsapp"] = "sent"
+            db.log_event(pid, "whatsapp", "WhatsApp update sent", {"children": [{"t": a, "k": "info"} for a in actions[:6]]})
         except Exception as e:
             summary["whatsapp"] = f"failed: {e}"
-            db.log_event(pid, "whatsapp", f"Send failed: {e}")
+            db.log_event(pid, "alert", f"WhatsApp send failed: {e}")
     return summary
 
 

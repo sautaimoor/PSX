@@ -6,9 +6,9 @@ import re
 import secrets
 import time
 from functools import wraps
-from flask import Flask, jsonify, request, session, redirect, render_template, url_for
+from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, signals, universe, autopilot, scanner, waha, investing, xmlstore, market, psx_source, urls, urlcheck
+from . import config, db, trading, ranges, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -48,8 +48,8 @@ def create_app():
     # ---------- auth ----------
     @app.before_request
     def guard():
-        if request.endpoint in ("login", "static", "favicon"):
-            return
+        if request.endpoint in ("login", "static", "favicon") or request.path.startswith("/api/m/"):
+            return                                   # /api/m/ has its own bearer-token check (read-only)
         if not session.get("ok"):
             if request.path.startswith("/api/"):
                 return jsonify(error="Not signed in"), 401
@@ -181,7 +181,7 @@ def create_app():
         for p in trading.list_profiles():
             out.append({**{k: p[k] for k in ("id", "name", "shariah_only", "paused", "autopilot_on", "interval_min",
                                              "max_profit_pct", "max_loss_pct", "max_alloc_pct", "market_hours_only",
-                                             "whatsapp_on", "manage_manual", "last_run", "next_run", "last_wa", "epoch")},
+                                             "whatsapp_on", "manage_manual", "keep_if_strong", "trail_pct", "last_run", "next_run", "last_wa", "epoch")},
                         "start_cash": pkr(p["start_cash_p"]), "cash": pkr(p["cash_p"]),
                         "watchlist": trading.watchlist(p["id"])})
         return {"profiles": out}
@@ -196,21 +196,35 @@ def create_app():
     @app.post("/api/profiles/<int:pid>/update")
     @api
     def update_profile(pid):
-        trading.update_profile(pid, body())
+        b = body()
+        before = trading.get_profile(pid)
+        trading.update_profile(pid, b)
+        after = trading.get_profile(pid)
+        labels = {"autopilot_on": "Autopilot", "interval_min": "Check every (min)", "max_profit_pct": "Max profit %", "max_loss_pct": "Max loss %",
+                  "max_alloc_pct": "Max per stock %", "market_hours_only": "Only during market hours", "whatsapp_on": "WhatsApp each cycle",
+                  "manage_manual": "Manage my manual positions", "shariah_only": "Shariah-only",
+                  "keep_if_strong": "Keep at max profit while STRONG BUY", "trail_pct": "Protect gains (points below the high)"}
+        ch = []
+        for k, lab in labels.items():
+            if k in b and before[k] != after[k]:
+                f = (lambda v: ("ON" if v else "OFF")) if k in ("autopilot_on", "market_hours_only", "whatsapp_on", "manage_manual", "shariah_only", "keep_if_strong") else (lambda v: f"{v:g}")
+                ch.append({"t": f"{lab}: {f(before[k])} -> {f(after[k])}", "k": "info"})
+        if ch:
+            db.log_event(pid, "user", "Changed autopilot settings", {"children": ch})
         return {"ok": True}
 
     @app.post("/api/profiles/<int:pid>/pause")
     @api
     def pause(pid):
         trading.update_profile(pid, {"paused": 1})
-        db.log_event(pid, "profile", "Paused")
+        db.log_event(pid, "user", "Paused the profile (automatic trading stops; manual orders still work)")
         return {"ok": True}
 
     @app.post("/api/profiles/<int:pid>/resume")
     @api
     def resume(pid):
         trading.update_profile(pid, {"paused": 0})
-        db.log_event(pid, "profile", "Resumed")
+        db.log_event(pid, "user", "Resumed the profile")
         return {"ok": True}
 
     @app.post("/api/profiles/<int:pid>/reset")
@@ -224,6 +238,7 @@ def create_app():
     def watch(pid):
         b = body()
         trading.watch(pid, b.get("symbol"), bool(b.get("on", True)))
+        db.log_event(pid, "user", f"{'Added' if b.get('on', True) else 'Removed'} {safe_symbol(b.get('symbol'))} {'to' if b.get('on', True) else 'from'} the watchlist")
         return {"ok": True}
 
     # ---------- orders & portfolio ----------
@@ -255,18 +270,22 @@ def create_app():
     @app.post("/api/autopilot/run")
     @api
     def run_now():
-        return autopilot.run_cycle(int(body()["profile_id"]), force=True)
+        pid = int(body()["profile_id"])
+        db.log_event(pid, "user", "Pressed 'Run autopilot now'")
+        return autopilot.run_cycle(pid, force=True)
 
     @app.post("/api/whatsapp/send")
     @api
     def wa_send():
-        n = waha.notify(int(body()["profile_id"]), "manual")
+        pid = int(body()["profile_id"])
+        n = waha.notify(pid, "manual")
+        db.log_event(pid, "user", "Sent a portfolio snapshot to WhatsApp")
         return {"sent": True, "messages": n}
 
     @app.post("/api/whatsapp/test")
     @api
     def wa_test():
-        waha.send_text("PSX Advisor: WAHA connection test OK.")
+        n = waha.send_text("PSX Advisor: WAHA connection test OK.")
         return {"sent": True}
 
     # ---------- auto-buy scanner ----------
@@ -275,6 +294,81 @@ def create_app():
     def scan_state(pid):
         trading.get_profile(pid)
         return scanner.state(pid)
+
+    # ---------- range guide (day range, 52-week range) ----------
+    @app.get("/api/ranges/<int:pid>")
+    @api
+    def range_guide(pid):
+        sym = (request.args.get("symbol") or "").strip()
+        if not sym:
+            raise ValueError("Enter a stock symbol")
+        return ranges.guide(pid, sym, force=request.args.get("refresh") == "1",
+                            max_profit=request.args.get("max_profit"), max_loss=request.args.get("max_loss"))
+
+    # ---------- mobile app access ----------
+    mobile.register(app)
+
+    @app.get("/api/mobile/tokens")
+    @api
+    def mobile_tokens():
+        return {"tokens": mobile.list_tokens()}
+
+    @app.post("/api/mobile/tokens")
+    @api
+    def mobile_token_create():
+        return mobile.create_token(body().get("name"))
+
+    @app.post("/api/mobile/tokens/revoke")
+    @api
+    def mobile_token_revoke():
+        mobile.revoke_token(int(body().get("id")))
+        return {"ok": True}
+
+    # ---------- ledger ----------
+    @app.get("/api/ledger/<int:pid>")
+    @api
+    def ledger_get(pid):
+        lim = max(10, min(int(request.args.get("limit") or 100), 500))
+        out = ledger.entries(pid, request.args.get("filter") or "all", lim, request.args.get("before") or None)
+        if not request.args.get("before"):
+            out["summary"] = ledger.summary(pid)
+        return out
+
+    @app.get("/api/ledger/<int:pid>/export.csv")
+    def ledger_csv(pid):
+        try:
+            name, text = ledger.export_csv(pid)
+        except trading.OrderError as e:
+            return jsonify(error=str(e)), 400
+        safe = "".join(ch if ch.isalnum() else "_" for ch in name)[:40] or "profile"
+        return Response("\ufeff" + text, mimetype="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="ledger_{safe}.csv"'})
+
+    @app.post("/api/ledger/<int:pid>/deposit")
+    @api
+    def ledger_deposit(pid):
+        b = body()
+        ledger.deposit(pid, b.get("amount"), b.get("note", ""))
+        return {"summary": ledger.summary(pid)}
+
+    @app.post("/api/ledger/<int:pid>/withdraw")
+    @api
+    def ledger_withdraw(pid):
+        b = body()
+        ledger.withdraw(pid, b.get("amount"), b.get("note", ""))
+        return {"summary": ledger.summary(pid)}
+
+    @app.get("/api/timeline/<int:pid>")
+    @api
+    def timeline_get(pid):
+        flt = request.args.get("filter") or "all"
+        if flt not in ("all", "you", "autopilot", "system", "trades"):
+            raise ValueError("Unknown filter")
+        lim = max(10, min(int(request.args.get("limit") or 60), 200))
+        out = timeline.build(pid, flt, lim, request.args.get("before") or None)
+        if not request.args.get("before"):
+            out["now"] = timeline.now_status(pid)
+        return out
 
     @app.post("/api/scan/<int:pid>/config")
     @api
@@ -287,7 +381,10 @@ def create_app():
         trading.get_profile(pid)
         if scanner.get_cfg(pid)["budget"] <= 0:
             raise ValueError("Enter a spending limit first and press Save")
-        return {"started": scanner.start_background(pid, force=True)}
+        started = scanner.start_background(pid, force=True)
+        if started:
+            db.log_event(pid, "user", "Pressed 'Scan & buy now'")
+        return {"started": started}
 
     @app.get("/api/whatsapp/groups")
     @api
@@ -305,14 +402,44 @@ def create_app():
         gid = waha.join_group(body().get("link"))
         return {"id": gid}
 
-    @app.post("/api/whatsapp/group/save")
+    def _rec_view(r):
+        return {**r, "display": ("+" + r["id"].split("@")[0]) if r["kind"] == "number" else (r["label"] or r["id"])}
+
+    @app.get("/api/whatsapp/recipients")
     @api
-    def wa_group_save():
+    def wa_recipients():
+        lst = waha.recipients()
+        return {"recipients": [_rec_view(r) for r in lst], "active": sum(1 for r in lst if r["enabled"]),
+                "configured": waha.configured(), "profiles_sending": [p["name"] for p in trading.list_profiles() if p["whatsapp_on"]]}
+
+    @app.post("/api/whatsapp/recipients/add")
+    @api
+    def wa_recipient_add():
         b = body()
-        gid = waha.check_group_id(b.get("id")) if b.get("id") else ""
-        db.set_setting("waha_group_id", gid)
-        db.set_setting("waha_group_name", (b.get("name") or "")[:80] if gid else "")
-        return {"ok": True, "id": gid}
+        r = waha.add_recipient(b.get("value") or b.get("id"), b.get("label") or b.get("name") or "")
+        db.log_event(0, "user", f"WhatsApp recipient added: {r['label'] or r['id'].split('@')[0]}")
+        return _rec_view(r)
+
+    @app.post("/api/whatsapp/recipients/toggle")
+    @api
+    def wa_recipient_toggle():
+        b = body()
+        r = waha.set_recipient_enabled(b.get("id"), bool(b.get("enabled")))
+        db.log_event(0, "user", f"WhatsApp recipient {'switched on' if r['enabled'] else 'switched off'}: {r['label'] or r['id'].split('@')[0]}")
+        return _rec_view(r)
+
+    @app.post("/api/whatsapp/recipients/remove")
+    @api
+    def wa_recipient_remove():
+        r = waha.remove_recipient(body().get("id"))
+        db.log_event(0, "user", f"WhatsApp recipient removed: {r['label'] or r['id'].split('@')[0]}")
+        return {"ok": True}
+
+    @app.post("/api/whatsapp/recipients/test")
+    @api
+    def wa_recipient_test():
+        waha.send_text("PSX Advisor: test message for this recipient.", only=body().get("id"))
+        return {"sent": True}
 
     # ---------- settings & mapping ----------
     SECRET = {"waha_api_key"}
@@ -332,6 +459,8 @@ def create_app():
         for k, v in body().items():
             if k in SECRET and v == "********":
                 continue
+            if k in ("waha_recipients", "waha_group_id", "waha_group_name"):
+                continue                                  # managed through /api/whatsapp/recipients
             if k == "waha_number" and v:
                 v = waha.normalize_number(v)
             if k == "waha_group_id" and v:

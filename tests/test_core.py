@@ -12,7 +12,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler  # noqa: E402
+from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -716,7 +716,7 @@ class TestInstanceAndThreads(Base):
         gate, started = threading.Event(), threading.Event()
         orig = scanner._scan
 
-        def slow(pid_, force=False):
+        def slow(pid_, force=False, log=True):
             started.set()
             gate.wait(5)
             return {"ts": util.iso(), "bought": [], "considered": [], "notes": ["first"]}
@@ -731,6 +731,431 @@ class TestInstanceAndThreads(Base):
         gate.set()
         t.join(5)
         self.assertEqual(out[0]["notes"], ["first"])
+
+
+class TestMobileApi(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        mobile._fails.clear()
+        self.pid = trading.create_profile("Phone", 1_000_000)
+        self.app = web.create_app()
+        self.c = self.app.test_client()                                              # signed-out client (like the phone app)
+        self.tok = mobile.create_token("My phone")["token"]
+        self.h = {"Authorization": "Bearer " + self.tok}
+
+    def get(self, path, headers=None):
+        return self.c.get("/api/m/v1" + path, headers=self.h if headers is None else headers)
+
+    def test_token_lifecycle_and_storage(self):
+        self.assertTrue(self.tok.startswith("psx_"))
+        row = db.row("SELECT * FROM api_tokens")
+        self.assertNotIn(self.tok, str(row))                                         # only a hash is stored
+        self.assertEqual(row["prefix"], self.tok[:8])
+        self.assertEqual(self.get("/ping").get_json()["ok"], True)
+        self.assertIsNotNone(db.row("SELECT last_used FROM api_tokens")["last_used"])
+        mobile.revoke_token(row["id"])
+        self.assertEqual(self.get("/ping").status_code, 401)
+        with self.assertRaises(trading.OrderError):
+            mobile.create_token("  ")
+        for i in range(mobile.MAX_TOKENS):
+            try:
+                mobile.create_token(f"t{i}")
+            except trading.OrderError:
+                break
+        with self.assertRaises(trading.OrderError):
+            mobile.create_token("one too many")
+
+    def test_requires_valid_token_and_locks_out(self):
+        for hdr in ({}, {"Authorization": "Bearer nope"}, {"Authorization": "Bearer psx_" + "x" * 43}, {"Authorization": self.tok},
+                    {"Authorization": "Basic " + self.tok}):
+            self.assertEqual(self.get("/profiles", headers=hdr).status_code, 401, hdr)
+        for _ in range(mobile.MAX_FAILS):
+            self.get("/ping", headers={"Authorization": "Bearer bad"})
+        self.assertEqual(self.get("/ping").status_code, 429)                         # even a good token waits out the lockout
+
+    def test_session_login_does_not_open_mobile_api_and_token_does_not_open_dashboard_api(self):
+        self.c.post("/login", data={"password": "secret123"})
+        self.assertEqual(self.get("/profiles", headers={}).status_code, 401)         # a browser session is not a token
+        c2 = self.app.test_client()
+        self.assertEqual(c2.get("/api/ledger/%d" % self.pid, headers=self.h).status_code, 401)
+        self.assertEqual(c2.get("/api/profiles", headers=self.h).status_code, 401)
+        self.assertEqual(c2.post("/api/orders", headers=self.h, json={"profile_id": self.pid, "symbol": "DEM01", "side": "BUY", "shares": 1}).status_code, 401)
+
+    def test_read_only(self):
+        for path in ("/ping", f"/profiles/{self.pid}/holdings", "/notifications"):
+            for m in ("post", "put", "delete", "patch"):
+                r = getattr(self.c, m)("/api/m/v1" + path, headers=self.h, json={"a": 1})
+                self.assertEqual(r.status_code, 405, (m, path))
+
+    def test_data_endpoints(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "mine")
+        trading.place_order(self.pid, "DEM01", "SELL", 30, "AUTOPILOT", "STRONG SELL")
+        pr = self.get("/profiles").get_json()["profiles"][0]
+        self.assertEqual((pr["id"], pr["name"], pr["positions"]), (self.pid, "Phone", 1))
+        self.assertIn("auto_sell", pr)
+        d = self.get(f"/profiles/{self.pid}/dashboard").get_json()
+        self.assertIn("equity", d["scorecard"])
+        self.assertIn("headline", d["status"])
+        self.assertGreaterEqual(len(d["indices"]), 5)
+        h = self.get(f"/profiles/{self.pid}/holdings").get_json()["holdings"]
+        self.assertEqual((h[0]["symbol"], h[0]["shares"]), ("DEM01", 70))
+        self.assertIn("weight_pct", h[0])
+        t = self.get(f"/profiles/{self.pid}/trades?limit=1").get_json()["trades"]
+        self.assertEqual((len(t), t[0]["side"], t[0]["source"]), (1, "SELL", "AUTOPILOT"))
+        lg = self.get(f"/profiles/{self.pid}/ledger?filter=trades").get_json()
+        self.assertEqual({e["kind"] for e in lg["entries"]}, {"BUY", "SELL"})
+        self.assertEqual(self.get("/profiles/9999/holdings").status_code, 400)
+        self.assertEqual(self.get(f"/profiles/{self.pid}/trades?limit=abc").status_code, 400)
+        self.assertEqual(self.get(f"/profiles/{self.pid}/ledger?filter=zz").status_code, 400)
+
+    def test_notifications_feed(self):
+        other = trading.create_profile("Other", 100000)
+        db.log_event(self.pid, "user", "Paused the profile")                           # your own actions are not alerts
+        db.log_event(0, "system", "Market data refreshed")                             # routine system noise is not an alert
+        self.assertEqual(self.get("/notifications").get_json()["notifications"], [])
+        t = trading.place_order(self.pid, "DEM01", "BUY", 10, "AUTOPILOT", "AUTO-BUY test")
+        e1 = db.log_event(self.pid, "autopilot", "Autopilot cycle: 1 trade", {"children": [], "trade_ids": [t["id"]]})
+        e2 = db.log_event(self.pid, "autopilot", "Autopilot cycle: no trades")         # quiet cycle: no notification
+        e3 = db.log_event(self.pid, "autopilot", "Autopilot cycle: no trades - needs your attention",
+                          {"children": [{"t": "DEM01: Max loss 5% reached. Auto-sell is OFF so nothing was sold", "k": "warn"}]})
+        e4 = db.log_event(0, "alert", "Investing.com is limiting requests", {"children": [{"t": "HTTP 429", "k": "warn"}]})
+        e5 = db.log_event(other, "alert", "Other profile problem")
+        r = self.get("/notifications").get_json()
+        ids = [n["id"] for n in r["notifications"]]
+        self.assertEqual(ids, [e1, e3, e4, e5])
+        self.assertEqual(r["cursor"], e5 if e5 > e2 else e2)
+        first = r["notifications"][0]
+        self.assertEqual((first["level"], first["title"]), ("trade", "Bought 10 DEM01"))
+        self.assertIn("Bought 10 DEM01 @ PKR", first["body"][0])
+        self.assertEqual(r["notifications"][1]["level"], "warning")
+        self.assertIn("Max loss", r["notifications"][1]["body"][0])
+        mine = self.get(f"/notifications?profile_id={self.pid}").get_json()["notifications"]
+        self.assertEqual([n["id"] for n in mine], [e1, e3, e4])                          # system alerts + this profile only
+        nxt = self.get(f"/notifications?after={r['cursor']}").get_json()
+        self.assertEqual(nxt["notifications"], [])
+        self.assertEqual(nxt["cursor"], r["cursor"])
+        t2 = trading.place_order(self.pid, "DEM01", "SELL", 10, "GUARDRAIL", "Max profit 10% reached")
+        e6 = db.log_event(self.pid, "autopilot", "Autopilot cycle: 1 trade", {"trade_ids": [t2["id"]]})
+        nxt = self.get(f"/notifications?after={r['cursor']}").get_json()
+        self.assertEqual([n["id"] for n in nxt["notifications"]], [e6])                  # only what is new, oldest first
+        self.assertEqual(nxt["notifications"][0]["title"], "Sold 10 DEM01")
+        self.assertEqual(len(self.get("/notifications?limit=2").get_json()["notifications"]), 2)
+
+    def test_token_management_endpoints_need_the_dashboard_login(self):
+        c = self.app.test_client()
+        self.assertEqual(c.get("/api/mobile/tokens").status_code, 401)
+        self.assertEqual(c.post("/api/mobile/tokens", json={"name": "x"}).status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        self.assertEqual(c.post("/api/mobile/tokens", json={"name": "x"}).status_code, 403)         # CSRF
+        r = c.post("/api/mobile/tokens", json={"name": "Tablet"}, headers={"X-CSRF": csrf}).get_json()
+        self.assertTrue(r["token"].startswith("psx_"))
+        lst = c.get("/api/mobile/tokens").get_json()["tokens"]
+        self.assertNotIn(r["token"], str(lst))                                                       # never listed again
+        self.assertEqual(self.get("/ping", headers={"Authorization": "Bearer " + r["token"]}).status_code, 200)
+        c.post("/api/mobile/tokens/revoke", json={"id": r["id"]}, headers={"X-CSRF": csrf})
+        self.assertEqual(self.get("/ping", headers={"Authorization": "Bearer " + r["token"]}).status_code, 401)
+        self.assertEqual(c.post("/api/mobile/tokens/revoke", json={"id": 9999}, headers={"X-CSRF": csrf}).status_code, 400)
+
+
+class TestLedger(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Led", 1_000_000)
+
+    def assert_matches(self, pid=None):
+        pid = pid or self.pid
+        s = ledger.summary(pid)
+        self.assertTrue(s["matches"], s)
+        self.assertEqual(s["cash"], s["ledger_balance"])
+        return s
+
+    def test_funding_buy_sell_and_running_balance(self):
+        e = ledger.entries(self.pid)["entries"]
+        self.assertEqual([x["kind"] for x in e], ["FUNDING"])
+        self.assertEqual((e[0]["money_in"], e[0]["balance"]), (1_000_000.0, 1_000_000.0))
+        b = trading.place_order(self.pid, "DEM01", "BUY", 100)
+        e = ledger.entries(self.pid)["entries"]                                   # newest first
+        self.assertEqual([x["kind"] for x in e[:2]], ["BUY_FEE", "BUY"])
+        gross = round(b["price"] * 100, 2)
+        self.assertAlmostEqual(e[1]["money_out"], gross, places=2)
+        self.assertAlmostEqual(e[0]["money_out"], b["fee"], places=2)
+        self.assertAlmostEqual(e[0]["balance"], 1_000_000 - gross - b["fee"], places=2)
+        s = trading.place_order(self.pid, "DEM01", "SELL", 40)
+        e = ledger.entries(self.pid)["entries"]
+        self.assertEqual([x["kind"] for x in e[:2]], ["SELL_FEE", "SELL"])
+        self.assertAlmostEqual(e[1]["money_in"], round(s["price"] * 40, 2), places=2)
+        self.assertEqual(e[0]["trade_id"], s["id"])
+        sm = self.assert_matches()
+        self.assertEqual(sm["entries"], 5)
+        self.assertAlmostEqual(sm["fees"], b["fee"] + s["fee"], places=2)
+        self.assertAlmostEqual(sm["realized_pl"], s["realized"], places=2)
+        self.assertGreater(sm["in_open_positions_cost"], 0)
+        # money conservation: capital in - fees - spent + received = cash
+        self.assertAlmostEqual(sm["capital_in"] - sm["spent_on_buys"] + sm["received_from_sells"] - sm["fees"], sm["cash"], places=2)
+
+    def test_failed_orders_leave_no_entries(self):
+        n = ledger.summary(self.pid)["entries"]
+        with self.assertRaises(trading.OrderError):
+            trading.place_order(self.pid, "DEM01", "BUY", 10_000_000)             # not enough cash
+        with self.assertRaises(trading.OrderError):
+            trading.place_order(self.pid, "DEM01", "SELL", 5)                     # nothing held
+        self.assertEqual(ledger.summary(self.pid)["entries"], n)
+
+    def test_deposit_withdraw_and_capital_base(self):
+        base = trading.portfolio(self.pid)["scorecard"]["overall_pl"]
+        ledger.deposit(self.pid, "250,000".replace(",", ""), "top-up")
+        p = trading.get_profile(self.pid)
+        self.assertEqual((p["cash_p"], p["start_cash_p"]), (1_250_000_00, 1_250_000_00))
+        self.assertEqual(trading.portfolio(self.pid)["scorecard"]["overall_pl"], base)   # a deposit is not profit
+        ledger.withdraw(self.pid, 50000)
+        self.assertEqual(trading.get_profile(self.pid)["cash_p"], 1_200_000_00)
+        sm = self.assert_matches()
+        self.assertEqual((sm["deposits"], sm["withdrawals"], sm["capital_in"]), (250000.0, 50000.0, 1_250_000.0))
+        for bad in (0, -5, "abc", None, "1e400", 10**20):
+            for fn in (ledger.deposit, ledger.withdraw):
+                with self.assertRaises(trading.OrderError, msg=str(bad)):
+                    fn(self.pid, bad)
+        with self.assertRaises(trading.OrderError):
+            ledger.withdraw(self.pid, 9_999_999)                                   # more than the cash
+        trading.place_order(self.pid, "DEM01", "BUY", 1000)
+        cash = trading.get_profile(self.pid)["cash_p"] / 100
+        with self.assertRaises(trading.OrderError):
+            ledger.withdraw(self.pid, cash + 1)                                    # cash in stocks cannot be withdrawn
+        self.assert_matches()
+        self.assertTrue(any("Added PKR 250,000.00" in e["message"] for e in db.rows("SELECT message FROM events WHERE profile_id=?", (self.pid,))))
+
+    def test_reset_keeps_ledger_consistent(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 500)
+        trading.place_order(self.pid, "DEM02", "BUY", 300)
+        trading.reset_profile(self.pid)
+        sm = self.assert_matches()
+        kinds = [x["kind"] for x in ledger.entries(self.pid)["entries"]]
+        self.assertEqual(kinds[0], "RESET")
+        self.assertEqual(trading.get_profile(self.pid)["cash_p"], 1_000_000_00)
+        trading.place_order(self.pid, "DEM01", "BUY", 10)
+        self.assert_matches()
+
+    def test_autopilot_and_scanner_trades_are_ledgered(self):
+        scanner.set_cfg(self.pid, {"budget": 200000})
+        orig = signals.get_signal
+        signals.get_signal = lambda sym, **k: {"symbol": sym, "verdict": "STRONG BUY" if sym in ("DEM01", "DEM02") else "NEUTRAL",
+                                               "source": "demo", "reliable": 1, "ts": util.iso(), "ma_buy": 9, "ma_sell": 3, "rsi": 55.0, "macd": 1.0}
+        self.addCleanup(setattr, signals, "get_signal", orig)
+        r = scanner.scan(self.pid, force=True)
+        self.assertGreater(len(r["bought"]), 0)
+        trades = [e for e in ledger.entries(self.pid, "trades")["entries"] if e["kind"] == "BUY"]
+        self.assertEqual(len(trades), len(r["bought"]))
+        self.assertTrue(all("(autopilot)" in t["description"] for t in trades))
+        self.assert_matches()
+
+    def test_filters_and_paging(self):
+        for i in range(12):
+            trading.place_order(self.pid, "DEM01", "BUY", 1)
+        ledger.deposit(self.pid, 1000)
+        self.assertEqual({x["kind"] for x in ledger.entries(self.pid, "trades")["entries"]}, {"BUY"})
+        self.assertEqual({x["kind"] for x in ledger.entries(self.pid, "fees")["entries"]}, {"BUY_FEE"})
+        self.assertEqual({x["kind"] for x in ledger.entries(self.pid, "cash")["entries"]}, {"FUNDING", "DEPOSIT"})
+        a = ledger.entries(self.pid, "all", limit=10)
+        b = ledger.entries(self.pid, "all", limit=10, before_id=a["next_before"])
+        self.assertFalse({x["id"] for x in a["entries"]} & {x["id"] for x in b["entries"]})
+        with self.assertRaises(trading.OrderError):
+            ledger.entries(self.pid, "bogus")
+
+    def test_profiles_are_separate(self):
+        other = trading.create_profile("Other", 500_000)
+        trading.place_order(self.pid, "DEM01", "BUY", 10)
+        self.assertEqual(ledger.summary(other)["entries"], 1)
+        self.assertEqual(ledger.summary(other)["cash"], 500_000.0)
+        self.assert_matches(other)
+        self.assert_matches(self.pid)
+
+    def test_upgrade_backfill_rebuilds_from_trades(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 100)
+        trading.place_order(self.pid, "DEM01", "SELL", 30)
+        trading.reset_profile(self.pid)
+        trading.place_order(self.pid, "DEM02", "BUY", 50)
+        want = trading.get_profile(self.pid)["cash_p"]
+        with db.tx() as c:
+            c.execute("DELETE FROM ledger")                                         # what an old database looks like
+        db.init()                                                                   # runs the one-time backfill
+        sm = self.assert_matches()
+        self.assertEqual(trading.get_profile(self.pid)["cash_p"], want)
+        kinds = [e["kind"] for e in reversed(ledger.entries(self.pid, limit=100)["entries"])]
+        self.assertEqual(kinds[0], "FUNDING")
+        self.assertIn("RESET", kinds)
+        n = ledger.summary(self.pid)["entries"]
+        db.init()                                                                   # idempotent: never duplicates
+        self.assertEqual(ledger.summary(self.pid)["entries"], n)
+
+    def test_csv_export_and_api(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "=HYPERLINK(\"http://evil\")")
+        ledger.deposit(self.pid, 1000, "+cmd|' /C calc'!A0")
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get(f"/api/ledger/{self.pid}").status_code, 401)           # needs sign-in
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        post = lambda path, data: c.post(path, json=data, headers={"X-CSRF": csrf})
+        r = c.get(f"/api/ledger/{self.pid}").get_json()
+        self.assertTrue(r["summary"]["matches"])
+        self.assertEqual(c.get(f"/api/ledger/{self.pid}?filter=zzz").status_code, 400)
+        self.assertEqual(c.get("/api/ledger/9999").status_code, 400)
+        resp = c.get(f"/api/ledger/{self.pid}/export.csv")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/csv", resp.content_type)
+        self.assertIn("attachment", resp.headers["Content-Disposition"])
+        text = resp.data.decode("utf-8-sig")
+        lines = text.strip().splitlines()
+        self.assertEqual(lines[0], "Date/time,Type,Symbol,Description,Money in (PKR),Money out (PKR),Balance (PKR)")
+        self.assertEqual(len(lines), 1 + ledger.summary(self.pid)["entries"])
+        for ln in lines[1:]:
+            for cell in ln.split(","):
+                self.assertFalse(cell[:1] in ("=", "@") or cell.startswith("+cmd"), ln)
+        self.assertEqual(post(f"/api/ledger/{self.pid}/deposit", {"amount": "abc"}).status_code, 400)
+        self.assertEqual(post(f"/api/ledger/{self.pid}/deposit", {"amount": 500}).status_code, 200)
+        self.assertEqual(post(f"/api/ledger/{self.pid}/withdraw", {"amount": 10**9}).status_code, 400)
+        self.assertEqual(c.post(f"/api/ledger/{self.pid}/deposit", json={"amount": 5}).status_code, 403)   # CSRF required
+        self.assertTrue(c.get(f"/api/ledger/{self.pid}").get_json()["summary"]["matches"])
+
+
+class TestAutoSellAndTimeline(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("TL", 1_000_000)
+        trading.update_profile(self.pid, {"max_profit_pct": 10, "max_loss_pct": 5, "market_hours_only": 0})
+        self.sig = "NEUTRAL"
+
+        def get_signal(sym, **k):
+            return {"symbol": sym, "verdict": self.sig, "source": "demo", "reliable": 1, "ts": util.iso(), "ma_buy": 9, "ma_sell": 3, "rsi": 58.0, "macd": 1.0}
+        orig = signals.get_signal
+        signals.get_signal = get_signal
+        self.addCleanup(setattr, signals, "get_signal", orig)
+
+    def _buy_auto(self, sym="DEM01", shares=10):
+        return trading.place_order(self.pid, sym, "BUY", shares, "AUTOPILOT", "AUTO-BUY test")
+
+    def test_auto_sell_on_sells_and_off_only_alerts(self):
+        self._buy_auto("DEM01")
+        self._buy_auto("DEM02")
+        self.sig = "STRONG SELL"
+        scanner.set_cfg(self.pid, {"auto_sell": False})
+        c = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM holdings WHERE profile_id=?", (self.pid,))["n"], 2)   # nothing sold
+        self.assertTrue(any(a.startswith("ALERT DEM01") for a in c["actions"]), c)
+        scanner.set_cfg(self.pid, {"auto_sell": True})
+        c = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM holdings WHERE profile_id=?", (self.pid,))["n"], 0)
+        self.assertEqual(sum(a.startswith("SOLD") for a in c["actions"]), 2)
+
+    def test_guardrail_respects_auto_sell_switch(self):
+        self._buy_auto("DEM01", 50)
+        with db.tx() as cx:                                                          # price up 12% > max profit 10%
+            cx.execute("UPDATE companies SET price_p=CAST(price_p*1.12 AS INTEGER), change_pct=0 WHERE symbol='DEM01'")
+        keep = universe.ensure_quotes
+        universe.ensure_quotes = lambda *a, **k: True                                # keep our forced price
+        self.addCleanup(setattr, universe, "ensure_quotes", keep)
+        scanner.set_cfg(self.pid, {"auto_sell": False})
+        c = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertTrue(any("ALERT" in a and "Max profit" in a for a in c["actions"]), c)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM holdings WHERE profile_id=?", (self.pid,))["n"], 1)
+        scanner.set_cfg(self.pid, {"auto_sell": True})
+        c = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertTrue(any(a.startswith("SOLD") for a in c["actions"]), c)
+        self.assertEqual(db.row("SELECT source FROM trades WHERE side='SELL' ORDER BY id DESC")["source"], "GUARDRAIL")
+
+    def test_hand_over_enables_everything_and_manual_positions(self):
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(self.pid, {"hand_over": True})                            # still needs a spending limit
+        cfg = scanner.set_cfg(self.pid, {"budget": 200000, "hand_over": True})
+        p = trading.get_profile(self.pid)
+        self.assertTrue(cfg["on"] and cfg["auto_sell"])
+        self.assertEqual((p["autopilot_on"], p["manage_manual"]), (1, 1))
+        trading.place_order(self.pid, "DEM03", "BUY", 5, "MANUAL", "mine")
+        self.sig = "STRONG SELL"
+        c = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertTrue(any(a.startswith("SOLD") and "DEM03" in a for a in c["actions"]), c)      # manual position handled too
+
+    def test_timeline_tree_and_filters(self):
+        scanner.set_cfg(self.pid, {"budget": 150000, "max_positions": 2, "on": True})
+        self.sig = "STRONG BUY"
+        orig = signals.best
+        signals.best = lambda s: {"symbol": s, "verdict": "NEUTRAL", "reliable": 1, "ma_buy": 8, "ma_sell": 4, "rsi": 55.0, "macd": 0.5}
+        self.addCleanup(setattr, signals, "best", orig)
+        trading.place_order(self.pid, "DEM09", "BUY", 3, "MANUAL", "by hand")
+        trading.watch(self.pid, "DEM02")
+        db.log_event(0, "system", "Market data refreshed: 33 companies", {"children": [{"t": "5 new bars", "k": "info"}]})
+        autopilot.run_cycle(self.pid, force=True, notify=False)
+        t = timeline.build(self.pid)
+        kinds = [n["kind"] for n in t["nodes"]]
+        self.assertIn("autopilot", kinds)
+        cyc = next(n for n in t["nodes"] if n["kind"] == "autopilot")
+        self.assertGreaterEqual(len(cyc["trades"]), 1)                                 # trades nested under the cycle
+        self.assertTrue(any("Mode: auto-buy ON" in c["text"] for c in cyc["children"]))
+        self.assertTrue(any(c["tone"] == "buy" for c in cyc["children"]))
+        flat_trade_ids = [n["id"] for n in t["nodes"] if n["kind"] == "trade"]
+        nested_ids = [x["id"] for n in t["nodes"] for x in n.get("trades", [])]
+        self.assertFalse(set(flat_trade_ids) & set(nested_ids))                         # never listed twice
+        self.assertTrue(any(n["kind"] == "trade" and n["actor"] == "you" for n in t["nodes"]))    # the manual buy
+        self.assertTrue(any(n["actor"] == "system" for n in t["nodes"]))                 # profile-0 system event is included
+        self.assertEqual({n["actor"] for n in timeline.build(self.pid, "you")["nodes"]} - {"you"}, set())
+        self.assertTrue(all(n["actor"] in ("autopilot", "guardrail") for n in timeline.build(self.pid, "autopilot")["nodes"]))
+        self.assertTrue(all(n["kind"] == "trade" for n in timeline.build(self.pid, "trades")["nodes"]))
+        other = trading.create_profile("Other", 100000)
+        self.assertFalse(any(n["kind"] == "trade" for n in timeline.build(other)["nodes"]))   # other profile's trades never leak
+
+    def test_timeline_paging(self):
+        for i in range(25):
+            db.log_event(self.pid, "user", f"event {i}")
+        a = timeline.build(self.pid, limit=10)
+        self.assertEqual(len(a["nodes"]), 10)
+        self.assertTrue(a["next_before"])
+        b = timeline.build(self.pid, limit=10, before=a["next_before"])
+        self.assertFalse({n["id"] for n in a["nodes"]} & {n["id"] for n in b["nodes"]})
+
+    def test_user_actions_are_recorded_and_api(self):
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        post = lambda path, data: c.post(path, json=data, headers={"X-CSRF": csrf})
+        pid = self.pid
+        self.assertEqual(post(f"/api/profiles/{pid}/update", {"max_loss_pct": 7, "autopilot_on": 1}).status_code, 200)
+        post(f"/api/profiles/{pid}/pause", {})
+        post(f"/api/profiles/{pid}/resume", {})
+        post(f"/api/profiles/{pid}/watch", {"symbol": "DEM05", "on": True})
+        self.assertEqual(post("/api/orders", {"profile_id": pid, "symbol": "DEM01", "side": "BUY", "shares": 5}).status_code, 200)
+        self.assertEqual(post(f"/api/scan/{pid}/config", {"budget": 100000, "on": True, "auto_sell": False}).status_code, 200)
+        r = c.get(f"/api/timeline/{pid}").get_json()
+        titles = " | ".join(n["title"] for n in r["nodes"])
+        for want in ("Created the profile", "Changed autopilot settings", "Paused the profile", "Resumed the profile", "Added DEM05", "Bought 5 DEM01", "auto-buy / auto-sell"):
+            self.assertIn(want, titles)
+        chg = next(n for n in r["nodes"] if n["title"] == "Changed autopilot settings")
+        self.assertTrue(any("Max loss %: 5 -> 7" in k["text"] for k in chg["children"]))
+        now = r["now"]
+        self.assertTrue(now["auto_buy"] and not now["auto_sell"] and now["autopilot_on"])
+        self.assertIn("headline", now)
+        self.assertEqual(c.get(f"/api/timeline/{pid}?filter=nope").status_code, 400)
+        self.assertEqual(c.get("/api/timeline/9999").status_code, 400)
+        self.assertEqual(c.get(f"/api/timeline/{pid}?filter=you&limit=5").status_code, 200)
+
+    def test_old_database_is_upgraded(self):
+        import sqlite3
+        with db.tx() as cx:
+            cx.execute("DROP TABLE events")
+            cx.execute("CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, profile_id INTEGER, kind TEXT, message TEXT)")
+            cx.execute("INSERT INTO events(ts,profile_id,kind,message) VALUES('2026-11-01T10:00:00+05:00',?,'profile','Profile created')", (self.pid,))
+        db.init()                                                                       # migration adds the detail column
+        db.log_event(self.pid, "user", "after upgrade", {"children": [{"t": "x", "k": "info"}]})
+        nodes = timeline.build(self.pid)["nodes"]
+        self.assertTrue(any(n["title"] == "Profile created" and n["actor"] == "you" for n in nodes))
+        self.assertTrue(any(n["title"] == "after upgrade" and n["children"] for n in nodes))
 
 
 class TestScanner(Base):
@@ -850,6 +1275,7 @@ class TestScanner(Base):
 
     def test_runs_inside_autopilot_cycle_and_api(self):
         scanner.set_cfg(self.pid, {"budget": 200000, "max_positions": 2, "on": True})
+        trading.update_profile(self.pid, {"market_hours_only": 0})                  # the scan itself honours market hours: keep this test time-independent
         c = autopilot.run_cycle(self.pid, force=True, notify=False)
         self.assertEqual(sum(1 for a in c["actions"] if "AUTO-BUY" in a), 2, c)
         app = web.create_app()
@@ -950,7 +1376,7 @@ class TestWahaGroup(Base):
         db.set_setting("waha_number", "923001234567")
         self.sent.clear()
         waha.send_text("both")
-        self.assertEqual([k["json"]["chatId"] for _, k in self.sent], ["923001234567@c.us", self.GID])
+        self.assertEqual(sorted(k["json"]["chatId"] for _, k in self.sent), sorted(["923001234567@c.us", self.GID]))
 
     def test_api_endpoints(self):
         self.seed()
@@ -963,15 +1389,344 @@ class TestWahaGroup(Base):
         self.assertEqual(post("/api/whatsapp/group/resolve", {"link": self.LINK}).get_json()["id"], self.GID)
         self.assertEqual(post("/api/whatsapp/group/resolve", {"link": "http://evil.com/x"}).status_code, 400)
         self.assertEqual(len(c.get("/api/whatsapp/groups").get_json()["groups"]), 2)
-        self.assertEqual(post("/api/whatsapp/group/save", {"id": "bad", "name": "x"}).status_code, 400)
-        self.assertEqual(post("/api/whatsapp/group/save", {"id": self.GID, "name": "PSX Friends"}).status_code, 200)
-        st = c.get("/api/settings").get_json()["settings"]
-        self.assertEqual((st["waha_group_id"], st["waha_group_name"]), (self.GID, "PSX Friends"))
-        self.assertEqual(post("/api/settings", {"waha_group_id": "nonsense"}).status_code, 400)
+        self.assertEqual(post("/api/whatsapp/recipients/add", {"value": "bad", "label": "x"}).status_code, 400)
+        self.assertEqual(post("/api/whatsapp/recipients/add", {"value": self.GID, "label": "PSX Friends"}).status_code, 200)
+        self.assertEqual(post("/api/settings", {"waha_group_id": "nonsense"}).status_code, 200)          # ignored: the list is managed separately
+        self.assertEqual(db.get_setting("waha_group_id"), "")
         self.assertEqual(post("/api/whatsapp/test", {}).status_code, 200)
         self.assertEqual(self.sent[-1][1]["json"]["chatId"], self.GID)
-        post("/api/whatsapp/group/save", {"id": ""})
-        self.assertEqual(c.get("/api/settings").get_json()["settings"]["waha_group_id"], "")
+        post("/api/whatsapp/recipients/remove", {"id": self.GID})
+        self.assertEqual(c.get("/api/whatsapp/recipients").get_json()["recipients"], [])
+
+
+class TestWahaRecipients(Base):
+    GID = "120363012345678901@g.us"
+    GID2 = "120363099999999999@g.us"
+
+    def setUp(self):
+        super().setUp()
+        import requests
+        self.sent = []
+
+        class R:
+            status_code, text = 201, "{}"
+        orig = requests.post
+        self.fail_for = set()
+
+        def post(url, **kw):
+            self.sent.append(kw["json"]["chatId"])
+            r = R()
+            if kw["json"]["chatId"] in self.fail_for:
+                r.status_code, r.text = 500, "boom"
+            return r
+        requests.post = post
+        self.addCleanup(setattr, requests, "post", orig)
+        db.set_setting("waha_url", "http://waha:3000")
+
+    def test_add_toggle_remove_and_only_enabled_receive(self):
+        self.assertFalse(waha.configured())
+        waha.add_recipient("0300 1234567", "Me")
+        waha.add_recipient("+92 321 7654321", "Wife")
+        waha.add_recipient(self.GID, "PSX Friends")
+        waha.add_recipient(self.GID2, "Family")
+        self.assertEqual(len(waha.recipients()), 4)
+        waha.send_text("hi")
+        self.assertEqual(self.sent, ["923001234567@c.us", "923217654321@c.us", self.GID, self.GID2])
+        waha.set_recipient_enabled(self.GID2, False)
+        waha.set_recipient_enabled("923217654321@c.us", False)
+        self.sent.clear()
+        waha.send_text("hi again")
+        self.assertEqual(self.sent, ["923001234567@c.us", self.GID])
+        self.assertEqual(len(waha.recipients()), 4)                                  # switched off is not removed
+        waha.remove_recipient(self.GID)
+        waha.remove_recipient("923001234567@c.us")
+        self.assertFalse(waha.configured())                                          # only a switched-off one left
+        with self.assertRaises(waha.WahaError):
+            waha.send_text("nobody")
+        with self.assertRaises(waha.WahaError):
+            waha.remove_recipient("923001234567@c.us")
+        with self.assertRaises(waha.WahaError):
+            waha.set_recipient_enabled("999@c.us", True)
+
+    def test_adding_twice_does_not_duplicate_and_reenables(self):
+        waha.add_recipient("03001234567", "A")
+        waha.set_recipient_enabled("923001234567@c.us", False)
+        waha.add_recipient("923001234567")
+        r = waha.recipients()
+        self.assertEqual((len(r), r[0]["enabled"], r[0]["label"]), (1, True, "A"))
+        for bad in ("", "abc", "12345", "123@g.us", "x@g.us"):
+            with self.assertRaises(waha.WahaError, msg=bad):
+                waha.add_recipient(bad)
+
+    def test_limit(self):
+        for i in range(waha.MAX_RECIPIENTS):
+            waha.add_recipient(f"9230000000{i:02d}")
+        with self.assertRaises(waha.WahaError):
+            waha.add_recipient("923111111111")
+
+    def test_single_recipient_test_works_even_when_switched_off_and_names_failures(self):
+        waha.add_recipient(self.GID, "PSX Friends")
+        waha.add_recipient("03001234567", "Me")
+        waha.set_recipient_enabled(self.GID, False)
+        waha.send_text("test", only=self.GID)
+        self.assertEqual(self.sent, [self.GID])
+        self.fail_for = {"923001234567@c.us"}
+        with self.assertRaises(waha.WahaError) as cm:
+            waha.send_text("x")
+        self.assertIn("Me", str(cm.exception))
+        with self.assertRaises(waha.WahaError):
+            waha.send_text("x", only="1234567890@c.us")
+
+    def test_old_single_number_and_group_are_migrated_once(self):
+        db.set_setting("waha_number", "923001234567")
+        db.set_setting("waha_group_id", self.GID)
+        db.set_setting("waha_group_name", "PSX Friends")
+        r = waha.recipients()
+        self.assertEqual([(x["kind"], x["id"], x["label"], x["enabled"]) for x in r],
+                         [("number", "923001234567@c.us", "My number", True), ("group", self.GID, "PSX Friends", True)])
+        self.assertEqual((db.get_setting("waha_number"), db.get_setting("waha_group_id")), ("", ""))
+        waha.remove_recipient(self.GID)
+        self.assertEqual(len(waha.recipients()), 1)                                  # does not come back
+        waha.send_text("x")
+        self.assertEqual(self.sent, ["923001234567@c.us"])
+
+    def test_api_endpoints_and_cycle_uses_only_enabled(self):
+        self.seed()
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get("/api/whatsapp/recipients").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        post = lambda path, data: c.post(path, json=data, headers={"X-CSRF": csrf})
+        self.assertEqual(post("/api/whatsapp/recipients/add", {"value": "03001234567", "label": "Me"}).status_code, 200)
+        self.assertEqual(post("/api/whatsapp/recipients/add", {"value": self.GID, "label": "Group"}).status_code, 200)
+        self.assertEqual(c.post("/api/whatsapp/recipients/add", json={"value": "03001234567"}).status_code, 403)     # CSRF
+        lst = c.get("/api/whatsapp/recipients").get_json()
+        self.assertEqual((lst["active"], lst["configured"], len(lst["recipients"])), (2, True, 2))
+        self.assertEqual(lst["recipients"][0]["display"], "+923001234567")
+        self.assertEqual(post("/api/whatsapp/recipients/toggle", {"id": self.GID, "enabled": False}).get_json()["enabled"], False)
+        self.assertEqual(post("/api/whatsapp/recipients/test", {"id": self.GID}).status_code, 200)
+        self.assertEqual(self.sent[-1], self.GID)
+        self.sent.clear()
+        self.assertEqual(post("/api/whatsapp/test", {}).status_code, 200)
+        self.assertEqual(self.sent, ["923001234567@c.us"])                            # switched-off group got nothing
+        pid = trading.create_profile("wa", 500_000)
+        trading.update_profile(pid, {"whatsapp_on": 1})
+        self.assertEqual(c.get("/api/whatsapp/recipients").get_json()["profiles_sending"], ["wa"])
+        self.assertEqual(post("/api/whatsapp/recipients/remove", {"id": "nope@c.us"}).status_code, 400)
+        self.assertEqual(post("/api/whatsapp/recipients/remove", {"id": "923001234567@c.us"}).status_code, 200)
+        self.assertEqual(post("/api/settings", {"waha_recipients": [{"id": "1234567890@c.us"}]}).status_code, 200)   # cannot bypass the list rules
+        self.assertEqual([r["id"] for r in waha.recipients()], [self.GID])
+
+
+class TestKeepIfStrong(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Keep", 1_000_000)
+        trading.update_profile(self.pid, {"max_profit_pct": 10, "max_loss_pct": 5, "market_hours_only": 0, "keep_if_strong": 1, "trail_pct": 3})
+        self.sig, self.src = "STRONG BUY", "investing"
+
+        def get_signal(sym, **k):
+            return {"symbol": sym, "verdict": self.sig, "source": self.src, "reliable": 1, "ts": util.iso(), "ma_buy": 9, "ma_sell": 3, "rsi": 58.0, "macd": 1.0}
+        orig = signals.get_signal
+        signals.get_signal = get_signal
+        self.addCleanup(setattr, signals, "get_signal", orig)
+        keep = universe.ensure_quotes
+        universe.ensure_quotes = lambda *a, **k: True
+        self.addCleanup(setattr, universe, "ensure_quotes", keep)
+        trading.place_order(self.pid, "DEM01", "BUY", 50, "AUTOPILOT", "AUTO-BUY test")
+
+    def _pl(self, pct):
+        h = db.row("SELECT cost_p, shares FROM holdings WHERE profile_id=? AND symbol='DEM01'", (self.pid,))
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=?, change_pct=0 WHERE symbol='DEM01'", (int(h["cost_p"] / h["shares"] * (1 + pct / 100.0)),))
+
+    def _run(self):
+        return autopilot.run_cycle(self.pid, force=True, notify=False)
+
+    def _held(self):
+        return db.row("SELECT COUNT(*) n FROM holdings WHERE profile_id=?", (self.pid,))["n"]
+
+    def test_default_is_off_and_sells_at_max_profit(self):
+        trading.update_profile(self.pid, {"keep_if_strong": 0})
+        self._pl(12)
+        c = self._run()
+        self.assertTrue(any(a.startswith("SOLD") and "Max profit" in a for a in c["actions"]), c)
+
+    def test_kept_while_strong_buy_then_sold_when_verdict_weakens(self):
+        self._pl(12)
+        c = self._run()
+        self.assertEqual((self._held(), c["actions"]), (1, []))                          # still STRONG BUY: not sold
+        ev = db.row("SELECT detail FROM events WHERE kind='autopilot' ORDER BY id DESC")
+        self.assertIn("still says STRONG BUY", ev["detail"])
+        self.assertIsNotNone(autopilot._peak(self.pid, "DEM01", db.row("SELECT opened FROM holdings")["opened"]))
+        self.sig = "BUY"
+        c = self._run()
+        self.assertEqual(self._held(), 0)
+        t = db.row("SELECT source, reason FROM trades WHERE side='SELL'")
+        self.assertEqual(t["source"], "GUARDRAIL")
+        self.assertIn("no longer says STRONG BUY", t["reason"])
+        self.assertEqual(db.rows("SELECT key FROM kv WHERE key LIKE 'hold_peak:%'"), [])   # peak forgotten after the sale
+
+    def test_computed_or_stale_verdict_does_not_keep_the_stock(self):
+        self._pl(12)
+        self.src = "computed"                                                            # not Investing.com: cannot justify holding
+        c = self._run()
+        self.assertEqual(self._held(), 0)
+        self.assertTrue(any("no fresh Investing.com STRONG BUY" in a or "Max profit" in a for a in c["actions"]), c)
+
+    def test_gain_protection_sells_after_a_pullback_from_the_high(self):
+        self._pl(12)
+        self._run()
+        self._pl(16)
+        self._run()                                                                      # new high 16%
+        self._pl(14)
+        self.assertEqual(self._run()["actions"], [])                                     # 2 points off the high: within 3
+        self.assertEqual(self._held(), 1)
+        self._pl(12.5)                                                                   # 3.5 points off the high: protect
+        c = self._run()
+        self.assertEqual(self._held(), 0)
+        self.assertIn("Gain protection", db.row("SELECT reason FROM trades WHERE side='SELL'")["reason"])
+
+    def test_pullback_below_max_profit_is_still_protected_but_never_before_the_target_was_reached(self):
+        self._pl(12)
+        self._run()
+        self._pl(8.5)                                                                    # below target, 3.5 off the high
+        self._run()
+        self.assertEqual(self._held(), 0)
+        db.set_kv("x", 1)
+        trading.place_order(self.pid, "DEM01", "BUY", 50, "AUTOPILOT", "again")
+        self._pl(8.5)                                                                    # never reached the target: plain hold
+        self.assertEqual(self._run()["actions"], [])
+        self.assertEqual(self._held(), 1)
+
+    def test_auto_sell_off_gives_no_alert_while_still_strong_buy(self):
+        scanner.set_cfg(self.pid, {"auto_sell": False})
+        self._pl(12)
+        self.assertEqual(self._run()["actions"], [])
+        self.sig = "NEUTRAL"
+        c = self._run()
+        self.assertTrue(any(a.startswith("ALERT DEM01") for a in c["actions"]), c)
+        self.assertEqual(self._held(), 1)
+
+    def test_max_loss_unchanged_and_validation_and_api(self):
+        self._pl(-6)
+        c = self._run()
+        self.assertTrue(any("Max loss" in a for a in c["actions"]), c)
+        for bad in (0, 0.2, 101):
+            with self.assertRaises(trading.OrderError):
+                trading.update_profile(self.pid, {"trail_pct": bad})
+        app = web.create_app()
+        cl = app.test_client()
+        cl.post("/login", data={"password": "secret123"})
+        with cl.session_transaction() as s:
+            csrf = s["csrf"]
+        r = cl.post(f"/api/profiles/{self.pid}/update", json={"keep_if_strong": 0, "trail_pct": 4}, headers={"X-CSRF": csrf})
+        self.assertEqual(r.status_code, 200)
+        p = [x for x in cl.get("/api/profiles").get_json()["profiles"] if x["id"] == self.pid][0]
+        self.assertEqual((p["keep_if_strong"], p["trail_pct"]), (0, 4.0))
+        ev = db.row("SELECT detail FROM events WHERE kind='user' ORDER BY id DESC")
+        self.assertIn("Keep at max profit", ev["detail"])
+
+
+PSX_PAGE = """<div class="stats"><div class="stats_item"><div class="stats_label">DAY RANGE</div><div class="stats_value">190.50 &mdash; 192.70</div></div>
+<div class="stats_item"><div class="stats_label">52-WEEK RANGE <span>^</span></div><div class="stats_value">180.01 &mdash; 263.30</div></div></div>"""
+INV_PAGE = """<dl><dt>Day's Range</dt><dd><span>1,190.50</span> - <span>1,192.70</span></dd><dt>52 wk Range</dt><dd><span>980.01</span> - <span>1,263.30</span></dd></dl>"""
+
+
+class TestRanges(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        self.page, self.fetches = PSX_PAGE, 0
+        orig = psx_source._get
+
+        def get(url, retries=2):
+            self.fetches += 1
+            if self.page is None:
+                raise psx_source.PSXError("HTTP 503")
+            return self.page
+        psx_source._get = get
+        self.addCleanup(setattr, psx_source, "_get", orig)
+        with db.tx() as c:
+            c.execute("INSERT INTO companies(symbol,name,price_p,volatility) VALUES('EFERT','Engro Fertilizers Limited',19100,1.9)")
+        self.pid = trading.create_profile("R", 1_000_000)
+        trading.update_profile(self.pid, {"max_profit_pct": 10, "max_loss_pct": 5})
+
+    def test_parser_handles_psx_and_investing_layouts(self):
+        r = ranges.parse_ranges(PSX_PAGE)
+        self.assertEqual((r["day"], r["week52"]), ({"low": 190.5, "high": 192.7}, {"low": 180.01, "high": 263.3}))
+        r = ranges.parse_ranges(INV_PAGE)
+        self.assertEqual((r["day"], r["week52"]), ({"low": 1190.5, "high": 1192.7}, {"low": 980.01, "high": 1263.3}))
+        r = ranges.parse_ranges("<p>Day Range 5 to 6</p><p>52-Week Range: 3.5 \u2013 9.5</p>")
+        self.assertEqual((r["day"]["high"], r["week52"]["low"]), (6.0, 3.5))
+        for junk in ("", "<p>nothing here</p>", "<p>Day Range 200 - 100</p>", "<p>52-week range n/a</p>"):
+            r = ranges.parse_ranges(junk)
+            self.assertEqual((r["day"], r["week52"]), (None, None), junk)
+
+    def test_guide_translates_limits_into_prices_and_suggests(self):
+        g = ranges.guide(self.pid, "EFERT")
+        self.assertEqual((g["day"]["low"], g["week52"]["high"], g["source"]), (190.5, 263.3, "PSX company page"))
+        self.assertEqual((g["reference"], g["reference_is"]), (191.0, "the current price"))
+        self.assertEqual((g["target_price"], g["stop_price"]), (210.1, 181.45))
+        self.assertEqual(g["suggest"]["max_profit_pct"], 37.9)                               # 52-week high 263.30 vs 191.00
+        self.assertEqual(g["suggest"]["max_loss_pct"], 5.8)                                  # 52-week low 180.01 vs 191.00
+        self.assertEqual(g["position_52w_pct"], 13.2)
+        self.assertTrue(any("inside the 52-week range" in h for h in g["hints"]))
+        self.assertTrue(any("above the 52-week low" in h for h in g["hints"]))
+        g = ranges.guide(self.pid, "EFERT", max_profit=50, max_loss=1)                       # unsaved values from the form
+        self.assertTrue(any("above the 52-week high" in h for h in g["hints"]))
+        self.assertTrue(any("less than two days" in h for h in g["hints"]), g["hints"])     # 1% stop vs 1.9% daily movement
+        g = ranges.guide(self.pid, "EFERT", max_profit=10, max_loss=20)
+        self.assertTrue(any("below the 52-week low" in h for h in g["hints"]))
+        with self.assertRaises(trading.OrderError):
+            ranges.guide(self.pid, "EFERT", max_profit=0, max_loss=5)
+
+    def test_reference_is_your_cost_when_you_hold_it(self):
+        trading.place_order(self.pid, "EFERT", "BUY", 100)
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=20000 WHERE symbol='EFERT'")
+        g = ranges.guide(self.pid, "EFERT")
+        self.assertEqual((g["reference_is"], g["reference"], g["price"]), ("your average cost", 191.29, 200.0))   # average cost includes the commission
+
+    def test_cache_refresh_and_failure_keeps_last_good(self):
+        ranges.get_ranges("EFERT")
+        ranges.get_ranges("EFERT")
+        self.assertEqual(self.fetches, 1)
+        ranges.get_ranges("EFERT", force=True)
+        self.assertEqual(self.fetches, 2)
+        self.page = None
+        r = ranges.get_ranges("EFERT", force=True)
+        self.assertEqual(r["week52"]["high"], 263.3)                                          # last good copy kept
+
+    def test_falls_back_to_investing_then_stored_closes(self):
+        self.page = "<p>no ranges on this layout</p>"
+        db.set_kv("investing_blocked_until", None)
+        investing.set_mapping("EFERT", "engro-fertilizers-ltd")
+        orig = investing.http_get
+        investing.http_get = lambda url: INV_PAGE
+        self.addCleanup(setattr, investing, "http_get", orig)
+        r = ranges.get_ranges("EFERT", force=True)
+        self.assertEqual((r["source"], r["week52"]["low"]), ("Investing.com", 980.01))
+        investing.http_get = lambda url: (_ for _ in ()).throw(investing.Blocked("HTTP 429"))
+        xmlstore.save_history("EFERT", [{"d": f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}", "c": 100.0 + i, "v": 1} for i in range(100)], "test", eod_fetched=True)
+        r = ranges.get_ranges("EFERT", force=True)
+        self.assertEqual((r["source"], r["day"], r["week52"]), ("our stored closing prices", None, {"low": 100.0, "high": 199.0}))
+
+    def test_api_endpoint(self):
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get(f"/api/ranges/{self.pid}?symbol=EFERT").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        g = c.get(f"/api/ranges/{self.pid}?symbol=efert&max_profit=12&max_loss=4").get_json()
+        self.assertEqual((g["symbol"], g["max_profit_pct"], g["target_price"]), ("EFERT", 12.0, 213.92))
+        self.assertEqual(c.get(f"/api/ranges/{self.pid}").status_code, 400)
+        self.assertEqual(c.get(f"/api/ranges/{self.pid}?symbol=../x").status_code, 400)
+        self.assertEqual(c.get(f"/api/ranges/{self.pid}?symbol=EFERT&max_loss=abc").status_code, 400)
+        self.assertEqual(c.get("/api/ranges/9999?symbol=EFERT").status_code, 400)
 
 
 class TestMacroStrip(Base):

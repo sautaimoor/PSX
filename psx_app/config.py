@@ -50,6 +50,7 @@ DEFAULT_SETTINGS = {
     "waha_number": "",
     "waha_group_id": "",        # e.g. 120363012345678901@g.us (the WAHA WhatsApp account must be a member)
     "waha_group_name": "",
+    "waha_recipients": [],      # [{id, kind, label, enabled}] - managed in Autopilot & WAHA Settings
     "fee_bps": 15,              # commission+levies per side, basis points
     "low_vol": 1.5,             # daily % stdev below this => low volatility
     "high_vol": 2.5,            # daily % stdev at/above this => high risk

@@ -49,8 +49,63 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
 .modal{position:fixed;inset:0;background:rgba(15,20,35,.4);display:none;align-items:center;justify-content:center;z-index:9}
 .modal.on{display:flex}.modal .box{background:#fff;border-radius:12px;padding:20px;width:360px}
 #toast{position:fixed;bottom:18px;right:18px;background:#1d2433;color:#fff;padding:10px 14px;border-radius:8px;display:none;max-width:420px;z-index:10}
-.mut{color:var(--mut)}.small{font-size:12px}footer{color:var(--mut);font-size:12px;margin-top:30px}
+.mut{color:var(--mut)}.small{font-size:12px}
+.rcp{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.rcp:last-child{border:0}.rcp .nm{flex:1;min-width:0}.rcp .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rcp button{flex:none}
+.rcp.off .nm{opacity:.5}.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:#cdd3de;border-radius:22px;cursor:pointer;transition:.15s}.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}.sw input:checked+span{background:var(--green)}.sw input:checked+span:before{transform:translateX(16px)}
+.rg{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe}.rgbar{position:relative;height:56px;margin:14px 4px 6px}.rgbar .tr{position:absolute;left:0;right:0;top:19px;height:8px;background:#e8ecf3;border-radius:4px}
+.rgbar .w52{position:absolute;top:19px;height:8px;background:#9ec1f7;border-radius:4px}.rgbar .dy{position:absolute;top:30px;height:5px;background:#475467;border-radius:3px}
+.rgbar .mk{position:absolute;top:8px;width:0;height:30px;border-left:2px solid #1d2433}.rgbar .mk.st{border-color:var(--red)}.rgbar .mk.tg{border-color:var(--green)}.rgbar .mk.co{border-color:#98a2b3;border-left-style:dashed}
+.rgbar .mk i{position:absolute;top:-8px;left:-30px;width:60px;text-align:center;font-size:10px;font-style:normal;color:inherit;white-space:nowrap}.rgleg{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--mut);margin:2px 0 8px}
+.rgleg b{display:inline-block;width:12px;height:8px;border-radius:2px;vertical-align:middle;margin-right:4px}footer{color:var(--mut);font-size:12px;margin-top:30px}
 .pill{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:#eef1f6;margin:2px 3px 2px 0}
+
+.now{background:linear-gradient(135deg,#f3f8ff 0%,#fff 60%);border:1px solid #d6e4ff;border-radius:16px;padding:18px 20px;margin-bottom:16px}
+.now .head{display:flex;gap:10px;align-items:center;font-size:17px;font-weight:650}.now .pulse{width:11px;height:11px;border-radius:50%;background:#12b76a;box-shadow:0 0 0 0 rgba(18,183,106,.5);animation:pl 2s infinite}
+.now .pulse.mut{background:#98a2b3;animation:none}.now .pulse.warn{background:#f79009;animation:none}
+@keyframes pl{70%{box-shadow:0 0 0 9px rgba(18,183,106,0)}100%{box-shadow:0 0 0 0 rgba(18,183,106,0)}}
+.sws{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.sw{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;font-size:12px;font-weight:600;background:#eef1f6;color:#667085}
+.sw.on{background:#dcfae6;color:#067647}.sw.warn{background:#fef0c7;color:#b54708}.sw.bad{background:#fee4e2;color:#b42318}
+.sw i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.nstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:6px}
+.nstats div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px}.nstats b{display:block;font-size:16px;margin-top:2px}
+.nstats span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.tlbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.fp{border-radius:99px;padding:5px 13px;font-size:13px}.fp.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:4px 0 8px}.legend span{display:inline-flex;gap:5px;align-items:center}
+.tl{margin-left:4px}.day{display:flex;align-items:center;gap:10px;margin:22px 0 12px;font-weight:650;color:#344054}
+.day::after{content:"";flex:1;height:1px;background:var(--line)}.day small{font-weight:500;color:var(--mut)}
+.node{position:relative;padding:0 0 14px 40px}.node::before{content:"";position:absolute;left:13px;top:28px;bottom:-4px;width:2px;background:#e1e6ef}
+.node.last::before{display:none}
+.dot{position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:14px;box-shadow:0 0 0 4px var(--bg);color:#fff}
+.dot.you{background:#1f6feb}.dot.autopilot{background:#7a5af8}.dot.system{background:#98a2b3}.dot.guardrail{background:#f79009}.dot.buy{background:#12b76a}.dot.sell{background:#f04438}.dot.warn{background:#f79009}
+.ncard{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.ncard.warn{border-color:#fedf89;background:#fffcf5}.ncard.buy{border-left:4px solid #12b76a}.ncard.sell{border-left:4px solid #f04438}
+.nhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.nt{font-weight:600}.when{margin-left:auto;color:var(--mut);font-size:12px;white-space:nowrap}
+.bdg{font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:2px 7px;border-radius:5px;text-transform:uppercase}
+.bdg.you{background:#e0eaff;color:#1849a9}.bdg.autopilot{background:#ebe9fe;color:#5925dc}.bdg.system{background:#eef1f6;color:#475467}.bdg.guardrail{background:#fef0c7;color:#b54708}
+.kids{margin:9px 0 0 7px;padding-left:16px;border-left:2px solid #e8ecf3}
+.kid{position:relative;padding:3px 0 3px 14px;font-size:13px;color:#344054}
+.kid::before{content:"";position:absolute;left:-16px;top:15px;width:14px;border-top:2px solid #e8ecf3}
+.kid .k{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;background:#98a2b3}
+.kid.buy .k{background:#12b76a}.kid.sell .k{background:#f04438}.kid.warn .k{background:#f79009}.kid.ok .k{background:#12b76a;opacity:.55}.kid.skip{color:#667085}
+.kid.warn{color:#93370d}.kid.tk::before{top:22px}.kid details summary{cursor:pointer;color:var(--blue);font-size:12px}
+.tcard{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#f9fafb;border:1px solid #eaecf0;border-radius:9px;padding:6px 10px;margin:2px 0}
+.tcard .sd{font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;color:#fff}.tcard .sd.BUY{background:#12b76a}.tcard .sd.SELL{background:#f04438}
+.tcard .why{flex-basis:100%;font-size:12px;color:var(--mut)}
+.emptytl{padding:30px;text-align:center;color:var(--mut)}
+
+.lgcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.lgc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 14px}.lgc span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.lgc b{display:block;font-size:17px;margin-top:3px}.lgc small{color:var(--mut)}
+.lgflow{display:flex;gap:6px;align-items:stretch;flex-wrap:wrap;margin:6px 0 14px}
+.lgflow .st{flex:1;min-width:150px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;position:relative}
+.lgflow .st.cash{border-top:4px solid #1f6feb}.lgflow .st.stk{border-top:4px solid #7a5af8}.lgflow .st.fee{border-top:4px solid #f79009}.lgflow .st.pl{border-top:4px solid #12b76a}
+.lgflow .st span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}.lgflow .st b{display:block;font-size:18px;margin-top:2px}
+.kt{font-size:10.5px;font-weight:700;letter-spacing:.04em;padding:2px 8px;border-radius:5px;text-transform:uppercase;white-space:nowrap}
+.kt.FUNDING,.kt.DEPOSIT{background:#d1fadf;color:#05603a}.kt.WITHDRAWAL{background:#fee4e2;color:#b42318}.kt.BUY{background:#ebe9fe;color:#5925dc}
+.kt.SELL{background:#d1e9ff;color:#175cd3}.kt.BUY_FEE,.kt.SELL_FEE{background:#fef0c7;color:#b54708}.kt.RESET,.kt.ADJUST{background:#eef1f6;color:#475467}
+.chk-ok{color:#067647;font-weight:600}.chk-bad{color:#b42318;font-weight:600}
 </style></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -67,7 +122,7 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
   <div class="sub" id="scoreSub"></div>
   <nav id="tabs">
     <button data-t="opp" class="on">Opportunities</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
-    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="auto">Autopilot &amp; WAHA Settings</button><button data-t="url">URL Manager</button>
+    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="auto">Autopilot &amp; WAHA Settings</button><button data-t="url">URL Manager</button>
   </nav>
 
   <section class="tab on" id="t-opp">
@@ -122,6 +177,31 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
     <h2>Activity log</h2><div class="wrap"><table id="evTable"></table></div>
   </section>
 
+  <section class="tab" id="t-time">
+    <div class="now" id="tlNow"><div class="mut">Loading...</div></div>
+    <div class="tlbar" id="tlBar">
+      <button class="fp on" data-f="all">Everything</button><button class="fp" data-f="you">What I did</button><button class="fp" data-f="autopilot">What the autopilot did</button>
+      <button class="fp" data-f="system">System</button><button class="fp" data-f="trades">Trades only</button>
+      <span style="flex:1"></span><label class="chk"><input type="checkbox" id="tlAuto" checked> Live refresh</label><button class="sm" id="tlRefresh">Refresh</button>
+    </div>
+    <div class="legend"><span><i class="dot you" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> You</span><span><i class="dot autopilot" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> Autopilot</span><span><i class="dot guardrail" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> Guardrail (max profit / loss)</span><span><i class="dot system" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> System</span></div>
+    <div class="tl" id="tlTree"></div>
+    <div style="text-align:center;margin-top:6px"><button id="tlMore" style="display:none">Show older</button></div>
+  </section>
+
+  <section class="tab" id="t-ledg">
+    <div class="panel"><h3>Money ledger <span class="small mut" id="lgName"></span></h3>
+      <div class="small mut">Every rupee that moves in or out of this profile's cash: starting capital, cash you add or withdraw, share purchases and sales, and commissions. The balance column is the cash balance after each line, and it must equal the profile's cash.</div>
+      <div class="lgflow" id="lgFlow"></div>
+      <div class="lgcards" id="lgCards"></div>
+      <div class="tlbar"><button class="fp on" data-lf="all">All</button><button class="fp" data-lf="trades">Buys &amp; sells</button><button class="fp" data-lf="fees">Fees</button><button class="fp" data-lf="cash">Cash in / out</button>
+        <span style="flex:1"></span><span id="lgCheck" class="small"></span>
+        <button class="sm pri" id="lgDep">Add cash</button><button class="sm" id="lgWd">Withdraw cash</button><a class="sm" id="lgCsv" href="#" style="text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:5px 10px;background:#fff;color:inherit">Download CSV</a></div>
+      <div class="wrap" style="margin:0"><table id="lgTable"></table></div>
+      <div style="text-align:center;margin-top:8px"><button id="lgMore" style="display:none">Show older</button></div>
+    </div>
+  </section>
+
   <section class="tab" id="t-auto">
     <div class="grid2">
       <div class="panel"><h3>Autopilot &amp; guardrails <span class="mut small" id="apName"></span></h3>
@@ -131,23 +211,29 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
           <label class="f">Max profit % (auto-sell)<input type="number" id="apMaxP" step="0.5" min="0.5"></label>
           <label class="f">Max loss % (auto-sell)<input type="number" id="apMaxL" step="0.5" min="0.5" max="99"></label>
           <label class="f">Max allocation per stock %<input type="number" id="apAlloc" step="1" min="1" max="100"></label>
+          <label class="chk" style="grid-column:1/-1" title="When profit reaches Max profit and Investing.com still says STRONG BUY, the stock is kept. It is sold once the verdict weakens, or profit falls back by the number of points below."><input type="checkbox" id="apKeep"> At max profit, keep the stock while Investing.com still says STRONG BUY</label>
+          <label class="f" id="apTrailBox" style="grid-column:1/-1">Then sell if profit falls this many points below its high<input type="number" id="apTrail" step="0.5" min="0.5" max="100" value="3"></label>
           <label class="chk"><input type="checkbox" id="apHours"> PSX market hours only</label>
           <label class="chk"><input type="checkbox" id="apWA"> WhatsApp each cycle</label>
           <label class="chk"><input type="checkbox" id="apManage"> Autopilot may sell my manual buys</label>
           <button class="pri" id="btnApSave">Save</button><button id="btnApRun">Run a cycle now</button>
         </div>
+        <div class="rg"><b>Range guide</b> <span class="small mut">Day range and 52-week range from the PSX page, to help you choose the limits above</span>
+          <div class="form" style="margin-top:8px"><label class="f">Stock<input type="text" id="rgSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label><datalist id="rgList"></datalist><button class="pri" id="btnRg">Show ranges</button></div>
+          <div id="rgOut" class="small" style="margin-top:8px"></div></div>
         <div class="small mut" id="apInfo" style="margin-top:8px"></div>
         <div class="small mut" style="margin-top:6px">Order of authority: guardrails &rarr; autopilot signals &rarr; manual. Paused profiles don't run automated actions; manual orders still work. Autopilot only <b>buys</b> on a fresh Investing.com STRONG BUY; locally computed verdicts can only trigger sells.</div>
       </div>
       <div class="panel"><h3>Auto-buy: let the app pick stocks <span class="small mut" id="scName"></span></h3>
-        <div class="small mut">Set a spending limit. The scanner checks every discovered stock, ranks them, and buys the best set-ups within that limit. Autopilot then manages them (max profit / max loss rules and STRONG SELL exits). It only buys stocks with a fresh Investing.com STRONG BUY. Ranking favours broad moving-average agreement, a healthy RSI, positive MACD and momentum, and room to move. It is a rule-based ranking, not a prediction, and cannot promise profit. Simulated money only.</div>
+        <div class="small mut">Set a spending limit. The scanner checks every discovered stock, ranks them, and buys the best set-ups within that limit. <b>Auto-sell</b> lets the autopilot sell on your max profit / max loss rules and on STRONG SELL; with it off the autopilot only alerts you and never sells. <b>Hand everything over</b> turns on both and also lets the autopilot manage positions you bought by hand. It only buys stocks with a fresh Investing.com STRONG BUY. Ranking favours broad moving-average agreement, a healthy RSI, positive MACD and momentum, and room to move. It is a rule-based ranking, not a prediction, and cannot promise profit. Simulated money only.</div>
         <div class="form" style="margin-top:8px">
           <label class="f">Spending limit (PKR)<input type="number" id="scBudget" min="0" step="1000" placeholder="e.g. 500000"></label>
           <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5"></label>
           <label class="f">Risk allowed<select id="scRisk"><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
           <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
           <label class="chk"><input type="checkbox" id="scOn"> Auto-buy on</label>
-          <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button>
+          <label class="chk"><input type="checkbox" id="scSell" checked> Auto-sell on</label>
+          <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button><button id="btnScHand" title="Auto-buy ON, auto-sell ON, and manage the positions you bought by hand too">Hand everything over</button>
         </div>
         <div class="small" id="scInfo" style="margin-top:8px"></div>
         <div class="wrap" style="margin:8px 0 0"><table id="scTable"></table></div>
@@ -157,19 +243,30 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
           <label class="f">WAHA URL<input type="text" id="wUrl" placeholder="http://localhost:3000"></label>
           <label class="f">Session name<input type="text" id="wSess"></label>
           <label class="f">API key (optional)<input type="password" id="wKey"></label>
-          <label class="f">Your WhatsApp number<input type="text" id="wNum" placeholder="923001234567"></label>
-          <button class="pri" id="btnWSave">Save</button><button id="btnWTest">Send test</button>
+          <button class="pri" id="btnWSave">Save</button><button id="btnWTest" title="Sends a test to every switched-on recipient">Test all switched-on</button>
         </div>
-        <h3 style="margin-top:16px">Send to a WhatsApp group</h3>
-        <div class="small mut">The WhatsApp account connected to WAHA must be a member of the group. A link alone cannot send messages; the app needs the group's id, which it finds for you.</div>
-        <div class="form" style="margin-top:8px">
-          <label class="f" style="min-width:340px">Group invite link<input type="text" id="gLink" placeholder="https://chat.whatsapp.com/..."></label>
-          <button class="pri" id="btnGFind">Find group</button><button id="btnGList">Load my groups</button>
+        <h3 style="margin-top:16px">Who receives messages</h3>
+        <div class="small mut">Only recipients that are switched on get messages. Switch one off to pause it, or remove it. <b id="wrNote"></b></div>
+        <div id="wrList" style="margin-top:6px"></div>
+        <div class="form" style="margin-top:10px">
+          <label class="f">Add a number<input type="text" id="wrNum" placeholder="923001234567 or 0300 1234567"></label>
+          <label class="f">Name (optional)<input type="text" id="wrName" placeholder="e.g. My wife" maxlength="60"></label>
+          <button class="pri" id="btnWrAdd">Add number</button>
         </div>
+        <div class="form" style="margin-top:6px">
+          <label class="f" style="min-width:300px">Add a group by invite link<input type="text" id="gLink" placeholder="https://chat.whatsapp.com/..."></label>
+          <button class="pri" id="btnGFind">Find group</button><button id="btnGList">Pick from my groups</button>
+        </div>
+        <div class="small mut" style="margin-top:4px">The WhatsApp account connected to WAHA must be a member of the group. A link alone cannot send messages; the app needs the group's id, which it finds for you.</div>
         <div id="gResult" class="small" style="margin-top:8px"></div>
-        <div class="small" style="margin-top:8px">Sending to: <b id="gCurrent">no group</b> <button class="sm dng" id="btnGClear" style="display:none">Remove group</button>
-          <span class="mut">&nbsp;Messages go to your number and the group if both are set. Clear the number above to send only to the group.</span></div>
         <div class="small mut" style="margin-top:8px">Long-term review message every <span id="revDays">180</span> days is sent automatically for profiles with WhatsApp on.</div>
+      </div>
+      <div class="panel"><h3>Mobile app access</h3>
+        <div class="small mut">Your phone app reads a view-only copy of this dashboard: profiles, holdings, trades, ledger and notifications. A token can never trade or change settings, and you can revoke it any time. Use it over HTTPS or a private network (VPN) when away from home.</div>
+        <div class="form" style="margin-top:8px"><label class="f">Token name<input type="text" id="mtName" placeholder="My phone" maxlength="40"></label><button class="pri" id="mtCreate">Create token</button></div>
+        <div id="mtNew" class="small" style="margin-top:8px"></div>
+        <div class="wrap" style="margin:8px 0 0"><table id="mtTable"></table></div>
+        <div class="small mut" style="margin-top:6px">API address: <code id="mtBase"></code> &middot; see MOBILE_API.md</div>
       </div>
       <div class="panel"><h3>Risk tiers &amp; trading costs</h3>
         <div class="form">
@@ -230,7 +327,7 @@ const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='prof')renderProfiles()};
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='prof')renderProfiles()};
 
 // ---------- profiles / scorecard ----------
 async function loadProfiles(){
@@ -240,7 +337,7 @@ async function loadProfiles(){
   S.pid=S.profiles.find(p=>p.id==keep)?keep:(S.profiles[0]?.id||null);sel.value=S.pid||'';
   renderProfiles();await loadScore();
 }
-$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto()};
+$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true)};
 async function loadScore(){
   if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Mock Purchasing</a> and create one (name + starting cash) to see these figures.';return}
   const pf=S.pf=await api('/api/portfolio/'+S.pid),c=pf.scorecard;
@@ -343,13 +440,14 @@ $('btnSendWA').onclick=()=>S.pid&&act(()=>api('/api/whatsapp/send',{profile_id:S
 async function loadAuto(){
   const [st,se]=await Promise.all([api('/api/settings'),api('/api/status')]);
   S.settings=st.settings;const s=st.settings;
-  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;$('wNum').value=s.waha_number;showGroup(s);
+  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();
   $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
   const p=S.profiles.find(x=>x.id==S.pid);$('apName').textContent=p?'- '+p.name:'';
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
-    $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;
+    $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadScan();
+  loadScan();loadTokens();
+  const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
     `Discovery: ${esc(u.message||'not run yet')}${u.finished?' (finished '+u.finished.slice(0,16).replace('T',' ')+')':''}`,
@@ -359,13 +457,25 @@ async function loadAuto(){
 }
 $('btnApSave').onclick=async()=>{if(!S.pid)return;await act(()=>api(`/api/profiles/${S.pid}/update`,{autopilot_on:$('apOn').checked?1:0,interval_min:+$('apInt').value,
   max_profit_pct:+$('apMaxP').value,max_loss_pct:+$('apMaxL').value,max_alloc_pct:+$('apAlloc').value,market_hours_only:$('apHours').checked?1:0,
-  whatsapp_on:$('apWA').checked?1:0,manage_manual:$('apManage').checked?1:0}),'Saved');await loadProfiles();loadAuto()};
+  whatsapp_on:$('apWA').checked?1:0,manage_manual:$('apManage').checked?1:0,keep_if_strong:$('apKeep').checked?1:0,trail_pct:+$('apTrail').value||3}),'Saved');await loadProfiles();loadAuto()};
 $('btnApRun').onclick=async()=>{if(!S.pid)return;$('btnApRun').disabled=true;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));$('btnApRun').disabled=false;
   if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle done - no trades')+(r.notes?.length?' ['+r.notes[0]+']':''));loadProfiles();loadPortfolio()}};
-$('btnWSave').onclick=()=>act(()=>api('/api/settings',{waha_url:$('wUrl').value.trim(),waha_session:$('wSess').value.trim(),waha_api_key:$('wKey').value,waha_number:$('wNum').value.trim()}),'WAHA settings saved').then(loadAuto);
-function showGroup(s){$('gCurrent').textContent=s.waha_group_id?(s.waha_group_name||s.waha_group_id):'no group';$('btnGClear').style.display=s.waha_group_id?'':'none'}
-function groupChoices(gs){return gs.map(g=>`<div style="margin:3px 0">${esc(g.name||'(no name)')} <span class="mut">${esc(g.id)}</span> <button class="sm pri" onclick="pickGroup('${esc(g.id)}','${esc((g.name||'').replace(/'/g,''))}')">Use this group</button></div>`).join('')}
-window.pickGroup=async(id,name)=>{const r=await act(()=>api('/api/whatsapp/group/save',{id,name}),'Group saved - press Send test to confirm');if(r){$('gResult').innerHTML='';loadAuto()}};
+$('btnWSave').onclick=()=>act(()=>api('/api/settings',{waha_url:$('wUrl').value.trim(),waha_session:$('wSess').value.trim(),waha_api_key:$('wKey').value}),'WAHA settings saved').then(loadAuto);
+$('btnWTest').onclick=()=>act(()=>api('/api/whatsapp/test',{}),'Test message sent to every switched-on recipient');
+// ----- recipients (numbers and groups you can switch on/off or remove)
+async function loadRecipients(){
+  const r=await api('/api/whatsapp/recipients');S.recips=r.recipients;
+  $('wrNote').textContent=r.recipients.length?`${r.active} of ${r.recipients.length} switched on.`:'No recipients yet: nothing is sent.';
+  $('wrList').innerHTML=r.recipients.map(x=>`<div class="rcp ${x.enabled?'':'off'}"><label class="sw" title="${x.enabled?'Switched on':'Switched off'}"><input type="checkbox" ${x.enabled?'checked':''} onchange="wrToggle('${esc(x.id)}',this.checked)"><span></span></label>
+    <div class="nm"><b>${esc(x.label||x.display)}</b><span class="small mut" style="display:block;word-break:break-all">${x.kind==='group'?'Group &middot; '+esc(x.id):'Number &middot; '+esc(x.display)}${x.enabled?'':' &middot; <b>switched off</b>'}</span></div>
+    <button class="sm" onclick="wrTest('${esc(x.id)}')">Test</button><button class="sm dng" onclick="wrRemove('${esc(x.id)}')">Remove</button></div>`).join('')||'<div class="small mut">Add your number or a group below.</div>';
+  if(r.profiles_sending.length>1&&r.active)$('wrNote').textContent+=` ${r.profiles_sending.length} profiles have "WhatsApp each cycle" on (${r.profiles_sending.join(', ')}), so each recipient gets one message per profile.`}
+window.wrToggle=async(id,enabled)=>{await act(()=>api('/api/whatsapp/recipients/toggle',{id,enabled}),enabled?'Switched on':'Switched off');loadRecipients()};
+window.wrRemove=async id=>{const x=(S.recips||[]).find(r=>r.id===id);if(!confirm('Remove '+(x?(x.label||x.display):'this recipient')+' from the list?'))return;await act(()=>api('/api/whatsapp/recipients/remove',{id}),'Removed');loadRecipients()};
+window.wrTest=id=>act(()=>api('/api/whatsapp/recipients/test',{id}),'Test message sent');
+$('btnWrAdd').onclick=async()=>{const r=await act(()=>api('/api/whatsapp/recipients/add',{value:$('wrNum').value,label:$('wrName').value}),'Number added');if(r){$('wrNum').value=$('wrName').value='';loadRecipients()}};
+function groupChoices(gs){const have=new Set((S.recips||[]).map(x=>x.id));return gs.map(g=>`<div style="margin:3px 0">${esc(g.name||'(no name)')} <span class="mut">${esc(g.id)}</span> ${have.has(g.id)?'<span class="tag unv">already in the list</span>':`<button class="sm pri" onclick="pickGroup('${esc(g.id)}','${esc((g.name||'').replace(/'/g,''))}')">Add this group</button>`}</div>`).join('')}
+window.pickGroup=async(id,name)=>{const r=await act(()=>api('/api/whatsapp/recipients/add',{value:id,label:name}),'Group added');if(r){$('gResult').innerHTML='';loadRecipients()}};
 $('btnGFind').onclick=async()=>{const link=$('gLink').value.trim();if(!link)return toast('Paste the group invite link first',true);
   const r=await act(()=>api('/api/whatsapp/group/resolve',{link}));if(!r)return;
   if(r.id&&r.member!==false){$('gResult').innerHTML=`Found <b>${esc(r.name||'the group')}</b>. ${groupChoices([{id:r.id,name:r.name}])}`}
@@ -373,9 +483,121 @@ $('btnGFind').onclick=async()=>{const link=$('gLink').value.trim();if(!link)retu
   else{$('gResult').innerHTML=`Could not identify the group automatically${r.name?' ('+esc(r.name)+')':''}. ${r.error?'<span class="neg">'+esc(r.error)+'</span><br>':''}${r.groups.length?'Pick it from the groups this account is in:'+groupChoices(r.groups):'The WAHA account is not in any group yet. Join with it, then try again.'}<br><button class="sm pri" id="btnGJoin">Join this group with the WAHA account</button>`;
     $('btnGJoin').onclick=async()=>{const j=await act(()=>api('/api/whatsapp/group/join',{link}),'Joined');if(j)pickGroup(j.id,r.name||'')}}};
 $('btnGList').onclick=async()=>{const r=await act(()=>api('/api/whatsapp/groups'));if(r)$('gResult').innerHTML=r.groups.length?groupChoices(r.groups):'No groups found for this WhatsApp account.'};
-$('btnGClear').onclick=async()=>{await act(()=>api('/api/whatsapp/group/save',{id:''}),'Group removed');loadAuto()};
-$('btnWTest').onclick=()=>act(()=>api('/api/whatsapp/test',{}),'Test message sent');
+// ----- range guide
+let rgT=null;
+function rgDebounce(){clearTimeout(rgT);rgT=setTimeout(()=>{if($('rgSym').value.trim()&&S.rg)rgLoad(false)},500)}
+async function rgLoad(refresh){const sym=$('rgSym').value.trim().toUpperCase();if(!S.pid)return;if(!sym)return toast('Enter a stock symbol first',true);
+  const q=new URLSearchParams({symbol:sym,max_profit:$('apMaxP').value,max_loss:$('apMaxL').value});if(refresh)q.set('refresh','1');
+  const g=await act(()=>api(`/api/ranges/${S.pid}?`+q));if(!g)return;S.rg=g;rgDraw(g)}
+function rgDraw(g){
+  const f=x=>x==null?'-':Number(x).toLocaleString('en-PK',{minimumFractionDigits:2,maximumFractionDigits:2}),o=$('rgOut');
+  const pts=[g.price,g.reference,g.target_price,g.stop_price,g.week52&&g.week52.low,g.week52&&g.week52.high,g.day&&g.day.low,g.day&&g.day.high].filter(v=>v!=null);
+  if(!pts.length){o.innerHTML=g.hints.map(esc).join('<br>');return}
+  let lo=Math.min(...pts),hi=Math.max(...pts);const pad=(hi-lo||1)*.04;lo-=pad;hi+=pad;const pc=v=>((v-lo)/(hi-lo)*100).toFixed(2);
+  const mk=(v,cls,t,low)=>v==null?'':`<div class="mk ${cls}" style="left:${pc(v)}%" title="${t} ${f(v)}"><i style="${low?'top:30px':''}">${t}</i></div>`;
+  const near=g.avg_cost&&g.price&&Math.abs(pc(g.avg_cost)-pc(g.price))<9;
+  const bar=`<div class="rgbar"><div class="tr"></div>${g.week52?`<div class="w52" style="left:${pc(g.week52.low)}%;width:${(pc(g.week52.high)-pc(g.week52.low)).toFixed(2)}%"></div>`:''}${g.day?`<div class="dy" style="left:${pc(g.day.low)}%;width:${Math.max(.6,pc(g.day.high)-pc(g.day.low)).toFixed(2)}%"></div>`:''}
+    ${mk(g.stop_price,'st','Stop')}${g.avg_cost?mk(g.avg_cost,'co',near?'':'Cost',true):''}${mk(g.price,'','Now',true)}${mk(g.target_price,'tg','Target')}</div>`;
+  const leg='<div class="rgleg"><span><b style="background:#9ec1f7"></b>52-week range</span><span><b style="background:#475467"></b>Day range</span><span><b style="background:var(--red)"></b>Stop (max loss)</span><span><b style="background:var(--green)"></b>Target (max profit)</span><span><b style="background:#1d2433;width:3px"></b>Now</span>'+(g.avg_cost?'<span><b style="background:#98a2b3;width:3px"></b>Your cost</span>':'')+'</div>';
+  const tbl=`<table style="width:auto"><tr><th class="l"></th><th>Low</th><th>High</th></tr><tr><td class="l">Day range</td><td>${f(g.day&&g.day.low)}</td><td>${f(g.day&&g.day.high)}</td></tr><tr><td class="l">52-week range</td><td>${f(g.week52&&g.week52.low)}</td><td>${f(g.week52&&g.week52.high)}</td></tr></table>`;
+  const stats=[`<b>${esc(g.symbol)}</b> ${esc(g.name||'')} now <b>PKR ${f(g.price)}</b>`+(g.avg_cost?`, you bought at an average of PKR ${f(g.avg_cost)}`:''),
+    g.position_52w_pct!=null?`Sits ${g.position_52w_pct}% of the way up its 52-week range`:'',
+    g.daily_move_pct?`Normal daily movement about ${g.daily_move_pct}%`:''].filter(Boolean).join(' &middot; ');
+  let sug='';if(g.suggest){const s=g.suggest;sug=`<div style="margin-top:8px"><b>Reference points</b> from the 52-week range, measured from ${esc(g.reference_is)}:
+    <button class="sm" id="rgUseP">Max profit ${s.max_profit_pct}% (52-week high)</button>${s.max_loss_pct?`<button class="sm" id="rgUseL">Max loss ${s.max_loss_pct}% (52-week low)</button>`:''}
+    <div class="mut">${esc(s.why)} Pressing a button only fills the boxes above; press Save to apply.</div></div>`}
+  o.innerHTML=`<div>${stats}</div>${bar}${leg}${tbl}<div style="margin-top:8px">${g.hints.map(x=>`<div style="margin:3px 0">&bull; ${esc(x)}</div>`).join('')}</div>${sug}
+    <div class="mut" style="margin-top:6px">Source: ${esc(g.source||'not available')}${g.asof?' &middot; '+esc(g.asof.slice(0,16).replace('T',' ')):''}${g.note?' &middot; '+esc(g.note):''} &middot; <a href="#" id="rgRef">refresh</a></div>`;
+  if($('rgUseP'))$('rgUseP').onclick=()=>{$('apMaxP').value=g.suggest.max_profit_pct;rgLoad(false)};
+  if($('rgUseL'))$('rgUseL').onclick=()=>{$('apMaxL').value=g.suggest.max_loss_pct;rgLoad(false)};
+  if($('rgRef'))$('rgRef').onclick=e=>{e.preventDefault();rgLoad(true)}}
+$('btnRg').onclick=()=>rgLoad(false);$('rgSym').onkeydown=e=>{if(e.key==='Enter')rgLoad(false)};
+$('apMaxP').oninput=$('apMaxL').oninput=rgDebounce;
+$('apKeep').onchange=()=>{$('apTrailBox').style.opacity=$('apKeep').checked?1:.45};
 $('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
+
+// ---------- mobile tokens ----------
+async function loadTokens(){
+  const r=await api('/api/mobile/tokens');$('mtBase').textContent=location.origin+'/api/m/v1';
+  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=5 class="l mut">No tokens yet.</td></tr>')}
+$('mtCreate').onclick=async()=>{const r=await act(()=>api('/api/mobile/tokens',{name:$('mtName').value}));if(!r)return;$('mtName').value='';
+  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b><br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
+window.revokeTok=async id=>{if(!confirm('Revoke this token? The phone using it will stop working.'))return;await act(()=>api('/api/mobile/tokens/revoke',{id}),'Token revoked');loadTokens()};
+
+// ---------- ledger ----------
+const L={f:'all',rows:[],next:null};
+const KT={FUNDING:'Starting capital',DEPOSIT:'Cash added',WITHDRAWAL:'Cash withdrawn',BUY:'Bought',BUY_FEE:'Buy fee',SELL:'Sold',SELL_FEE:'Sell fee',RESET:'Reset',ADJUST:'Adjustment'};
+function lgRender(){
+  $('lgTable').innerHTML='<tr><th class="l">Date / time</th><th class="l">Type</th><th class="l">Description</th><th>Money in</th><th>Money out</th><th>Balance</th></tr>'+
+   (L.rows.map(r=>`<tr><td class="l small">${esc((r.ts||'').slice(0,16).replace('T',' '))}</td><td class="l"><span class="kt ${r.kind}">${KT[r.kind]||r.kind}</span></td><td class="l">${esc(r.description)}</td>
+     <td class="pos">${r.money_in?'+'+fmt(r.money_in):''}</td><td class="neg">${r.money_out?'-'+fmt(r.money_out):''}</td><td><b>${fmt(r.balance)}</b></td></tr>`).join('')||'<tr><td colspan=6 class="l mut">No movements yet.</td></tr>');
+  $('lgMore').style.display=L.next?'':'none'}
+function lgSummary(s){
+  $('lgFlow').innerHTML=`<div class="st cash"><span>Cash now</span><b>PKR ${fmt(s.cash)}</b></div><div class="st stk"><span>In open positions (cost)</span><b>PKR ${fmt(s.in_open_positions_cost)}</b></div>
+    <div class="st fee"><span>Fees paid</span><b>PKR ${fmt(s.fees)}</b></div><div class="st pl"><span>Realised profit / loss</span><b class="${s.realized_pl>=0?'pos':'neg'}">${s.realized_pl>=0?'+':''}PKR ${fmt(s.realized_pl)}</b></div>`;
+  $('lgCards').innerHTML=[['Capital put in',s.capital_in,`start ${fmt(s.funding)} + added ${fmt(s.deposits)}`],['Withdrawn',s.withdrawals,''],['Spent on buying shares',s.spent_on_buys,''],['Received from selling',s.received_from_sells,''],['Reset adjustments',s.reset_adjustments,'cash restored on reset']].map(c=>`<div class="lgc"><span>${c[0]}</span><b>PKR ${fmt(c[1])}</b><small>${c[2]}</small></div>`).join('');
+  $('lgCheck').innerHTML=s.matches?`<span class="chk-ok">&#10003; Ledger balance matches cash (${s.entries} entries)</span>`:`<span class="chk-bad">Ledger balance ${fmt(s.ledger_balance)} differs from cash ${fmt(s.cash)}</span>`}
+async function loadLedger(reset){
+  if(!S.pid){$('lgTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';return}
+  const p=S.profiles.find(x=>x.id==S.pid);$('lgName').textContent=p?'- '+p.name:'';
+  const r=await api(`/api/ledger/${S.pid}?filter=${L.f}`+(reset?'':'&before='+L.next));
+  if(reset){L.rows=r.entries;lgSummary(r.summary)}else L.rows=L.rows.concat(r.entries);
+  L.next=r.next_before;$('lgCsv').href=`/api/ledger/${S.pid}/export.csv`;lgRender()}
+document.querySelectorAll('[data-lf]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-lf]').forEach(x=>x.classList.remove('on'));b.classList.add('on');L.f=b.dataset.lf;loadLedger(true)});
+$('lgMore').onclick=()=>loadLedger(false);
+async function lgMove(kind){const a=prompt(kind==='deposit'?'How much cash to add (PKR)?':'How much cash to withdraw (PKR)?');if(a===null||!a.trim())return;
+  const note=prompt('Note (optional)')||'';const r=await act(()=>api(`/api/ledger/${S.pid}/${kind}`,{amount:a.replace(/,/g,'').trim(),note}),kind==='deposit'?'Cash added':'Cash withdrawn');if(r){await loadScore();loadLedger(true)}}
+$('lgDep').onclick=()=>lgMove('deposit');$('lgWd').onclick=()=>lgMove('withdraw');
+
+// ---------- timeline ----------
+const T={f:'all',nodes:[],next:null};
+const svg=(d)=>`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON={you:svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>'),
+  autopilot:svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
+  system:svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>'),
+  guardrail:svg('<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/>'),
+  buy:svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),sell:svg('<path d="M12 5v14M5 12l7 7 7-7"/>')};
+const ACTOR_LABEL={you:'You',autopilot:'Autopilot',system:'System',guardrail:'Guardrail'};
+function tcard(t){return `<div class="tcard"><span class="sd ${t.side}">${t.side}</span><b>${(+t.shares).toLocaleString()} ${esc(t.symbol)}</b><span>@ PKR ${fmt(t.price)}</span><span class="mut">= PKR ${fmt(t.amount)}</span>${t.realized!=null?`<span class="${t.realized>=0?'pos':'neg'}">${t.realized>=0?'+':''}${fmt(t.realized)} realised</span>`:''}<span class="tag ${t.source==='MANUAL'?'M':t.source==='GUARDRAIL'?'G':'A'}">${esc(t.source.toLowerCase())}</span>${t.reason?`<span class="why">${esc(t.reason)}</span>`:''}</div>`}
+function kidHtml(k){return `<div class="kid ${esc(k.tone||'info')}"><span class="k"></span>${esc(k.text)}</div>`}
+function nodeHtml(n,last,open){
+  const hh=(n.ts||'').slice(11,16);
+  if(n.kind==='trade'){const t=n.trade;return `<div class="node${last?' last':''}"><div class="dot ${t.side==='BUY'?'buy':'sell'}">${ICON[t.side==='BUY'?'buy':'sell']}</div>
+    <div class="ncard ${t.side==='BUY'?'buy':'sell'}"><div class="nhead"><span class="bdg ${n.actor}">${ACTOR_LABEL[n.actor]||n.actor}</span><span class="nt">${esc(n.title)}</span><span class="when">${hh}</span></div>
+    <div class="small mut" style="margin-top:4px">PKR ${fmt(t.amount)} &middot; fee ${fmt(t.fee)}${t.realized!=null?` &middot; <span class="${t.realized>=0?'pos':'neg'}">${t.realized>=0?'+':''}${fmt(t.realized)} realised</span>`:''}${t.reason?' &middot; '+esc(t.reason):''}</div></div></div>`}
+  const warn=n.tone==='warn';const kids=n.children||[],tr=n.trades||[];
+  const first=kids.slice(0,6).map(kidHtml).join(''),rest=kids.slice(6);
+  const body=(kids.length||tr.length)?`<div class="kids">${first}${rest.length?`<div class="kid"><details><summary>+${rest.length} more</summary>${rest.map(kidHtml).join('')}</details></div>`:''}${tr.map(t=>`<div class="kid tk">${tcard(t.trade)}</div>`).join('')}</div>`:'';
+  return `<div class="node${last?' last':''}"><div class="dot ${warn?'warn':n.actor}">${ICON[n.actor]||''}</div><div class="ncard${warn?' warn':''}"><div class="nhead"><span class="bdg ${n.actor}">${ACTOR_LABEL[n.actor]||n.actor}</span><span class="nt">${esc(n.title)}</span><span class="when">${hh}</span></div>${body}</div></div>`}
+function dayLabel(d){const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'});const y=new Date(Date.now()-864e5).toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'});
+  const dt=new Date(d+'T12:00:00');const nice=dt.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});return d===today?`Today <small>${nice}</small>`:d===y?`Yesterday <small>${nice}</small>`:nice}
+function renderTimeline(){
+  const nodes=T.nodes;if(!nodes.length){$('tlTree').innerHTML='<div class="emptytl">Nothing here yet. Everything you and the autopilot do for this profile will appear in this timeline.</div>';return}
+  let out='',day='';nodes.forEach((n,i)=>{const d=(n.ts||'').slice(0,10);if(d!==day){day=d;out+=`<div class="day">${dayLabel(d)}</div>`}
+    const nextSame=nodes[i+1]&&(nodes[i+1].ts||'').slice(0,10)===d;out+=nodeHtml(n,!nextSame,i<8)});
+  $('tlTree').innerHTML=out;$('tlMore').style.display=T.next?'':'none'}
+function renderNow(n){
+  const sw=(on,label,cls)=>`<span class="sw ${on?(cls||'on'):''}"><i></i>${label}</span>`;
+  $('tlNow').innerHTML=`<div class="head"><span class="pulse ${n.tone==='mut'?'mut':n.tone==='warn'?'warn':''}"></span>${esc(n.headline)}</div>
+   <div class="sws">${sw(n.market_open,n.market_open?'Market open':'Market closed'+(n.next_open?' - opens '+n.next_open.slice(5,16).replace('T',' '):''))}
+     ${n.paused?sw(true,'Paused','warn'):sw(n.autopilot_on,'Autopilot '+(n.autopilot_on?'ON':'OFF'))}${sw(n.auto_buy,'Auto-buy '+(n.auto_buy?'ON':'OFF'))}${sw(n.auto_sell,'Auto-sell '+(n.auto_sell?'ON':'OFF'),n.auto_sell?'on':'bad')}
+     ${sw(n.manage_manual,'Manages my manual positions: '+(n.manage_manual?'yes':'no'))}${n.data.investing_blocked?sw(true,'Investing.com is limiting requests','warn'):''}</div>
+   <div class="nstats"><div><span>Positions</span><b>${n.positions}</b></div><div><span>Invested</span><b>PKR ${fmt(n.invested)}</b></div><div><span>Cash</span><b>PKR ${fmt(n.cash)}</b></div>
+     <div><span>Equity</span><b>PKR ${fmt(n.equity)}</b></div><div><span>Since start</span><b class="${n.overall_pl>=0?'pos':'neg'}">${n.overall_pl>=0?'+':''}${fmt(n.overall_pl)} (${fmt(n.overall_pl_pct)}%)</b></div>
+     <div><span>Auto-buy budget used</span><b>${n.scan.limit?fmt(n.scan.used)+' / '+fmt(n.scan.limit):'-'}</b></div>
+     <div><span>Last check</span><b>${n.last_run?n.last_run.slice(11,16):'never'}</b></div><div><span>Next check</span><b>${n.next_run&&n.autopilot_on&&!n.paused?n.next_run.slice(11,16):'-'}</b></div></div>
+   <div class="row" style="margin:12px 0 0"><button class="sm pri" id="tlRun">Run autopilot now</button><button class="sm" id="tlHand">Hand everything over</button><span class="small mut">Prices updated ${n.data.last_quotes?n.data.last_quotes.slice(11,16):'never'} &middot; ${n.data.companies} companies tracked${n.data.discovery?' &middot; '+esc(n.data.discovery):''}</span></div>`;
+  $('tlRun').onclick=async()=>{if(!confirm('Run one autopilot cycle now for this profile?'))return;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle ran, no trades'),!!r.skipped);loadTimeline(true);loadProfiles()}};
+  $('tlHand').onclick=()=>{document.querySelector('[data-t=auto]').click();setTimeout(()=>$('scBudget').focus(),100)}}
+async function loadTimeline(reset){
+  if(!S.pid){$('tlNow').innerHTML='<div class="mut">Create a profile first (Profiles &amp; Mock Purchasing).</div>';$('tlTree').innerHTML='';return}
+  const before=reset?'':('&before='+encodeURIComponent(T.next||''));
+  const r=await api(`/api/timeline/${S.pid}?filter=${T.f}${before}`);
+  if(reset){T.nodes=r.nodes;if(r.now)renderNow(r.now)}else T.nodes=T.nodes.concat(r.nodes);
+  T.next=r.next_before;renderTimeline()}
+document.querySelectorAll('#tlBar .fp').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tlBar .fp').forEach(x=>x.classList.remove('on'));b.classList.add('on');T.f=b.dataset.f;loadTimeline(true)});
+$('tlMore').onclick=()=>loadTimeline(false);$('tlRefresh').onclick=()=>loadTimeline(true);
+setInterval(()=>{if($('tlAuto').checked&&$('t-time').classList.contains('on')&&!document.hidden)loadTimeline(true).catch(()=>{})},20000);
 
 // ---------- auto-buy scanner ----------
 async function loadScan(){
@@ -383,15 +605,18 @@ async function loadScan(){
   const r=await api('/api/scan/'+S.pid);const c=r.config;S.scan=r;
   $('scName').textContent=S.profiles.find(x=>x.id==S.pid)?.name?'- '+S.profiles.find(x=>x.id==S.pid).name:'';
   if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
-  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scOn').checked=!!c.on;
+  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
     (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
   $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Investing verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}</td></tr>`).join(''):'';
   clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
-function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,on:$('scOn').checked}}
+function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
 $('btnScSave').onclick=async()=>{const r=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()),$('scOn').checked?'Saved. Auto-buy is on and autopilot is switched on':'Saved');if(r){await loadProfiles();loadScan()}};
+$('btnScHand').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const b=scBody();if(!(b.budget>0))return toast('Enter a spending limit first',true);
+  if(!confirm('Hand everything over?\n\nThe autopilot will buy stocks within your limit, sell on your max profit / max loss rules and STRONG SELL signals, and also manage positions you bought by hand. (Simulated money.)'))return;
+  const r=await act(()=>api(`/api/scan/${S.pid}/config`,{...b,hand_over:true}),'Everything is handed over to the autopilot');if(r){await loadProfiles();loadScan();loadAuto()}};
 $('btnScRun').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);
   if(!confirm('Scan all stocks now and buy the best set-ups with simulated money, within your spending limit?'))return;
   const s=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()));if(!s)return;

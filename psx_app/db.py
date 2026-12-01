@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS profiles(
   autopilot_on INTEGER DEFAULT 0, interval_min INTEGER DEFAULT 60,
   max_profit_pct REAL DEFAULT 20, max_loss_pct REAL DEFAULT 10, max_alloc_pct REAL DEFAULT 20,
   market_hours_only INTEGER DEFAULT 1, whatsapp_on INTEGER DEFAULT 0, manage_manual INTEGER DEFAULT 0,
+  keep_if_strong INTEGER DEFAULT 0, trail_pct REAL DEFAULT 3,
   created TEXT, last_run TEXT, next_run TEXT, last_review TEXT, last_wa TEXT);
 CREATE TABLE IF NOT EXISTS holdings(
   profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, shares INTEGER NOT NULL, cost_p INTEGER NOT NULL,
@@ -38,8 +39,14 @@ CREATE TABLE IF NOT EXISTS signals(
 CREATE TABLE IF NOT EXISTS symbol_map(
   symbol TEXT PRIMARY KEY, slug TEXT NOT NULL, verified INTEGER DEFAULT 0, manual INTEGER DEFAULT 0, updated TEXT);
 CREATE TABLE IF NOT EXISTS events(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, profile_id INTEGER, kind TEXT, message TEXT);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, profile_id INTEGER, kind TEXT, message TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS ix_trades_p ON trades(profile_id, epoch, ts);
+CREATE TABLE IF NOT EXISTS ledger(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, profile_id INTEGER, epoch INTEGER DEFAULT 0, kind TEXT, symbol TEXT, trade_id INTEGER,
+  description TEXT, amount_p INTEGER, balance_p INTEGER);
+CREATE INDEX IF NOT EXISTS ix_ledger_p ON ledger(profile_id, id);
+CREATE TABLE IF NOT EXISTS api_tokens(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_hash TEXT UNIQUE, prefix TEXT, created TEXT, last_used TEXT, revoked INTEGER DEFAULT 0);
 """
 
 
@@ -68,6 +75,16 @@ def init():
     config.BASE.mkdir(parents=True, exist_ok=True)
     with tx() as c:
         c.executescript(SCHEMA)
+        if "detail" not in [r[1] for r in c.execute("PRAGMA table_info(events)").fetchall()]:
+            c.execute("ALTER TABLE events ADD COLUMN detail TEXT")      # upgrade from the first version
+        have = [r[1] for r in c.execute("PRAGMA table_info(profiles)").fetchall()]
+        if "keep_if_strong" not in have:
+            c.execute("ALTER TABLE profiles ADD COLUMN keep_if_strong INTEGER DEFAULT 0")     # upgrade: hold at max profit while STRONG BUY
+        if "trail_pct" not in have:
+            c.execute("ALTER TABLE profiles ADD COLUMN trail_pct REAL DEFAULT 3")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_events_p ON events(profile_id, ts)")
+        from . import ledger
+        ledger.backfill(c)                                              # first start after upgrading: rebuild from trade history
 
 
 def rows(sql, args=()):
@@ -111,8 +128,11 @@ def set_setting(key, value):
     set_kv("setting:" + key, value)
 
 
-def log_event(profile_id, kind, message):
+def log_event(profile_id, kind, message, detail=None):
+    """Timeline entry. profile_id 0 = system-wide. kind: user | autopilot | scan | alert | whatsapp | system | profile.
+    detail: optional dict (children lines, trade ids...) shown as a tree on the Timeline tab."""
     from .util import iso
     with tx() as c:
-        c.execute("INSERT INTO events(ts,profile_id,kind,message) VALUES(?,?,?,?)",
-                  (iso(), profile_id, kind, message[:2000]))
+        cur = c.execute("INSERT INTO events(ts,profile_id,kind,message,detail) VALUES(?,?,?,?,?)",
+                        (iso(), profile_id, kind, message[:2000], json.dumps(detail) if detail else None))
+        return cur.lastrowid
