@@ -158,3 +158,17 @@ target is above the 52-week high, whether your stop is below the 52-week low, an
 days of normal movement for that stock. Two buttons fill the boxes with the 52-week-high profit and 52-week-low loss
 reference points (press Save to apply). The picture updates as you edit the numbers. These are reference points from
 past prices, not a forecast.
+
+## Agents (optional extra analysts)
+
+An agent gives an opinion about one stock. It never places an order. Agents are off until you ask for them.
+
+**PyBroker agent** ([edtechre/pybroker](https://github.com/edtechre/pybroker), Apache 2.0 with Commons Clause). It back-tests a simple rule on the stock's own stored daily history, after PSX fees, and reports how that rule would have done: return, worst fall, win rate, profit factor, and the most recent trades. Rules: 10/30-day trend crossover, 20-day breakout, and buying a dip in an uptrend. "Auto" tries all three and shows the one with the best track record.
+
+- **Install** (needs Python 3.11 or newer; it is a large download): `bat\install_agents.bat`, or `control.bat` option G. Restart the app afterwards.
+- **Try it:** Autopilot & WAHA tab, Agents panel. Pick a stock and press Run agent.
+- **Use it before auto-buy:** Auto-buy panel, "Extra check before buying". A stock is bought only when Investing.com says STRONG BUY and the agent also agrees (BUY, or HOLD, with a score at or above your minimum). If the agent cannot answer, the stock is skipped, never bought.
+
+Limits: the app stores daily closes only, so open/high/low are treated as the close. Past results do not predict the future. The score is a plain formula on the track record, not a forecast. With fewer than 120 stored days the agent refuses to answer.
+
+Adding another agent means one new file in `psx_app/agents/` that subclasses `Agent` and is registered in `__init__.py`.

@@ -1,0 +1,2 @@
+# Optional agents. Install with bat\install_agents.bat (or control.bat, option G). Needs Python 3.11 or newer.
+lib-pybroker>=2.0

@@ -9,12 +9,13 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import db, trading, signals, investing, xmlstore, market
+from . import db, trading, signals, investing, xmlstore, market, agents
 from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
 RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE", "MEDIUM", "HIGH")}
-DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12}
+DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12,
+               "agent": "", "agent_min_score": 50.0}
 MAX_SCAN_SECONDS = 300
 _running = {}
 _lock = threading.Lock()
@@ -42,12 +43,23 @@ def set_cfg(pid, raw):
             cfg["min_score"] = float(raw["min_score"])
             if not 0 <= cfg["min_score"] <= 100:
                 raise ValueError
+        if "agent_min_score" in raw:
+            cfg["agent_min_score"] = float(raw["agent_min_score"])
+            if not 0 <= cfg["agent_min_score"] <= 100:
+                raise ValueError
     except (TypeError, ValueError):
         raise trading.OrderError("Budget must be a positive number, positions 1-20, minimum score 0-100")
     if "risk" in raw:
         if raw["risk"] not in RISK_TIERS:
             raise trading.OrderError("Risk must be safe, balanced or all")
         cfg["risk"] = raw["risk"]
+    if "agent" in raw:
+        a = raw["agent"] or ""
+        if a:
+            ok, reason = agents.get(a).available()
+            if not ok:
+                raise trading.OrderError(reason)
+        cfg["agent"] = a
     if "on" in raw:
         cfg["on"] = bool(raw["on"])
     if "auto_sell" in raw:
@@ -192,8 +204,15 @@ def _scan(pid, force=False, log=True):
                     if sc < cfg["min_score"]:
                         row["result"] = f"score {sc} below minimum {cfg['min_score']:g}"
                     else:
-                        row["result"] = "qualified"
-                        strong.append((sc, sym, comp, sig, mom))
+                        ok, why_agent, ar = True, "", None
+                        if cfg.get("agent"):                                    # optional extra check chosen by the user
+                            ok, why_agent, ar = agents.gate(cfg["agent"], sym, cfg["agent_min_score"])
+                            row["agent"] = {"verdict": ar["verdict"], "score": ar["score"]} if ar else {"verdict": "unavailable"}
+                        if ok:
+                            row["result"] = "qualified"
+                            strong.append((sc, sym, comp, sig, mom))
+                        else:
+                            row["result"] = why_agent
                 res["considered"].append(row)
                 if investing.is_blocked():
                     res["notes"].append("Investing.com is blocking requests; stopped. Remaining stocks are checked next time")

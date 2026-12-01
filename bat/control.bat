@@ -1,6 +1,6 @@
 @echo off
 rem PSX Smart Advisor - control panel. Double-click for the menu, or give a command:
-rem   control.bat status | start | stop | restart | open | local | demo | push | pull | backup | checks | autostart
+rem   control.bat status | start | stop | restart | open | local | demo | push | pull | backup | checks | autostart | agents
 setlocal EnableDelayedExpansion
 call "%~dp0config.bat"
 cd /d "%~dp0.."
@@ -20,11 +20,13 @@ if not "%~1"=="" (
   if /i "%~1"=="pull" goto do_pull
   if /i "%~1"=="backup" goto do_backup
   if /i "%~1"=="checks" goto do_checks
+  if /i "%~1"=="agents" goto do_agents
   if /i "%~1"=="autostart" goto do_autostart
-  echo Unknown command "%~1". Use: status start stop restart open local demo push pull backup checks autostart
+  echo Unknown command "%~1". Use: status start stop restart open local demo push pull backup checks autostart agents
   exit /b 1
 )
 
+call :cleanup_legacy
 call :fixautostart
 :menu
 call :probe
@@ -46,6 +48,7 @@ echo.
 echo    TOOLS
 echo      9  Run checks  - tests and live PSX / Investing.com test
 echo      B  Back up the database now
+echo      G  Install optional agents  - PyBroker
 echo      A  Turn auto-start at login on or off
 echo      F  Open the firewall for the local network  - run as Administrator
 echo      S  Settings  - address and port
@@ -63,6 +66,7 @@ if /i "%C%"=="7" goto do_push
 if /i "%C%"=="8" goto do_pull
 if /i "%C%"=="9" goto do_checks
 if /i "%C%"=="B" goto do_backup
+if /i "%C%"=="G" goto do_agents
 if /i "%C%"=="A" goto do_autostart
 if /i "%C%"=="F" goto do_firewall
 if /i "%C%"=="S" goto do_settings
@@ -152,6 +156,10 @@ goto back
 call "%~dp0backup_db.bat"
 goto back
 
+:do_agents
+call "%~dp0install_agents.bat"
+goto back
+
 :do_autostart
 schtasks /Query /TN "%TASK%" >nul 2>nul
 if errorlevel 1 (
@@ -237,6 +245,18 @@ set "LASTBK=never"
 if exist "backups" for /f "delims=" %%b in ('dir /b /o-d "backups\psx_autopilot_*.db" 2^>nul') do if "!LASTBK!"=="never" set "LASTBK=%%b"
 echo    Database: !DBINFO!, last backup: !LASTBK!
 echo ------------------------------------------------------------
+exit /b 0
+
+:cleanup_legacy
+rem Older versions kept these scripts in the project folder. They now live in the bat folder, so remove the old copies.
+set "OLDN="
+for %%f in (_setup autostart_off autostart_on open_firewall_lan pull_on_prod push_to_github run_checks start_prod start_psx) do (
+  if exist "%%f.bat" (
+    del /q "%%f.bat" >nul 2>nul
+    set "OLDN=!OLDN! %%f.bat"
+  )
+)
+if defined OLDN echo Moved to the bat folder, old copies removed:!OLDN!
 exit /b 0
 
 :fixautostart

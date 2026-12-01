@@ -8,7 +8,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -294,6 +294,32 @@ def create_app():
     def scan_state(pid):
         trading.get_profile(pid)
         return scanner.state(pid)
+
+    # ---------- optional agents ----------
+    @app.get("/api/agents")
+    @api
+    def agents_list():
+        return {"agents": agents.list_agents()}
+
+    @app.post("/api/agents/run")
+    @api
+    def agents_run():
+        b = body()
+        sym = (b.get("symbol") or "").strip()
+        if not sym:
+            raise ValueError("Enter a stock symbol")
+        params = {}
+        if b.get("strategy"):
+            params["strategy"] = b["strategy"]
+        if b.get("stop_loss_pct") not in (None, ""):
+            params["stop_loss_pct"] = float(b["stop_loss_pct"])
+        params["force"] = bool(b.get("force"))
+        try:
+            r = agents.run(b.get("agent") or "pybroker", sym, **params)
+        except agents.AgentError as e:
+            raise ValueError(str(e))
+        db.log_event(0, "user", f"Asked the {r['agent']} agent about {r['symbol']}: {r['verdict']} (score {r['score']:g})")
+        return r
 
     # ---------- range guide (day range, 52-week range) ----------
     @app.get("/api/ranges/<int:pid>")

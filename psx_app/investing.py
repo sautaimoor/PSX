@@ -221,6 +221,9 @@ def parse_news(html, limit=8):
     return out
 
 
+SLUG_RE = re.compile(r"[a-z0-9\-_.]{2,80}")
+
+
 def parse_components(html):
     """Index components page -> [(name, slug, last_price_or_None)] from table rows linking to /equities/<slug>.
     Only table rows are used: the page also has navigation links to /equities/... that must be ignored."""
@@ -232,7 +235,7 @@ def parse_components(html):
             continue
         slug = re.sub(r"-(technical|news|historical-data)$", "", re.search(r"/equities/([^/?#]+)", a["href"]).group(1))
         name = a.get_text(" ", strip=True)
-        if not name or slug in seen:
+        if not name or slug in seen or not SLUG_RE.fullmatch(slug):      # an odd link must not break the matching of every other company
             continue
         price = None
         for td in tr.find_all("td"):
@@ -312,7 +315,7 @@ def auto_map_all():
         try:
             get_mapping(sym)
             mapped += 1
-        except NoMapping:
+        except (NoMapping, ValueError):       # one company that cannot be matched must never stop the rest
             unmatched.append(sym)
     return mapped, unmatched
 
@@ -369,7 +372,8 @@ def suggestions(symbol, n=6):
 def _components(force=False):
     pairs, fetched = xmlstore.load_pairs("investing_components")
     if pairs and not force and fetched and parse_iso(fetched) and (now_pkt() - parse_iso(fetched)).total_seconds() < 7 * 86400:
-        return [(a, b.split("|")[0], float(b.split("|")[1]) if "|" in b and b.split("|")[1] else None) for a, b in pairs]
+        return [(a, b.split("|")[0], float(b.split("|")[1]) if "|" in b and b.split("|")[1] else None) for a, b in pairs
+                if SLUG_RE.fullmatch(b.split("|")[0])]
     allc = []
     for src_id in ("inv_components_1", "inv_components_2"):
         try:
@@ -415,7 +419,7 @@ def set_mapping(symbol, slug, verified=0, manual=0):
     slug = slug.strip().strip("/")
     slug = re.sub(r"^https?://[^/]+/equities/", "", slug)
     slug = re.sub(r"-technical$|-news$", "", slug)
-    if not re.fullmatch(r"[a-z0-9\-_.]{2,80}", slug):
+    if not SLUG_RE.fullmatch(slug):
         raise ValueError("Slug must look like 'oil---gas-dev'")
     with db.tx() as c:
         c.execute("INSERT INTO symbol_map(symbol,slug,verified,manual,updated) VALUES(?,?,?,?,?) "

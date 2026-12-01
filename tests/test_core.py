@@ -12,7 +12,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges  # noqa: E402
+from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -1250,6 +1250,51 @@ class TestScanner(Base):
         self.assertNotIn("DEM04", [b["symbol"] for b in r["bought"]])
         self.assertNotIn("DEM01", [b["symbol"] for b in r["bought"]])                  # already held and not Islamic
 
+    def test_agent_check_before_buying(self):
+        scanner.set_cfg(self.pid, {"budget": 500000, "max_positions": 5, "risk": "balanced"})
+        self.assertEqual(scanner.get_cfg(self.pid)["agent"], "")                      # off by default
+        calls = []
+
+        def gate(agent_id, sym, min_score):
+            calls.append((agent_id, sym, min_score))
+            if sym == calls[0][1]:
+                return False, "PyBroker backtest agent: NO EDGE - this rule has not worked well on this stock", {"verdict": "NO EDGE", "score": 20.0}
+            if len(calls) == 2:
+                return False, "PyBroker backtest agent could not check it: only 40 daily bars stored", None
+            return True, "ok", {"verdict": "BUY", "score": 70.0}
+        orig, ocfg = agents.gate, agents.get
+        agents.gate = gate
+        self.addCleanup(setattr, agents, "gate", orig)
+        scanner.set_cfg(self.pid, {"agent": "pybroker", "agent_min_score": 55})
+        r = scanner.scan(self.pid, force=True)
+        bought = {b["symbol"] for b in r["bought"]}
+        no_edge, unavailable = calls[0][1], calls[1][1]
+        self.assertTrue(bought and no_edge not in bought and unavailable not in bought, r)
+        self.assertTrue(all(c[0] == "pybroker" and c[2] == 55 for c in calls))
+        rows = {c["symbol"]: c for c in r["considered"]}
+        self.assertIn("NO EDGE", rows[no_edge]["result"])
+        self.assertEqual(rows[no_edge]["agent"]["verdict"], "NO EDGE")
+        self.assertIn("could not check", rows[unavailable]["result"])                 # cannot answer -> skipped, never bought
+        self.assertEqual(rows[unavailable]["agent"]["verdict"], "unavailable")
+        scanner.set_cfg(self.pid, {"agent": ""})                                       # switched off again: back to normal
+        calls.clear()
+        scanner.scan(self.pid, force=True)
+        self.assertEqual(calls, [])
+
+    def test_agent_setting_validation(self):
+        with self.assertRaises(agents.AgentError):
+            scanner.set_cfg(self.pid, {"agent": "nope"})
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(self.pid, {"agent_min_score": 150})
+        agent = agents.get("pybroker")
+        orig = agent.available
+        agent.available = lambda: (False, "PyBroker is not installed. Run bat\\install_agents.bat")
+        self.addCleanup(setattr, agent, "available", orig)
+        with self.assertRaises(trading.OrderError) as cm:
+            scanner.set_cfg(self.pid, {"agent": "pybroker"})
+        self.assertIn("install_agents", str(cm.exception))
+        self.assertEqual(scanner.get_cfg(self.pid)["agent"], "")
+
     def test_stale_or_computed_signals_do_not_buy(self):
         scanner.set_cfg(self.pid, {"budget": 300000})
         orig = signals.get_signal
@@ -1518,6 +1563,187 @@ class TestWahaRecipients(Base):
         self.assertEqual(post("/api/whatsapp/recipients/remove", {"id": "923001234567@c.us"}).status_code, 200)
         self.assertEqual(post("/api/settings", {"waha_recipients": [{"id": "1234567890@c.us"}]}).status_code, 200)   # cannot bypass the list rules
         self.assertEqual([r["id"] for r in waha.recipients()], [self.GID])
+
+
+def _series(down, up, tail_down=0):
+    """Daily closes: a long slide, then a rise, then optionally a fall again (for crossover tests)."""
+    import numpy as np
+    a = np.linspace(100, 70, down)
+    b = a[-1] * np.cumprod(np.full(up, 1.012))
+    c = b[-1] * np.cumprod(np.full(tail_down, 0.985)) if tail_down else np.array([])
+    return [float(x) for x in np.concatenate([a, b, c])]
+
+
+def _save_series(sym, closes):
+    import pandas as pd
+    d = pd.bdate_range("2025-06-02", periods=len(closes))
+    xmlstore.save_history(sym, [{"d": str(x.date()), "c": c, "v": 10000} for x, c in zip(d, closes)], "test", eod_fetched=True)
+
+
+def _cross(closes):
+    import pandas as pd
+    c = pd.Series(closes)
+    f, s = c.rolling(10).mean(), c.rolling(30).mean()
+    up = [i for i in range(31, len(c)) if f[i] > s[i] and f[i - 1] <= s[i - 1]]
+    dn = [i for i in range(31, len(c)) if f[i] < s[i] and f[i - 1] >= s[i - 1]]
+    return up, dn
+
+
+class TestAgents(Base):
+    def setUp(self):
+        super().setUp()
+        self.agent = agents.get("pybroker")
+        if not self.agent.available()[0]:
+            self.skipTest("PyBroker is not installed here")
+
+    def test_registry_and_listing(self):
+        a = agents.list_agents()
+        self.assertEqual([x["id"] for x in a], ["pybroker"])
+        self.assertTrue(a[0]["available"])
+        self.assertEqual([s["id"] for s in a[0]["strategies"]], ["auto", "trend", "breakout", "dip"])
+        with self.assertRaises(agents.AgentError):
+            agents.get("nope")
+
+    def test_clear_message_when_not_installed(self):
+        import sys
+        from psx_app.agents import pybroker_agent as pa
+        saved, mod = pa._pb, sys.modules.get("pybroker")
+        pa._pb = None
+        sys.modules["pybroker"] = None                                               # makes "import pybroker" fail
+        try:
+            ok, reason = self.agent.available()
+            self.assertFalse(ok)
+            self.assertIn("install_agents.bat", reason)
+            with self.assertRaises(agents.AgentError):
+                agents.run("pybroker", "AAAA")
+            ok, why, res = agents.gate("pybroker", "AAAA", 50)
+            self.assertEqual((ok, res), (False, None))
+            self.assertIn("could not check", why)
+        finally:
+            pa._pb = saved
+            if mod is not None:
+                sys.modules["pybroker"] = mod
+            else:
+                sys.modules.pop("pybroker", None)
+
+    def test_not_enough_history_is_refused(self):
+        _save_series("SHORT", _series(40, 30))
+        with self.assertRaises(agents.AgentError) as cm:
+            agents.run("pybroker", "SHORT")
+        self.assertIn("at least 120", str(cm.exception))
+        _save_series("LONG", _series(130, 60))
+        for bad in ({"strategy": "magic"}, {"stop_loss_pct": 0}, {"stop_loss_pct": 80}):
+            with self.assertRaises(agents.AgentError):
+                agents.run("pybroker", "LONG", **bad)
+
+    def test_trend_rule_buys_on_the_crossover_and_sells_on_the_cross_back(self):
+        # find a rise length that puts the 10/30-day crossover exactly on the last bar
+        for up in range(2, 40):
+            s = _series(130, up)
+            if _cross(s)[0] and _cross(s)[0][-1] == len(s) - 1:
+                break
+        else:
+            self.fail("test data did not produce a crossover on the last bar")
+        _save_series("XOVER", s)
+        r = agents.run("pybroker", "XOVER", strategy="trend", force=True)
+        self.assertEqual((r["intent"], r["strategy"]), ("BUY", "trend"))
+        # long enough after the crossover the rule is in the stock: HOLD
+        s2 = _series(130, up + 12)
+        _save_series("INSIDE", s2)
+        self.assertEqual(agents.run("pybroker", "INSIDE", strategy="trend", force=True)["intent"], "HOLD")
+        # then the 10-day average falls back under the 30-day: SELL on that bar
+        for dn in range(1, 60):
+            s3 = _series(130, up + 12, dn)
+            if _cross(s3)[1] and _cross(s3)[1][-1] == len(s3) - 1:
+                break
+        else:
+            self.fail("test data did not produce a cross back")
+        _save_series("OUT", s3)
+        r = agents.run("pybroker", "OUT", strategy="trend", force=True)
+        self.assertEqual(r["intent"], "SELL")
+        self.assertEqual(r["recent_trades"], r["recent_trades"][-6:])
+
+    def test_result_shape_and_scoring(self):
+        _save_series("SHAPE", _series(130, 70, 20) + _series(30, 40))
+        r = agents.run("pybroker", "SHAPE", force=True)
+        self.assertEqual(r["agent"], "pybroker")
+        self.assertIn(r["verdict"], ("BUY", "HOLD", "SELL", "WAIT", "NO EDGE", "NO VERDICT"))
+        self.assertTrue(0 <= r["score"] <= 100)
+        self.assertEqual(len(r["others"]), 3)
+        self.assertTrue(r["reasons"] and "after fees" in r["reasons"][0])
+        for k in ("total_return_pct", "max_drawdown_pct", "win_rate", "profit_factor", "trade_count", "total_fees"):
+            self.assertIn(k, r["metrics"])
+        import json
+        json.dumps(r)                                                                  # JSON-safe (no NaN objects)
+        # the score formula is transparent: a perfect record scores high, a losing one low
+        good = {"metrics": {"trade_count": 10, "profit_factor": 3, "total_return_pct": 30, "max_drawdown_pct": -2, "win_rate": 90},
+                "oos": {"trades": 3, "avg_return_pct": 2}}
+        bad = {"metrics": {"trade_count": 10, "profit_factor": 0.5, "total_return_pct": -20, "max_drawdown_pct": -30, "win_rate": 20},
+               "oos": {"trades": 3, "avg_return_pct": -2}}
+        few = {"metrics": {"trade_count": 2, "profit_factor": None, "total_return_pct": 5, "max_drawdown_pct": -1, "win_rate": 100},
+               "oos": {"trades": 0, "avg_return_pct": None}}
+        self.assertEqual(self.agent._score(good)[1], "Supportive")
+        self.assertEqual(self.agent._score(bad)[1], "Weak")
+        self.assertEqual(self.agent._score(few)[1], "Too few trades")
+        self.assertLess(self.agent._score(bad)[0], 15)
+
+    def test_verdict_and_gate_rules(self):
+        base = {"strategy": "trend", "metrics": {"trade_count": 9, "total_return_pct": 12.0, "max_drawdown_pct": -5.0, "win_rate": 60.0},
+                "buy_hold_pct": 4.0, "oos": {"trades": 2, "win_rate": 50.0, "avg_return_pct": 1.0}, "why": [], "period": ["2025-07-01", "2026-11-28"],
+                "recent_trades": [], "bars": 300}
+        mk = lambda intent, rating, score: self.agent._verdict("T", {**base, "intent": intent, "rating": rating, "score": score}, [], "trend")
+        self.assertEqual(mk("BUY", "Supportive", 80)["verdict"], "BUY")
+        self.assertEqual(mk("HOLD", "Mixed", 50)["verdict"], "HOLD")
+        self.assertEqual(mk("SELL", "Supportive", 80)["verdict"], "SELL")
+        self.assertEqual(mk("WAIT", "Mixed", 45)["verdict"], "WAIT")
+        self.assertEqual(mk("BUY", "Weak", 20)["verdict"], "NO EDGE")                   # a bad track record overrides the signal
+        self.assertEqual(mk("BUY", "Too few trades", 60)["verdict"], "NO VERDICT")
+        orig = agents.run
+        self.addCleanup(setattr, agents, "run", orig)
+        for intent, rating, score, min_score, expect in (("BUY", "Supportive", 80, 50, True), ("HOLD", "Mixed", 55, 50, True),
+                                                         ("HOLD", "Mixed", 45, 50, False), ("SELL", "Supportive", 90, 50, False),
+                                                         ("WAIT", "Mixed", 60, 50, False), ("BUY", "Weak", 30, 10, False)):
+            agents.run = lambda a, sym, **k: mk(intent, rating, score)
+            ok, why, res = agents.gate("pybroker", "T", min_score)
+            self.assertEqual(ok, expect, (intent, rating, score, why))
+            self.assertTrue(why)
+
+    def test_results_are_cached_until_the_data_changes(self):
+        _save_series("CACHE", _series(130, 50, 10))
+        n = []
+        orig = self.agent._run_one
+        self.agent._run_one = lambda *a, **k: (n.append(1), orig(*a, **k))[1]
+        self.addCleanup(setattr, self.agent, "_run_one", orig)
+        agents.run("pybroker", "CACHE", strategy="trend")
+        agents.run("pybroker", "CACHE", strategy="trend")
+        self.assertEqual(len(n), 1)
+        agents.run("pybroker", "CACHE", strategy="trend", force=True)
+        self.assertEqual(len(n), 2)
+        _save_series("CACHE", _series(130, 50, 11))                                    # a new bar arrives
+        agents.run("pybroker", "CACHE", strategy="trend")
+        self.assertEqual(len(n), 3)
+
+    def test_api_requires_login_and_csrf_and_validates(self):
+        self.seed()
+        _save_series("APIS", _series(130, 50, 10))
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get("/api/agents").status_code, 401)
+        self.assertEqual(c.post("/api/agents/run", json={"symbol": "APIS"}).status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        self.assertEqual(c.post("/api/agents/run", json={"symbol": "APIS"}).status_code, 403)
+        self.assertEqual(c.get("/api/agents").get_json()["agents"][0]["id"], "pybroker")
+        post = lambda d: c.post("/api/agents/run", json=d, headers={"X-CSRF": csrf})
+        r = post({"agent": "pybroker", "symbol": "apis", "strategy": "trend"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["symbol"], "APIS")
+        self.assertEqual(post({"agent": "pybroker"}).status_code, 400)                  # no symbol
+        self.assertEqual(post({"agent": "pybroker", "symbol": "NOBARS"}).status_code, 400)
+        self.assertEqual(post({"agent": "pybroker", "symbol": "APIS", "strategy": "x"}).status_code, 400)
+        self.assertEqual(post({"agent": "ghost", "symbol": "APIS"}).status_code, 400)
+        self.assertEqual(post({"symbol": "../x"}).status_code, 400)
 
 
 class TestKeepIfStrong(Base):
@@ -1825,6 +2051,25 @@ class TestTickerDiffers(Base):
         self.assertEqual(db.row("SELECT slug FROM symbol_map WHERE symbol='EFERT'")["slug"], "engro-fertilizers-ltd")
         self.assertEqual(investing.technical_url("engro-fertilizers-ltd"), "https://www.investing.com/equities/engro-fertilizers-ltd-technical")
         self.assertIn("ZZZZ", unmatched)
+
+    def test_auto_map_all_survives_a_bad_slug_and_keeps_matching(self):
+        with db.tx() as c:
+            for sym, name, px in (("AAAA", "Alpha Cement Limited", 100), ("BBBB", "Bravo Textile Mills", 200), ("CCCC", "Charlie Steel", 300)):
+                c.execute("INSERT INTO companies(symbol,name,price_p,in_kse100) VALUES(?,?,?,1)", (sym, name, px * 100))
+        orig = investing._components
+        # the slug of the best match for BBBB is not valid: it used to abort the whole run, leaving CCCC and everything after unmapped
+        investing._components = lambda: [("Alpha Cement", "alpha-cement", 100.0), ("Bravo Textile Mills", "Bravo%20Textile", 200.0),
+                                         ("Charlie Steel", "charlie-steel", 300.0)]
+        self.addCleanup(setattr, investing, "_components", orig)
+        mapped, unmatched = investing.auto_map_all()
+        got = {r["symbol"]: r["slug"] for r in db.rows("SELECT symbol, slug FROM symbol_map")}
+        self.assertEqual((got.get("AAAA"), got.get("CCCC")), ("alpha-cement", "charlie-steel"))
+        self.assertEqual((mapped, unmatched), (2, ["BBBB"]))
+
+    def test_components_page_ignores_links_with_invalid_slugs(self):
+        html = ("<table><tr><td><a href='/equities/good-co'>Good Co</a></td><td>10.5</td></tr>"
+                "<tr><td><a href='/equities/Bad%20Slug'>Bad Co</a></td><td>7</td></tr></table>")
+        self.assertEqual([x[1] for x in investing.parse_components(html)], ["good-co"])
 
 
 class TestWeb(Base):

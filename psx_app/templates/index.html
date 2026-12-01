@@ -52,6 +52,7 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
 .mut{color:var(--mut)}.small{font-size:12px}
 .rcp{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.rcp:last-child{border:0}.rcp .nm{flex:1;min-width:0}.rcp .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rcp button{flex:none}
 .rcp.off .nm{opacity:.5}.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:#cdd3de;border-radius:22px;cursor:pointer;transition:.15s}.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}.sw input:checked+span{background:var(--green)}.sw input:checked+span:before{transform:translateX(16px)}
+.ag-v{display:inline-block;padding:3px 12px;border-radius:14px;font-weight:700;font-size:14px;background:#eef1f6;color:#475467}.ag-v.up{background:#d9f5e5;color:#0a7a3b}.ag-v.dn{background:#fde4e1;color:#b42318}
 .rg{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe}.rgbar{position:relative;height:56px;margin:14px 4px 6px}.rgbar .tr{position:absolute;left:0;right:0;top:19px;height:8px;background:#e8ecf3;border-radius:4px}
 .rgbar .w52{position:absolute;top:19px;height:8px;background:#9ec1f7;border-radius:4px}.rgbar .dy{position:absolute;top:30px;height:5px;background:#475467;border-radius:3px}
 .rgbar .mk{position:absolute;top:8px;width:0;height:30px;border-left:2px solid #1d2433}.rgbar .mk.st{border-color:var(--red)}.rgbar .mk.tg{border-color:var(--green)}.rgbar .mk.co{border-color:#98a2b3;border-left-style:dashed}
@@ -231,6 +232,8 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
           <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5"></label>
           <label class="f">Risk allowed<select id="scRisk"><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
           <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
+          <label class="f" title="An optional extra analyst that must agree before a stock is bought. If it cannot answer, the stock is skipped.">Extra check before buying<select id="scAgent"><option value="">None</option></select></label>
+          <label class="f">Agent minimum score (0-100)<input type="number" id="scAgentMin" min="0" max="100" value="50"></label>
           <label class="chk"><input type="checkbox" id="scOn"> Auto-buy on</label>
           <label class="chk"><input type="checkbox" id="scSell" checked> Auto-sell on</label>
           <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button><button id="btnScHand" title="Auto-buy ON, auto-sell ON, and manage the positions you bought by hand too">Hand everything over</button>
@@ -260,6 +263,18 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
         <div class="small mut" style="margin-top:4px">The WhatsApp account connected to WAHA must be a member of the group. A link alone cannot send messages; the app needs the group's id, which it finds for you.</div>
         <div id="gResult" class="small" style="margin-top:8px"></div>
         <div class="small mut" style="margin-top:8px">Long-term review message every <span id="revDays">180</span> days is sent automatically for profiles with WhatsApp on.</div>
+      </div>
+      <div class="panel" id="agentPanel"><h3>Agents <span class="small mut">optional extra analysts</span></h3>
+        <div class="small mut">An agent gives an opinion about one stock and never places an order. Try one here, or pick it as the extra check in the Auto-buy panel.</div>
+        <div id="agStatus" class="small" style="margin-top:6px"></div>
+        <div class="form" style="margin-top:8px">
+          <label class="f">Agent<select id="agSel"></select></label>
+          <label class="f">Stock<input type="text" id="agSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label>
+          <label class="f">Rule to test<select id="agStrat"></select></label>
+          <label class="f">Stop loss % in the test<input type="number" id="agStop" value="5" min="0.5" max="50" step="0.5"></label>
+          <button class="pri" id="btnAg">Run agent</button>
+        </div>
+        <div id="agOut" class="small" style="margin-top:8px"></div>
       </div>
       <div class="panel"><h3>Mobile app access</h3>
         <div class="small mut">Your phone app reads a view-only copy of this dashboard: profiles, holdings, trades, ledger and notifications. A token can never trade or change settings, and you can revoke it any time. Use it over HTTPS or a private network (VPN) when away from home.</div>
@@ -446,7 +461,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadScan();loadTokens();
+  loadAgents().then(loadScan);loadTokens();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
@@ -605,14 +620,14 @@ async function loadScan(){
   const r=await api('/api/scan/'+S.pid);const c=r.config;S.scan=r;
   $('scName').textContent=S.profiles.find(x=>x.id==S.pid)?.name?'- '+S.profiles.find(x=>x.id==S.pid).name:'';
   if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
-  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
+  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scAgentMin').value=c.agent_min_score??50;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
     (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
-  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Investing verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}</td></tr>`).join(''):'';
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Investing verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
-function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
+function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
 $('btnScSave').onclick=async()=>{const r=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()),$('scOn').checked?'Saved. Auto-buy is on and autopilot is switched on':'Saved');if(r){await loadProfiles();loadScan()}};
 $('btnScHand').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const b=scBody();if(!(b.budget>0))return toast('Enter a spending limit first',true);
   if(!confirm('Hand everything over?\n\nThe autopilot will buy stocks within your limit, sell on your max profit / max loss rules and STRONG SELL signals, and also manage positions you bought by hand. (Simulated money.)'))return;
@@ -621,6 +636,40 @@ $('btnScRun').onclick=async()=>{if(!S.pid)return toast('Create a profile first',
   if(!confirm('Scan all stocks now and buy the best set-ups with simulated money, within your spending limit?'))return;
   const s=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()));if(!s)return;
   const r=await act(()=>api(`/api/scan/${S.pid}/run`,{}));if(r){toast(r.started?'Scanning...':'A scan is already running');loadScan()}};
+
+// ---------- agents ----------
+async function loadAgents(){
+  const r=await api('/api/agents');S.agents=r.agents;
+  $('agSel').innerHTML=r.agents.map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('');
+  const cur=$('scAgent').value;
+  $('scAgent').innerHTML='<option value="">None</option>'+r.agents.map(a=>`<option value="${a.id}" ${a.available?'':'disabled'}>${esc(a.name)}${a.available?'':' (not installed)'}</option>`).join('');
+  if(S.scan&&S.scan.config)$('scAgent').value=S.scan.config.agent||'';else $('scAgent').value=cur;
+  agPick()}
+function agPick(){const a=(S.agents||[]).find(x=>x.id===$('agSel').value);if(!a)return;
+  $('agStrat').innerHTML=a.strategies.map(s=>`<option value="${s.id}" title="${esc(s.about)}">${esc(s.label)}</option>`).join('');
+  $('agStatus').innerHTML=a.available?`<span class="tag isl">ready</span> ${esc(a.description)}`:`<span class="tag unv">not installed</span> ${esc(a.reason)}`;
+  $('btnAg').disabled=!a.available}
+$('agSel').onchange=agPick;
+async function agRun(force){const sym=$('agSym').value.trim().toUpperCase();if(!sym)return toast('Enter a stock symbol first',true);
+  $('agOut').innerHTML='<span class="mut">Testing the rule on '+esc(sym)+'...</span>';
+  const r=await act(()=>api('/api/agents/run',{agent:$('agSel').value,symbol:sym,strategy:$('agStrat').value,stop_loss_pct:+$('agStop').value||5,force:!!force}));
+  if(!r){$('agOut').innerHTML='';return}agDraw(r)}
+function agDraw(r){
+  const a=(S.agents||[]).find(x=>x.id===r.agent)||{},m=r.metrics,f=(x,s='')=>x==null?'-':(+x).toLocaleString('en-PK',{maximumFractionDigits:2})+s;
+  const cls=['BUY','HOLD'].includes(r.verdict)?'up':['SELL','NO EDGE'].includes(r.verdict)?'dn':'';
+  const others=(r.others||[]).length?`<div class="mut" style="margin-top:6px">All rules tried: ${r.others.map(o=>`${esc((a.strategies||[]).find(s=>s.id===o.strategy)?.label.split(':')[0]||o.strategy)} ${o.score} (${esc(o.rating)}, ${o.intent})`).join(' &middot; ')}</div>`:'';
+  const tr=(r.recent_trades||[]).length?`<table style="width:100%;margin-top:6px;font-size:12px"><tr><th class="l">Recent trades of the rule</th><th>Bought</th><th>Sold</th><th>Result</th></tr>${r.recent_trades.map(t=>`<tr><td class="l">${esc(t.entry_date)} &rarr; ${esc(t.exit_date)}${t.oos?' <span class="tag unv">recent</span>':''}</td><td>${f(t.entry)}</td><td>${f(t.exit)}</td><td class="${t.return_pct>=0?'pos':'neg'}">${t.return_pct>=0?'+':''}${f(t.return_pct,'%')}</td></tr>`).join('')}</table>`:'';
+  $('agOut').innerHTML=`<div><b>${esc(r.symbol)}</b> <span class="ag-v ${cls}">${esc(r.verdict)}</span> &nbsp;track-record score <b>${r.score}/100</b> (${esc(r.rating)}) &middot; ${esc(r.meaning)}</div>
+    <div style="margin-top:6px">${r.reasons.map(x=>`<div style="margin:3px 0">&bull; ${esc(x)}</div>`).join('')}</div>
+    <table style="width:100%;margin-top:6px;font-size:12px"><tr><th class="l">${esc(r.period[0])} to ${esc(r.period[1])}</th><th>Rule</th><th>Just holding</th></tr>
+    <tr><td class="l">Return after fees</td><td class="${m.total_return_pct>=0?'pos':'neg'}">${f(m.total_return_pct,'%')}</td><td>${f(r.buy_hold_pct,'%')}</td></tr>
+    <tr><td class="l">Worst fall from a peak</td><td>${f(m.max_drawdown_pct,'%')}</td><td></td></tr>
+    <tr><td class="l">Trades / won</td><td>${f(m.trade_count)} / ${f(m.win_rate,'%')}</td><td></td></tr>
+    <tr><td class="l">Profit factor</td><td>${f(m.profit_factor)}</td><td></td></tr>
+    <tr><td class="l">Fees paid (on PKR 1M)</td><td>${f(m.total_fees)}</td><td></td></tr></table>${tr}${others}
+    <div class="mut" style="margin-top:6px">${esc(a.limits||'')} &middot; ${esc((r.asof||'').slice(0,16).replace('T',' '))} &middot; <a href="#" id="agAgain">run again</a></div>`;
+  $('agAgain').onclick=e=>{e.preventDefault();agRun(true)}}
+$('btnAg').onclick=()=>agRun(false);$('agSym').onkeydown=e=>{if(e.key==='Enter')agRun(false)};
 
 // ---------- URL manager ----------
 window.goMap=s=>{document.querySelector('[data-t=url]').click();$('mapQ').value=s;$('mapF').value='all';loadMap()};
