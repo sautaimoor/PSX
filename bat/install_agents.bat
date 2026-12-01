@@ -7,7 +7,8 @@ if errorlevel 1 goto end
 ".venv\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
 if errorlevel 1 (
   echo PyBroker needs Python 3.11 or newer. This app's environment uses an older Python.
-  echo Install Python 3.11+ from https://www.python.org/downloads/ , delete the .venv folder and run this file again.
+  echo Install Python 3.11+ from https://www.python.org/downloads/ and run bat\rebuild_venv.bat
+  echo ^(or control.bat, option V^). It rebuilds the environment with the newer Python and installs PyBroker.
   goto end
 )
 echo Installing PyBroker. This can take a few minutes the first time...

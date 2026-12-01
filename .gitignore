@@ -5,6 +5,8 @@ psx_autopilot.db
 *.db-shm
 data/
 .venv/
+.venv_old/
+.venv_failed/
 __pycache__/
 *.pyc
 .env

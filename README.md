@@ -129,7 +129,7 @@ and **Withdraw cash** change the capital base (so a deposit is not counted as pr
 existed are rebuilt automatically from the trade history on first start.
 
 ## Mobile app
-See MOBILE_API.md: view-only token-secured API (profiles, dashboard, holdings, trades, ledger, notifications).
+The dashboard's **Mobile API** tab lists every endpoint with examples, creates tokens (view only, or view and trade) and downloads an OpenAPI file. See also MOBILE_API.md. Covers profiles, dashboard, holdings, trades, ledger, stock search, order preview, BUY/SELL orders (trade token, retry-safe with a client_id) and notifications.
 
 ## WhatsApp recipients
 Autopilot & WAHA Settings > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
@@ -166,6 +166,7 @@ An agent gives an opinion about one stock. It never places an order. Agents are 
 **PyBroker agent** ([edtechre/pybroker](https://github.com/edtechre/pybroker), Apache 2.0 with Commons Clause). It back-tests a simple rule on the stock's own stored daily history, after PSX fees, and reports how that rule would have done: return, worst fall, win rate, profit factor, and the most recent trades. Rules: 10/30-day trend crossover, 20-day breakout, and buying a dip in an uptrend. "Auto" tries all three and shows the one with the best track record.
 
 - **Install** (needs Python 3.11 or newer; it is a large download): `bat\install_agents.bat`, or `control.bat` option G. Restart the app afterwards.
+- **Already running on an older Python?** Install Python 3.11 or newer next to it, then run `bat\rebuild_venv.bat` (or `control.bat` option V). It stops the app, moves the old `.venv` aside as `.venv_old`, builds a new one with the newest Python 3.11+ it finds, installs the app packages and PyBroker, and puts the old environment back if anything fails. To force one Python, pass its path (`bat\rebuild_venv.bat "C:\Path\To\python.exe"`) or put the path on the first line of `bat\python.txt`. Python 3.15 was tested with every package this app and PyBroker need.
 - **Try it:** Autopilot & WAHA tab, Agents panel. Pick a stock and press Run agent.
 - **Use it before auto-buy:** Auto-buy panel, "Extra check before buying". A stock is bought only when Investing.com says STRONG BUY and the agent also agrees (BUY, or HOLD, with a score at or above your minimum). If the agent cannot answer, the stock is skipped, never bought.
 

@@ -1,6 +1,6 @@
 @echo off
 rem PSX Smart Advisor - control panel. Double-click for the menu, or give a command:
-rem   control.bat status | start | stop | restart | open | local | demo | push | pull | backup | checks | autostart | agents
+rem   control.bat status | start | stop | restart | open | local | demo | push | pull | backup | checks | autostart | agents | rebuild
 setlocal EnableDelayedExpansion
 call "%~dp0config.bat"
 cd /d "%~dp0.."
@@ -21,8 +21,9 @@ if not "%~1"=="" (
   if /i "%~1"=="backup" goto do_backup
   if /i "%~1"=="checks" goto do_checks
   if /i "%~1"=="agents" goto do_agents
+  if /i "%~1"=="rebuild" goto do_rebuild
   if /i "%~1"=="autostart" goto do_autostart
-  echo Unknown command "%~1". Use: status start stop restart open local demo push pull backup checks autostart agents
+  echo Unknown command "%~1". Use: status start stop restart open local demo push pull backup checks autostart agents rebuild
   exit /b 1
 )
 
@@ -49,6 +50,7 @@ echo    TOOLS
 echo      9  Run checks  - tests and live PSX / Investing.com test
 echo      B  Back up the database now
 echo      G  Install optional agents  - PyBroker
+echo      V  Rebuild the Python environment with a newer Python
 echo      A  Turn auto-start at login on or off
 echo      F  Open the firewall for the local network  - run as Administrator
 echo      S  Settings  - address and port
@@ -67,6 +69,7 @@ if /i "%C%"=="8" goto do_pull
 if /i "%C%"=="9" goto do_checks
 if /i "%C%"=="B" goto do_backup
 if /i "%C%"=="G" goto do_agents
+if /i "%C%"=="V" goto do_rebuild
 if /i "%C%"=="A" goto do_autostart
 if /i "%C%"=="F" goto do_firewall
 if /i "%C%"=="S" goto do_settings
@@ -158,6 +161,10 @@ goto back
 
 :do_agents
 call "%~dp0install_agents.bat"
+goto back
+
+:do_rebuild
+call "%~dp0rebuild_venv.bat"
 goto back
 
 :do_autostart

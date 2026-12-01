@@ -74,13 +74,18 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
 .now .head{display:flex;gap:10px;align-items:center;font-size:17px;font-weight:650}.now .pulse{width:11px;height:11px;border-radius:50%;background:#12b76a;box-shadow:0 0 0 0 rgba(18,183,106,.5);animation:pl 2s infinite}
 .now .pulse.mut{background:#98a2b3;animation:none}.now .pulse.warn{background:#f79009;animation:none}
 @keyframes pl{70%{box-shadow:0 0 0 9px rgba(18,183,106,0)}100%{box-shadow:0 0 0 0 rgba(18,183,106,0)}}
-.sws{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-.sw{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;font-size:12px;font-weight:600;background:#eef1f6;color:#667085}
-.sw.on{background:#dcfae6;color:#067647}.sw.warn{background:#fef0c7;color:#b54708}.sw.bad{background:#fee4e2;color:#b42318}
-.sw i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
-.nstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:6px}
-.nstats div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px}.nstats b{display:block;font-size:16px;margin-top:2px}
-.nstats span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.stps{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 16px}
+.stp{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:99px;font-size:12px;font-weight:600;line-height:1.3;white-space:nowrap;background:#eef1f6;color:#667085}
+.stp.on{background:#dcfae6;color:#067647}.stp.warn{background:#fef0c7;color:#b54708}.stp.bad{background:#fee4e2;color:#b42318}
+.stp i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.nstats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.nstats div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-width:0}
+.nstats b{display:block;font-size:16px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nstats span{display:block;font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:760px){.nstats{grid-template-columns:repeat(2,minmax(0,1fr))}.nstats b,.nstats span{white-space:normal;overflow:visible}.nstats b{font-size:15px;word-break:break-word}}
+.nact{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0 0}
+.nact .note{flex-basis:100%;font-size:12px;color:var(--mut);line-height:1.5}
+@media(min-width:900px){.nact .note{flex-basis:auto;margin-left:6px}}
 .tlbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
 .fp{border-radius:99px;padding:5px 13px;font-size:13px}.fp.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:4px 0 8px}.legend span{display:inline-flex;gap:5px;align-items:center}
@@ -664,16 +669,16 @@ function renderTimeline(){
     const nextSame=nodes[i+1]&&(nodes[i+1].ts||'').slice(0,10)===d;out+=nodeHtml(n,!nextSame,i<8)});
   $('tlTree').innerHTML=out;$('tlMore').style.display=T.next?'':'none'}
 function renderNow(n){
-  const sw=(on,label,cls)=>`<span class="sw ${on?(cls||'on'):''}"><i></i>${label}</span>`;
+  const sw=(on,label,cls)=>`<span class="stp ${on?(cls||'on'):''}"><i></i>${label}</span>`;
   $('tlNow').innerHTML=`<div class="head"><span class="pulse ${n.tone==='mut'?'mut':n.tone==='warn'?'warn':''}"></span>${esc(n.headline)}</div>
-   <div class="sws">${sw(n.market_open,n.market_open?'Market open':'Market closed'+(n.next_open?' - opens '+n.next_open.slice(5,16).replace('T',' '):''))}
+   <div class="stps">${sw(n.market_open,n.market_open?'Market open':'Market closed'+(n.next_open?' - opens '+n.next_open.slice(5,16).replace('T',' '):''))}
      ${n.paused?sw(true,'Paused','warn'):sw(n.autopilot_on,'Autopilot '+(n.autopilot_on?'ON':'OFF'))}${sw(n.auto_buy,'Auto-buy '+(n.auto_buy?'ON':'OFF'))}${sw(n.auto_sell,'Auto-sell '+(n.auto_sell?'ON':'OFF'),n.auto_sell?'on':'bad')}
-     ${sw(n.manage_manual,'Manages my manual positions: '+(n.manage_manual?'yes':'no'))}${n.data.investing_blocked?sw(true,'Investing.com is limiting requests','warn'):''}</div>
+     ${sw(n.manage_manual,'Manual positions: '+(n.manage_manual?'yes':'no'))}${n.data.investing_blocked?sw(true,'Investing.com is limiting requests','warn'):''}</div>
    <div class="nstats"><div><span>Positions</span><b>${n.positions}</b></div><div><span>Invested</span><b>PKR ${fmt(n.invested)}</b></div><div><span>Cash</span><b>PKR ${fmt(n.cash)}</b></div>
      <div><span>Equity</span><b>PKR ${fmt(n.equity)}</b></div><div><span>Since start</span><b class="${n.overall_pl>=0?'pos':'neg'}">${n.overall_pl>=0?'+':''}${fmt(n.overall_pl)} (${fmt(n.overall_pl_pct)}%)</b></div>
      <div><span>Auto-buy budget used</span><b>${n.scan.limit?fmt(n.scan.used)+' / '+fmt(n.scan.limit):'-'}</b></div>
      <div><span>Last check</span><b>${n.last_run?n.last_run.slice(11,16):'never'}</b></div><div><span>Next check</span><b>${n.next_run&&n.autopilot_on&&!n.paused?n.next_run.slice(11,16):'-'}</b></div></div>
-   <div class="row" style="margin:12px 0 0"><button class="sm pri" id="tlRun">Run autopilot now</button><button class="sm" id="tlHand">Hand everything over</button><span class="small mut">Prices updated ${n.data.last_quotes?n.data.last_quotes.slice(11,16):'never'} &middot; ${n.data.companies} companies tracked${n.data.discovery?' &middot; '+esc(n.data.discovery):''}</span></div>`;
+   <div class="nact"><button class="sm pri" id="tlRun">Run autopilot now</button><button class="sm" id="tlHand">Hand everything over</button><span class="note">Prices updated ${n.data.last_quotes?n.data.last_quotes.slice(11,16):'never'} &middot; ${n.data.companies} companies tracked${n.data.discovery?' &middot; '+esc(n.data.discovery):''}</span></div>`;
   $('tlRun').onclick=async()=>{if(!confirm('Run one autopilot cycle now for this profile?'))return;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle ran, no trades'),!!r.skipped);loadTimeline(true);loadProfiles()}};
   $('tlHand').onclick=()=>{document.querySelector('[data-t=auto]').click();setTimeout(()=>$('scBudget').focus(),100)}}
 async function loadTimeline(reset){

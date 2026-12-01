@@ -2949,5 +2949,17 @@ class TestUrls(Base):
         post("/api/symbolmap", {"symbol": "HUBC", "url": "https://www.investing.com/equities/oil---gas-dev"}) if False else None
 
 
+class TestTemplateCssClashes(Base):
+    """The Timeline status pills once reused the toggle-switch class `.sw`, which forces a 38px width."""
+
+    def test_sw_class_is_defined_once_and_pills_use_their_own(self):
+        import re
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"(?<![\w-])\.sw\{", html)), 1, "`.sw` (toggle switch) must have a single definition")
+        self.assertIn('class="stp ', html)
+        self.assertNotIn('<span class="sw ${', html)
+
+
 if __name__ == "__main__":
     unittest.main()
