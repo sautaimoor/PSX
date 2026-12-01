@@ -13,7 +13,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -1904,6 +1904,368 @@ class TestNameMatchWithStalePrice(unittest.TestCase):
     def test_price_cannot_turn_a_wrong_company_into_the_right_one(self):
         # a different company priced like Din Textile is not matched to it
         self.assertNotEqual(investing.best_slug_for("Zeta Spinning Mills Ltd.", self.COMPS, 62.3), "din-textile")
+
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def _psx_page():
+    with open(os.path.join(FIXTURES, "psx_company_DINT.html"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+class TestMobileTrading(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        mobile._fails.clear()
+        mobile._order_times.clear()
+        self.pid = trading.create_profile("Phone", 1_000_000)
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.read = {"Authorization": "Bearer " + mobile.create_token("Viewer")["token"]}
+        t = mobile.create_token("My phone", "trade")
+        self.tid, self.trade = t["id"], {"Authorization": "Bearer " + t["token"]}
+        self.cid = lambda n="a": f"order-{n}-0123456789"
+
+    def get(self, path, h=None):
+        return self.c.get("/api/m/v1" + path, headers=self.read if h is None else h)
+
+    def post(self, body, h=None, pid=None):
+        return self.c.post(f"/api/m/v1/profiles/{pid or self.pid}/orders", headers=self.trade if h is None else h, json=body)
+
+    def order(self, side="BUY", shares=100, cid=None, symbol="DEM01"):
+        return {"side": side, "symbol": symbol, "shares": shares, "client_id": cid or self.cid()}
+
+    def test_token_scopes(self):
+        self.assertEqual(self.get("/ping").get_json()["scope"], "read")
+        self.assertEqual(self.get("/ping", self.trade).get_json()["scope"], "trade")
+        self.assertEqual(self.get("/ping", self.trade).get_json()["token_name"], "My phone")
+        self.assertEqual({t["name"]: t["scope"] for t in mobile.list_tokens()}, {"Viewer": "read", "My phone": "trade"})
+        with self.assertRaises(trading.OrderError):
+            mobile.create_token("x", "admin")
+        self.assertEqual(mobile.create_token("default")["scope"], "read")                 # view-only unless asked
+        r = self.post(self.order(), h=self.read)
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("view-only", r.get_json()["error"])
+        self.assertEqual(trading.portfolio(self.pid)["holdings"], [])                     # nothing traded
+        self.assertEqual(self.post(self.order(), h={}).status_code, 401)
+        self.assertEqual(self.post(self.order(), h={"Authorization": "Bearer psx_nope"}).status_code, 401)
+        # a trade token still cannot reach the dashboard's own API or settings
+        self.assertEqual(self.c.post("/api/orders", headers=self.trade, json={"profile_id": self.pid, "symbol": "DEM01", "side": "BUY", "shares": 1}).status_code, 401)
+        self.assertEqual(self.c.post("/api/mobile/tokens", headers=self.trade, json={"name": "x", "scope": "trade"}).status_code, 401)
+
+    def test_buy_and_sell_end_to_end(self):
+        prev = self.get(f"/profiles/{self.pid}/orders/preview?symbol=DEM01&side=BUY&shares=100").get_json()
+        self.assertTrue(prev["ok"])
+        r = self.post(self.order("BUY", 100))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        j = r.get_json()
+        self.assertEqual((j["order"]["side"], j["order"]["shares"], j["order"]["source"], j["replayed"]), ("BUY", 100, "MANUAL", False))
+        self.assertEqual((j["order"]["price"], j["order"]["fee"]), (prev["price"], prev["fee"]))      # what was previewed is what was charged
+        self.assertAlmostEqual(j["cash"], prev["cash_after"], places=2)
+        self.assertEqual(j["holding"]["shares"], 100)
+        h = db.row("SELECT manual_lock FROM holdings WHERE profile_id=? AND symbol='DEM01'", (self.pid,))
+        self.assertEqual(h["manual_lock"], 1)                                                           # autopilot leaves it alone, like a dashboard order
+        tr = trading.trade_history(self.pid)[0]
+        self.assertEqual((tr["source"], tr["reason"]), ("MANUAL", "Mobile app: My phone"))
+        self.assertIn("Mobile order (My phone): BUY 100 DEM01", db.row("SELECT message FROM events WHERE kind='user' ORDER BY id DESC LIMIT 1")["message"])
+        sell = self.get(f"/profiles/{self.pid}/orders/preview?symbol=DEM01&side=SELL&shares=40").get_json()
+        self.assertEqual((sell["ok"], sell["held_shares"], sell["max_shares"]), (True, 100, 100))
+        r = self.post(self.order("SELL", 40, cid=self.cid("b")))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["holding"]["shares"], 60)
+        self.assertIn("realized", r.get_json()["order"])
+        self.assertEqual(self.get(f"/profiles/{self.pid}/holdings").get_json()["holdings"][0]["shares"], 60)
+        self.assertEqual(len(self.get(f"/profiles/{self.pid}/trades").get_json()["trades"]), 2)
+
+    def test_retry_never_trades_twice(self):
+        a = self.post(self.order(cid=self.cid("x"))).get_json()
+        cash = trading.get_profile(self.pid)["cash_p"]
+        b = self.post(self.order(cid=self.cid("x")))
+        self.assertEqual(b.status_code, 200)
+        self.assertTrue(b.get_json()["replayed"])
+        self.assertEqual(b.get_json()["order"]["id"], a["order"]["id"])
+        self.assertEqual(len(trading.trade_history(self.pid)), 1)
+        self.assertEqual(trading.get_profile(self.pid)["cash_p"], cash)
+        r = self.post(self.order(shares=5, cid=self.cid("x")))                              # same id, different order
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("already used", r.get_json()["error"])
+        self.assertEqual(len(trading.trade_history(self.pid)), 1)
+        # the same client_id from another token is a different order
+        other = mobile.create_token("Tablet", "trade")["token"]
+        self.assertEqual(self.post(self.order(cid=self.cid("x")), h={"Authorization": "Bearer " + other}).status_code, 200)
+        self.assertEqual(len(trading.trade_history(self.pid)), 2)
+        # received but result lost (crash): refuse to guess
+        with db.tx() as c:
+            c.execute("INSERT INTO api_orders(token_id,client_id,profile_id,payload,response,ts) VALUES(?,?,?,?,NULL,?)",
+                      (self.tid, self.cid("lost"), self.pid, __import__("json").dumps({"p": self.pid, "side": "BUY", "symbol": "DEM01", "shares": 100}, sort_keys=True), util.iso()))
+        r = self.post(self.order(cid=self.cid("lost")))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Check /trades", r.get_json()["error"])
+        self.assertEqual(len(trading.trade_history(self.pid)), 2)
+
+    def test_validation_and_failed_orders_do_not_use_up_the_id(self):
+        for bad in ({}, {"side": "BUY", "symbol": "DEM01", "shares": 5}, {**self.order(), "client_id": "short"}, {**self.order(), "client_id": "has spaces in it!"},
+                    {**self.order(), "shares": "ten"}, {**self.order(), "shares": 0}, {**self.order(), "side": "HOLD"}, {**self.order(), "symbol": "NOPE"}):
+            r = self.post(bad)
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertIn("error", r.get_json())
+        self.assertEqual(trading.trade_history(self.pid), [])
+        self.assertEqual(self.post(self.order(shares=10 ** 9, cid=self.cid("big"))).status_code, 400)       # not enough cash
+        self.assertEqual(self.post(self.order("SELL", 5, cid=self.cid("big"))).status_code, 400)             # nothing held (same id reused after a failure)
+        self.assertEqual(self.post(self.order(shares=5, cid=self.cid("big"))).status_code, 200)              # now it works with that same id
+        self.assertEqual(self.post(self.order(), pid=9999).status_code, 400)
+        self.assertEqual(self.c.get(f"/api/m/v1/profiles/{self.pid}/orders", headers=self.trade).status_code, 405)
+
+    def test_preview_explains_why_an_order_would_fail_and_trades_nothing(self):
+        p = self.get(f"/profiles/{self.pid}/orders/preview?symbol=DEM01&side=BUY&shares=100000000").get_json()
+        self.assertFalse(p["ok"])
+        self.assertIn("Not enough cash", p["problems"][0])
+        self.assertGreater(p["max_shares"], 0)
+        s = self.get(f"/profiles/{self.pid}/orders/preview?symbol=DEM01&side=SELL&shares=5").get_json()
+        self.assertFalse(s["ok"])
+        self.assertIn("You hold 0", s["problems"][0])
+        for q in ("symbol=DEM01&side=BUY&shares=x", "symbol=DEM01&side=NO&shares=1", "symbol=ZZZ&side=BUY&shares=1", "side=BUY&shares=1"):
+            self.assertEqual(self.get(f"/profiles/{self.pid}/orders/preview?{q}").status_code, 400, q)
+        self.assertEqual(trading.trade_history(self.pid), [])
+        self.assertEqual(trading.get_profile(self.pid)["cash_p"], 100000000)
+
+    def test_rate_limit(self):
+        old = mobile.ORDERS_PER_MINUTE
+        mobile.ORDERS_PER_MINUTE = 2
+        self.addCleanup(setattr, mobile, "ORDERS_PER_MINUTE", old)
+        codes = [self.post(self.order(shares=1, cid=self.cid(str(i)))).status_code for i in range(3)]
+        self.assertEqual(codes, [200, 200, 400])
+        self.assertEqual(len(trading.trade_history(self.pid)), 2)
+
+    def test_profile_and_stock_endpoints(self):
+        d = self.get(f"/profiles/{self.pid}").get_json()
+        self.assertEqual((d["name"], d["cash"], d["start_cash"]), ("Phone", 1000000.0, 1000000.0))
+        for k in ("autopilot", "limits", "auto_buy", "equity"):
+            self.assertIn(k, d)
+        self.assertEqual(self.get("/profiles/9999").status_code, 400)
+        r = self.get("/stocks?q=dem0&limit=3").get_json()
+        self.assertEqual(len(r["stocks"]), 3)
+        self.assertGreater(r["total"], 3)
+        self.assertTrue(all("dem0" in s["symbol"].lower() for s in r["stocks"]))
+        self.assertEqual(self.get("/stocks?q=zzzz").get_json()["stocks"], [])
+        s = self.get("/stocks/dem01").get_json()
+        self.assertEqual(s["symbol"], "DEM01")
+        self.assertIn("price", s)
+        self.assertEqual(self.get("/stocks/NOPE").status_code, 400)
+        _save_series("DEM01", _series(130, 130))
+        det = self.get("/stocks/DEM01/detail").get_json()
+        self.assertEqual(det["symbol"], "DEM01")
+        for k in ("price", "performance", "technical", "fundamental", "upside"):
+            self.assertIn(k, det)
+
+    def test_catalog_matches_the_real_api(self):
+        """The page and the OpenAPI file are generated from CATALOG, so it must not drift from the routes or the real answers."""
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "mine")
+        t = trading.place_order(self.pid, "DEM01", "SELL", 10, "AUTOPILOT", "x")
+        db.log_event(self.pid, "autopilot", "Autopilot cycle: 1 trade", {"children": [], "trade_ids": [t["id"]]})
+        rules = {r.rule for r in self.app.url_map.iter_rules()}
+        sub = {"{id}": str(self.pid), "{symbol}": "DEM01"}
+        for e in mobile.CATALOG:
+            path = e["path"]
+            for k, v in sub.items():
+                path = path.replace(k, v)
+            flask_rule = "/api/m/v1" + e["path"].replace("{id}", "<int:pid>").replace("{symbol}", "<symbol>")
+            self.assertIn(flask_rule, rules, e["id"])
+            if e["method"] != "GET" or e["response"] is None:
+                continue
+            q = "&".join(f"{x['name']}={x['example']}" for x in e["params"] if x["in"] == "query" and x["required"])
+            if e["id"] == "stock_detail" or e["id"] == "preview":
+                q = "symbol=DEM01&side=BUY&shares=10" if e["id"] == "preview" else q
+            r = self.get(path + ("?" + q if q else ""), self.trade)
+            self.assertEqual(r.status_code, 200, (e["id"], r.get_json()))
+            live, sample = r.get_json(), e["response"]
+            self.assertEqual(set(live), set(sample), e["id"])
+            for k, v in sample.items():
+                if isinstance(v, list) and v and live[k]:
+                    self.assertEqual(set(live[k][0]), set(v[0]), (e["id"], k))
+        # a documented example body really works
+        o = next(x for x in mobile.CATALOG if x["id"] == "order")
+        body = {b["name"]: b["example"] for b in o["body"]}
+        with db.tx() as c:
+            c.execute("INSERT INTO companies(symbol,name,price_p,change_pct,shariah) VALUES(?,?,?,?,?)", (body["symbol"], "Example Co", 22450, 0.5, "Islamic"))
+        r = self.post(body)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(set(r.get_json()), set(o["response"]))
+        self.assertEqual(set(r.get_json()["order"]), set(o["response"]["order"]))
+
+    def test_openapi_and_catalog_pages(self):
+        spec = self.get("/openapi.json").get_json()
+        self.assertEqual(spec["openapi"], "3.0.3")
+        self.assertIn("/profiles/{id}/orders", spec["paths"])
+        post = spec["paths"]["/profiles/{id}/orders"]["post"]
+        self.assertEqual(sorted(post["requestBody"]["content"]["application/json"]["schema"]["required"]), ["client_id", "shares", "side", "symbol"])
+        self.assertEqual(len(spec["paths"]), len({e["path"] for e in mobile.CATALOG}))
+        self.assertEqual(self.c.get("/api/m/v1/openapi.json").status_code, 401)
+        c = self.app.test_client()
+        self.assertEqual(c.get("/api/mobile/catalog").status_code, 401)
+        self.assertEqual(c.get("/api/mobile/openapi.json").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        cat = c.get("/api/mobile/catalog").get_json()
+        self.assertEqual({e["id"] for e in cat["endpoints"]}, {e["id"] for e in mobile.CATALOG})
+        dl = c.get("/api/mobile/openapi.json")
+        self.assertEqual(dl.status_code, 200)
+        self.assertIn("attachment", dl.headers["Content-Disposition"])
+        r = c.post("/api/mobile/tokens", json={"name": "Phone 2", "scope": "trade"}, headers={"X-CSRF": csrf})
+        self.assertEqual((r.status_code, r.get_json()["scope"]), (200, "trade"))
+        self.assertEqual(c.post("/api/mobile/tokens", json={"name": "Bad", "scope": "root"}, headers={"X-CSRF": csrf}).status_code, 400)
+        self.assertEqual(c.get("/api/mobile/tokens").get_json()["tokens"][0]["scope"] in ("read", "trade"), True)
+
+
+class TestStockView(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.fetches = []
+        orig = stockview._fetch_html
+        stockview._fetch_html = lambda sym: (self.fetches.append(sym), _psx_page())[1]
+        self.addCleanup(setattr, stockview, "_fetch_html", orig)
+
+    def live(self):
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+
+    def test_parses_the_real_page_layout(self):
+        d = stockview.parse_company(_psx_page())
+        self.assertEqual((d["name"], d["sector"], d["price"], d["change"], d["change_pct"]), ("Din Textile Mills Limited", "Textile Spinning", 63.5, 1.19, 1.91))
+        self.assertEqual(d["week52"], {"low": 41.36, "high": 95.13})
+        self.assertEqual(d["day_range"], {"low": 62.0, "high": 67.0})
+        self.assertEqual(d["circuit"], {"low": 56.08, "high": 68.54})
+        self.assertEqual((d["pe"], d["ldcp"], d["volume"], d["bid"], d["ask"]), (8.19, 62.31, 629, 61.5, 63.5))
+        self.assertEqual((d["change_1y_pct"], d["change_ytd_pct"]), (5.6, 0.78))
+        self.assertEqual((d["market_cap"], d["shares"], d["free_float_pct"], d["face_value"]), (3331638630, 52466750, 15.0, 10.0))
+        a = d["financials_annual"]
+        self.assertEqual(a["columns"], ["2026", "2025", "2024", "2023"])
+        self.assertEqual(a["rows"][1]["values"], [103550, -706496, -2768498, -867523])             # (706,496) is a loss
+        self.assertEqual(d["financials_quarterly"]["columns"][0], "Q1 2027")
+        self.assertEqual(d["ratios"]["rows"][3]["label"], "PEG")
+        self.assertEqual(d["payouts"], [])
+        self.assertEqual(d["fiscal_year_end"], "June")
+        self.assertIn("yarn and fabric", d["description"])
+
+    def test_parser_survives_junk(self):
+        d = stockview.parse_company("<html><body><p>nothing here</p></body></html>")
+        self.assertIsNone(d["price"])
+        self.assertEqual(d["financials_annual"], {"columns": [], "rows": []})
+        self.assertEqual(stockview.assess(d)["summary"], "No data")
+        for txt, v in (("(706,496)", -706496), ("1,234.5", 1234.5), ("5.60%", 5.6), ("Rs.63.50", 63.5), ("—", None), (None, None)):
+            self.assertEqual(stockview.num(txt), v)
+
+    def test_checklist_facts(self):
+        a = stockview.assess(stockview.parse_company(_psx_page()))
+        by = {i["topic"]: i for i in a["items"]}
+        self.assertEqual(by["Profit"]["level"], "good")
+        self.assertIn("EPS 1.97", by["Profit"]["text"])
+        self.assertEqual(by["Track record"]["level"], "watch")
+        self.assertEqual(by["Valuation"]["level"], "good")
+        self.assertEqual(by["Net margin"]["level"], "watch")
+        self.assertEqual(by["Dividends"]["level"], "watch")
+        self.assertEqual(by["Size"]["level"], "concern")
+        self.assertEqual((a["good"], a["watch"], a["concern"]), (4, 4, 1))
+        self.assertEqual(a["summary"], "Mixed")
+        loss = stockview.parse_company(_psx_page().replace("<span>1.97</span>", '<span class="change__text--neg">(2.50)</span>').replace('<div class="stats_value">8.19</div>', '<div class="stats_value">-</div>'))
+        b = {i["topic"]: i for i in stockview.assess(loss)["items"]}
+        self.assertEqual(b["Profit"]["level"], "concern")
+        self.assertEqual(b["Valuation"]["level"], "watch")
+
+    def test_performance_from_stored_closes(self):
+        _save_series("PERF", _series(130, 130))
+        p = stockview.performance("PERF")
+        self.assertEqual(p["bars"], 260)
+        r = {x["period"]: x for x in p["returns"]}
+        self.assertTrue(all(x["enough"] for x in r.values()))
+        self.assertGreater(r["1 month"]["pct"], 0)
+        self.assertAlmostEqual(r["1 week"]["pct"], round((1.012 ** 5 - 1) * 100, 2), places=1)
+        self.assertLessEqual(p["drawdown_pct"], 0)
+        self.assertEqual(p["high_52w"], max(b["c"] for b in xmlstore.load_history("PERF")[0][-252:]))
+        _save_series("TINY", _series(10, 10))
+        q = stockview.performance("TINY")
+        self.assertFalse(r["1 year"]["bars_needed"] == 0 or [x for x in q["returns"] if x["period"] == "1 year"][0]["enough"])
+        self.assertEqual(stockview.performance("NOBARS")["returns"], [])
+
+    def test_technical_from_stored_closes(self):
+        _save_series("TECH", _series(130, 130))
+        t = stockview.technical("TECH")
+        o = t["own"]
+        self.assertEqual(o["trend"], "Uptrend")
+        self.assertGreater(o["sma20"], o["sma50"])
+        self.assertLessEqual(o["support_20d"], o["resistance_20d"])
+        self.assertIsNotNone(o["rsi_zone"])
+        _save_series("TECH2", _series(130, 5, 100))
+        self.assertIn(stockview.technical("TECH2")["own"]["trend"], ("Downtrend", "Mixed"))
+
+    def test_view_combines_everything_and_caches(self):
+        self.live()
+        _save_series("DEM01", _series(130, 130))
+        v = stockview.view("DEM01")
+        self.assertEqual(v["price"]["last"], 63.5)
+        self.assertEqual(v["price"]["source"], "PSX company page")
+        self.assertEqual(v["price"]["week52"], {"low": 41.36, "high": 95.13})
+        self.assertEqual(v["upside"]["room"]["to_52w_high_pct"], round((95.13 / 63.5 - 1) * 100, 1))
+        self.assertIn("InvestingPro", v["upside"]["investing_pro"])
+        self.assertTrue(v["fundamental"]["available"])
+        self.assertEqual(v["fundamental"]["pe"], 8.19)
+        self.assertEqual(v["fundamental"]["check"]["summary"], "Mixed")
+        self.assertEqual(len(v["performance"]["returns"]), 5)
+        self.assertEqual(v["performance"]["psx_1y_pct"], 5.6)
+        self.assertEqual(v["technical"]["own"]["trend"], "Uptrend")
+        import json
+        json.dumps(v)
+        stockview.view("DEM01")
+        self.assertEqual(len(self.fetches), 1)                                           # second look uses the saved copy
+        stockview.view("DEM01", refresh=True)
+        self.assertEqual(len(self.fetches), 2)
+        self.assertEqual(db.row("SELECT name FROM companies WHERE symbol='DEM01'")["name"] is not None, True)
+
+    def test_page_down_uses_the_saved_copy_or_says_so(self):
+        self.live()
+        stockview._fetch_html = lambda sym: (_ for _ in ()).throw(psx_source.PSXError("HTTP 503"))
+        v = stockview.view("DEM02")
+        self.assertFalse(v["fundamental"]["available"])
+        self.assertIn("HTTP 503", v["fundamental"]["note"])
+        self.assertEqual(v["price"]["source"], "stored quote")                            # still shows the stored price
+        db.set_kv("stk:DEM03", {"ts": (util.now_pkt() - timedelta(hours=30)).isoformat(), "data": stockview.parse_company(_psx_page())})
+        v = stockview.view("DEM03")
+        self.assertTrue(v["fundamental"]["available"])
+        self.assertIn("Could not refresh", v["fundamental"]["note"])
+
+    def test_demo_mode_does_not_contact_psx(self):
+        v = stockview.view("DEM01")
+        self.assertFalse(v["fundamental"]["available"])
+        self.assertEqual(self.fetches, [])
+        with self.assertRaises(ValueError):
+            stockview.view("NOPE")
+
+    def test_company_name_is_read_from_the_page_not_the_symbol(self):
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup('<html><head><title>DINT - Stock quote for Din Textile Mills Limited - Pakistan Stock Exchange (PSX)</title></head></html>', "html.parser")
+        self.assertEqual(psx_source.parse_company_name(soup, "DINT"), "Din Textile Mills Limited")
+        self.assertIsNone(psx_source.parse_company_name(BeautifulSoup("<title>DINT - Pakistan Stock Exchange</title>", "html.parser"), "DINT"))
+        self.assertEqual(psx_source.parse_company_name(BeautifulSoup(_psx_page(), "html.parser"), "DINT"), "Din Textile Mills Limited")
+        # and that name matches Investing.com's "Din Textile Mills" exactly once "Limited" is dropped
+        self.assertEqual(investing.best_slug_for("Din Textile Mills Limited", [("Din Textile Mills", "din-textile", 99.0)], 63.5), "din-textile")
+
+    def test_api(self):
+        _save_series("DEM01", _series(130, 130))
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get("/api/stock/DEM01").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        r = c.get("/api/stock/dem01")
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertEqual(j["symbol"], "DEM01")
+        self.assertEqual(len(j["performance"]["returns"]), 5)
+        self.assertEqual(c.get("/api/stock/NOPE").status_code, 400)
+        self.assertEqual(c.get("/api/stock/..%2Fx").status_code in (400, 404), True)
 
 
 class TestSymbolCatalog(Base):

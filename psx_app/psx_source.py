@@ -191,6 +191,22 @@ def fetch_summary(date_iso):
 _name_cache = {}
 
 
+def parse_company_name(soup, symbol=None):
+    """Company name from a PSX company page. The title reads "DINT - Stock quote for Din Textile Mills Limited - Pakistan Stock
+    Exchange", so splitting it at the first dash would give the symbol back as the "name"; read the real name instead."""
+    name = None
+    el = soup.select_one(".quote__name") or soup.find(class_=re.compile(r"company.*(name|title)|profile.*title", re.I))
+    if el:
+        name = el.get_text(" ", strip=True)
+    if not name and soup.title:
+        t = soup.title.get_text(" ", strip=True)
+        m = re.search(r"Stock quote for (.+?)\s+[-–|]\s+Pakistan", t)
+        name = m.group(1).strip() if m else re.split(r"\s[|\-–]\s", t)[0].strip()
+    if not name or (symbol and name.upper() == symbol.upper()) or len(name) > 120:
+        return None
+    return name
+
+
 def company_name(symbol):
     """Best-effort company name from the PSX company page (used for Investing.com matching)."""
     row = db.row("SELECT name FROM companies WHERE symbol=?", (symbol,))
@@ -202,11 +218,7 @@ def company_name(symbol):
         return _name_cache[symbol]
     try:
         soup = BeautifulSoup(_get(urls.build("psx_company", symbol=safe_symbol(symbol))), "html.parser")
-        el = soup.find(class_=re.compile(r"company.*(name|title)|profile.*title", re.I))
-        name = el.get_text(" ", strip=True) if el else None
-        if not name and soup.title:
-            name = re.split(r"\s[|\-–]\s", soup.title.get_text(strip=True))[0]
-        name = name or None
+        name = parse_company_name(soup, symbol)
     except Exception:
         name = None
     _name_cache[symbol] = name

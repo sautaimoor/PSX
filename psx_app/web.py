@@ -1,5 +1,6 @@
 """Flask app: login, CSRF-protected JSON API, single-page dashboard."""
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -8,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -49,7 +50,7 @@ def create_app():
     @app.before_request
     def guard():
         if request.endpoint in ("login", "static", "favicon") or request.path.startswith("/api/m/"):
-            return                                   # /api/m/ has its own bearer-token check (read-only)
+            return                                   # /api/m/ has its own bearer-token check (view-only or trade scope)
         if not session.get("ok"):
             if request.path.startswith("/api/"):
                 return jsonify(error="Not signed in"), 401
@@ -342,7 +343,17 @@ def create_app():
     @app.post("/api/mobile/tokens")
     @api
     def mobile_token_create():
-        return mobile.create_token(body().get("name"))
+        return mobile.create_token(body().get("name"), body().get("scope") or "read")
+
+    @app.get("/api/mobile/catalog")
+    @api
+    def mobile_catalog():
+        return {"base_path": mobile.BASE_PATH, "version": mobile.API_VERSION, "endpoints": mobile.CATALOG, "orders_per_minute": mobile.ORDERS_PER_MINUTE}
+
+    @app.get("/api/mobile/openapi.json")
+    def mobile_openapi():
+        return Response(json.dumps(mobile.openapi(request.host_url), indent=1), mimetype="application/json",
+                        headers={"Content-Disposition": "attachment; filename=psx_mobile_api_openapi.json"})
 
     @app.post("/api/mobile/tokens/revoke")
     @api
@@ -510,6 +521,11 @@ def create_app():
                 "investing_last_ok": db.get_kv("investing_last_ok"), "market_open": market.is_open(),
                 "demo": config.demo_mode(),
                 "companies": db.row("SELECT COUNT(*) n FROM companies")["n"]}
+
+    @app.get("/api/stock/<symbol>")
+    @api
+    def stock_view(symbol):
+        return stockview.view(safe_symbol(symbol), refresh=request.args.get("refresh") == "1")
 
     @app.get("/api/symbolmap")
     @api

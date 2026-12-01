@@ -46,7 +46,10 @@ CREATE TABLE IF NOT EXISTS ledger(
   description TEXT, amount_p INTEGER, balance_p INTEGER);
 CREATE INDEX IF NOT EXISTS ix_ledger_p ON ledger(profile_id, id);
 CREATE TABLE IF NOT EXISTS api_tokens(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_hash TEXT UNIQUE, prefix TEXT, created TEXT, last_used TEXT, revoked INTEGER DEFAULT 0);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_hash TEXT UNIQUE, prefix TEXT, created TEXT, last_used TEXT, revoked INTEGER DEFAULT 0,
+  scope TEXT DEFAULT 'read');
+CREATE TABLE IF NOT EXISTS api_orders(
+  token_id INTEGER NOT NULL, client_id TEXT NOT NULL, profile_id INTEGER, payload TEXT, response TEXT, ts TEXT, PRIMARY KEY(token_id, client_id));
 """
 
 
@@ -82,6 +85,8 @@ def init():
             c.execute("ALTER TABLE profiles ADD COLUMN keep_if_strong INTEGER DEFAULT 0")     # upgrade: hold at max profit while STRONG BUY
         if "trail_pct" not in have:
             c.execute("ALTER TABLE profiles ADD COLUMN trail_pct REAL DEFAULT 3")
+        if "scope" not in [r[1] for r in c.execute("PRAGMA table_info(api_tokens)").fetchall()]:
+            c.execute("ALTER TABLE api_tokens ADD COLUMN scope TEXT DEFAULT 'read'")          # upgrade: existing tokens stay view-only
         c.execute("CREATE INDEX IF NOT EXISTS ix_events_p ON events(profile_id, ts)")
         from . import ledger
         ledger.backfill(c)                                              # first start after upgrading: rebuild from trade history

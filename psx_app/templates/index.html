@@ -53,6 +53,16 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
 .rcp{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.rcp:last-child{border:0}.rcp .nm{flex:1;min-width:0}.rcp .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rcp button{flex:none}
 .rcp.off .nm{opacity:.5}.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:0;height:0}.sw span{position:absolute;inset:0;background:#cdd3de;border-radius:22px;cursor:pointer;transition:.15s}.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}.sw input:checked+span{background:var(--green)}.sw input:checked+span:before{transform:translateX(16px)}
 .ag-v{display:inline-block;padding:3px 12px;border-radius:14px;font-weight:700;font-size:14px;background:#eef1f6;color:#475467}.ag-v.up{background:#d9f5e5;color:#0a7a3b}.ag-v.dn{background:#fde4e1;color:#b42318}
+.stk-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px}.stk-h .px{font-size:28px;font-weight:700}.stk-g{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}@media(max-width:900px){.stk-g{grid-template-columns:1fr}}
+.rbar{position:relative;height:8px;background:#e4e7ec;border-radius:4px;margin:6px 0 2px}.rbar i{position:absolute;top:-3px;width:4px;height:14px;background:#1849a9;border-radius:2px}
+.ck{display:flex;gap:8px;margin:5px 0;align-items:flex-start}.ck b{display:inline-block;min-width:74px;text-align:center;font-size:11px;border-radius:10px;padding:2px 8px}
+.ck .good b{background:#dcfae6;color:var(--green)}.ck .watch b{background:#fef0c7;color:var(--amb)}.ck .concern b{background:#fde4e1;color:var(--red)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:13px}.kv span:nth-child(odd){color:var(--mut)}
+.ep{border:1px solid var(--line);border-radius:10px;margin:8px 0;background:#fff}.ep>summary{cursor:pointer;padding:9px 12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;list-style:none}
+.ep>summary::-webkit-details-marker{display:none}.ep[open]>summary{border-bottom:1px solid var(--line);background:#f9fafb}.ep .bd{padding:10px 14px}
+.mth{font-weight:700;font-size:11px;border-radius:5px;padding:2px 8px;color:#fff;background:#1d7a46}.mth.POST{background:#b54708}.ep code{font-size:13px}
+pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font-size:12px;overflow:auto;max-height:340px;margin:6px 0;white-space:pre-wrap;word-break:break-all}
+.goal{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;font-size:13px}.goal b{color:var(--ink,#101828)}
 .rg{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe}.rgbar{position:relative;height:56px;margin:14px 4px 6px}.rgbar .tr{position:absolute;left:0;right:0;top:19px;height:8px;background:#e8ecf3;border-radius:4px}
 .rgbar .w52{position:absolute;top:19px;height:8px;background:#9ec1f7;border-radius:4px}.rgbar .dy{position:absolute;top:30px;height:5px;background:#475467;border-radius:3px}
 .rgbar .mk{position:absolute;top:8px;width:0;height:30px;border-left:2px solid #1d2433}.rgbar .mk.st{border-color:var(--red)}.rgbar .mk.tg{border-color:var(--green)}.rgbar .mk.co{border-color:#98a2b3;border-left-style:dashed}
@@ -122,8 +132,8 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
   </div>
   <div class="sub" id="scoreSub"></div>
   <nav id="tabs">
-    <button data-t="opp" class="on">Opportunities</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
-    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="auto">Autopilot &amp; WAHA Settings</button><button data-t="url">URL Manager</button>
+    <button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
+    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="auto">Autopilot &amp; WAHA Settings</button><button data-t="mob">Mobile API</button><button data-t="url">URL Manager</button>
   </nav>
 
   <section class="tab on" id="t-opp">
@@ -188,6 +198,12 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
     <div class="legend"><span><i class="dot you" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> You</span><span><i class="dot autopilot" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> Autopilot</span><span><i class="dot guardrail" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> Guardrail (max profit / loss)</span><span><i class="dot system" style="position:static;width:16px;height:16px;font-size:9px;box-shadow:none">&#9679;</i> System</span></div>
     <div class="tl" id="tlTree"></div>
     <div style="text-align:center;margin-top:6px"><button id="tlMore" style="display:none">Show older</button></div>
+  </section>
+
+  <section class="tab" id="t-stk">
+    <div class="panel"><h3>Stock Detail <span class="small mut">price, performance, technical and fundamental on one page</span></h3>
+      <div class="row"><input type="text" id="stkSym" list="symlist" placeholder="Symbol or company, e.g. DINT" autocomplete="off" style="text-transform:uppercase;width:280px"><button class="pri" id="btnStk">Show</button><button id="btnStkRef" title="Read the PSX page and Investing.com again instead of using the saved copy">Refresh data</button><span class="small mut" id="stkMsg"></span></div></div>
+    <div id="stkOut"></div>
   </section>
 
   <section class="tab" id="t-ledg">
@@ -277,11 +293,7 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
         <div id="agOut" class="small" style="margin-top:8px"></div>
       </div>
       <div class="panel"><h3>Mobile app access</h3>
-        <div class="small mut">Your phone app reads a view-only copy of this dashboard: profiles, holdings, trades, ledger and notifications. A token can never trade or change settings, and you can revoke it any time. Use it over HTTPS or a private network (VPN) when away from home.</div>
-        <div class="form" style="margin-top:8px"><label class="f">Token name<input type="text" id="mtName" placeholder="My phone" maxlength="40"></label><button class="pri" id="mtCreate">Create token</button></div>
-        <div id="mtNew" class="small" style="margin-top:8px"></div>
-        <div class="wrap" style="margin:8px 0 0"><table id="mtTable"></table></div>
-        <div class="small mut" style="margin-top:6px">API address: <code id="mtBase"></code> &middot; see MOBILE_API.md</div>
+        <div class="small">Tokens, the address your phone app connects to, and every endpoint (profile, dashboard, buy and sell, notifications) are on the <a href="#" onclick="document.querySelector('[data-t=mob]').click();return false">Mobile API</a> page.</div>
       </div>
       <div class="panel"><h3>Risk tiers &amp; trading costs</h3>
         <div class="form">
@@ -295,6 +307,34 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
       <div class="panel"><h3>Data health</h3><div id="health" class="small"></div></div>
     </div>
     <div class="panel small">Wrong or missing Investing.com page for a stock? Fix it in the <a href="#" onclick="document.querySelector('[data-t=url]').click();return false">URL Manager</a>.</div>
+  </section>
+
+  <section class="tab" id="t-mob">
+    <div class="panel"><h3>Connect your mobile app</h3>
+      <div class="small mut">Everything a phone app needs: where to connect, how to sign in, and every endpoint with an example. Simulated money only.</div>
+      <div class="form" style="margin-top:8px"><label class="f" style="min-width:340px">Address your phone will use<input type="text" id="mbAddr" placeholder="http://192.168.10.4:8501"></label>
+        <button id="mbCopyBase">Copy base URL</button><a class="small" href="/api/mobile/openapi.json" id="mbOpenapi">Download OpenAPI file</a></div>
+      <div class="small" style="margin-top:6px">Base URL: <code id="mbBase"></code> <span id="mbWarn" class="small"></span></div>
+      <div class="small mut" style="margin-top:4px">Use your home address (for example the 192.168... one) on Wi-Fi at home and the public address when away. The addresses differ, so let the app store both and try the one that answers <code>/ping</code>.</div>
+    </div>
+    <div class="panel"><h3>Sign in: tokens</h3>
+      <div class="small mut">Send <code>Authorization: Bearer psx_...</code> on every request. A <b>view only</b> token reads profile, dashboard, holdings, trades, ledger, notifications. A <b>trade</b> token can also place simulated BUY and SELL orders. Neither can change settings or create tokens. Create one per device and revoke a lost phone at once.</div>
+      <div class="form" style="margin-top:8px"><label class="f">Token name<input type="text" id="mtName" placeholder="My phone" maxlength="40"></label>
+        <label class="f">Type<select id="mtScope"><option value="read">View only</option><option value="trade">View and trade</option></select></label><button class="pri" id="mtCreate">Create token</button></div>
+      <div id="mtNew" class="small" style="margin-top:8px"></div>
+      <div class="wrap" style="margin:8px 0 0"><table id="mtTable"></table></div>
+    </div>
+    <div class="panel"><h3>What the app needs and where to get it</h3>
+      <div class="goal"><b>Test the link</b><span><a href="#ep-ping">GET /ping</a> returns ok, the token type and its name.</span>
+        <b>My profile</b><span><a href="#ep-profiles">GET /profiles</a> for the picker, then <a href="#ep-profile">GET /profiles/{id}</a> for cash, limits and autopilot settings.</span>
+        <b>Dashboard</b><span><a href="#ep-dashboard">/profiles/{id}/dashboard</a> for the four cards and indices, <a href="#ep-holdings">/holdings</a> for positions, <a href="#ep-trades">/trades</a> and <a href="#ep-ledger">/ledger</a> for history.</span>
+        <b>Buy and sell</b><span>1. <a href="#ep-stocks">GET /stocks?q=</a> to find a stock. 2. <a href="#ep-preview">GET /profiles/{id}/orders/preview</a> to show price, fee, total and any problem. 3. <a href="#ep-order">POST /profiles/{id}/orders</a> after the user confirms, with a <b>new client_id</b> (a UUID). If the connection drops, send the <b>same</b> request with the <b>same</b> client_id: the answer is replayed and nothing is traded twice.</span>
+        <b>Notifications</b><span><a href="#ep-notifications">GET /notifications?after=cursor</a> every 1 to 5 minutes. Save the returned <code>cursor</code> and send it next time so each alert shows once. Background timing on a phone is set by Android or iOS, so alerts can arrive minutes late. Instant push needs a push service (such as Firebase) and is not built yet.</span>
+        <b>Errors</b><span><code>400</code> bad input or a refused order, <code>{"error":"..."}</code>. <code>401</code> bad or revoked token. <code>403</code> view-only token used for an order. <code>429</code> locked out after 10 bad tokens (15 minutes). Amounts are PKR numbers, times ISO-8601 with +05:00.</span></div>
+    </div>
+    <div class="panel"><h3>Try an endpoint</h3>
+      <div class="form"><label class="f" style="min-width:340px">Paste a token to try the read endpoints below<input type="password" id="mbTok" placeholder="psx_..." autocomplete="off"></label><span class="small mut">Kept only on this page, never saved. Orders cannot be sent from here.</span></div></div>
+    <div id="mbEps"></div>
   </section>
 
   <section class="tab" id="t-url">
@@ -346,7 +386,7 @@ const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='prof')renderProfiles()};
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles()};
 
 // ---------- profiles / scorecard ----------
 async function loadProfiles(){
@@ -410,7 +450,7 @@ function renderOpp(){
     if(!list.length&&k==='UNRATED')continue;
     html+=`<h2>${t} <span class="mut small">(${list.length})</span></h2><div class="tiernote">${n}</div><div class="wrap"><table>
       <tr><th class="l">Company</th><th>Price (PKR)</th><th>Chg %</th><th>Volatility %</th><th>Verdict</th><th>RSI(14)</th><th>MACD</th><th>MA buy/sell</th><th></th></tr>`+
-      list.map(c=>`<tr><td class="l">${c.investing_url?`<a href="${c.investing_url}" target="_blank" rel="noopener" title="Open on Investing.com"><b>${c.symbol}</b></a>`:`<b>${c.symbol}</b> <a href="#" class="small" title="No Investing.com page yet. Click to find or add it." onclick="goMap('${c.symbol}');return false">find page</a>`}${shTag(c.shariah)}<div class="mut small">${esc(c.name||'')}</div></td>
+      list.map(c=>`<tr><td class="l">${c.investing_url?`<a href="${c.investing_url}" target="_blank" rel="noopener" title="Open on Investing.com"><b>${c.symbol}</b></a>`:`<b>${c.symbol}</b> <a href="#" class="small" title="No Investing.com page yet. Click to find or add it." onclick="goMap('${c.symbol}');return false">find page</a>`}${shTag(c.shariah)} <a href="#" class="small" onclick="goStock('${c.symbol}');return false">details</a><div class="mut small">${esc(c.name||'')}</div></td>
       <td>${fmt(c.price)}</td><td>${c.change_pct==null?'-':pl(c.change_pct)}</td><td>${c.volatility==null?'-':fmt(c.volatility)}</td>
       <td>${verdict(c.verdict,c.signal_source)}</td><td>${c.rsi==null?'-':fmt(c.rsi,1)}</td><td>${c.macd==null?'-':fmt(c.macd)}</td>
       <td>${c.rsi==null&&!c.ma_buy&&!c.ma_sell?'-':`<span class="pos">${c.ma_buy||0}</span> / <span class="neg">${c.ma_sell||0}</span>`}</td>
@@ -465,7 +505,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadAgents().then(loadScan);loadTokens();
+  loadAgents().then(loadScan);
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
@@ -535,13 +575,41 @@ $('apMaxP').oninput=$('apMaxL').oninput=rgDebounce;
 $('apKeep').onchange=()=>{$('apTrailBox').style.opacity=$('apKeep').checked?1:.45};
 $('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
 
-// ---------- mobile tokens ----------
+// ---------- mobile API page ----------
+const MB={cat:null};
+const mbBase=()=>($('mbAddr').value.trim().replace(/\/+$/,'')||location.origin)+(MB.cat?MB.cat.base_path:'/api/m/v1');
 async function loadTokens(){
-  const r=await api('/api/mobile/tokens');$('mtBase').textContent=location.origin+'/api/m/v1';
-  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=5 class="l mut">No tokens yet.</td></tr>')}
-$('mtCreate').onclick=async()=>{const r=await act(()=>api('/api/mobile/tokens',{name:$('mtName').value}));if(!r)return;$('mtName').value='';
-  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b><br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
+  const r=await api('/api/mobile/tokens');
+  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Type</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l">${t.scope==='trade'?'<span class="tag unv">view and trade</span>':'<span class="tag con">view only</span>'}</td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=6 class="l mut">No tokens yet.</td></tr>')}
+$('mtCreate').onclick=async()=>{const scope=$('mtScope').value;if(scope==='trade'&&!confirm('A trade token can place BUY and SELL orders on all your profiles. Anyone who gets it can trade. Create it?'))return;
+  const r=await act(()=>api('/api/mobile/tokens',{name:$('mtName').value,scope}));if(!r)return;$('mtName').value='';
+  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b> (${r.scope==='trade'?'view and trade':'view only'})<br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
 window.revokeTok=async id=>{if(!confirm('Revoke this token? The phone using it will stop working.'))return;await act(()=>api('/api/mobile/tokens/revoke',{id}),'Token revoked');loadTokens()};
+async function loadMobile(){
+  if(!$('mbAddr').value)$('mbAddr').value=location.origin;
+  if(!MB.cat)MB.cat=await api('/api/mobile/catalog');
+  loadTokens();mbDraw()}
+function mbDraw(){
+  const base=mbBase();$('mbBase').textContent=base;
+  const host=new URL(base,location.href);const priv=/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host.hostname);
+  $('mbWarn').innerHTML=host.protocol==='http:'&&!priv?'<span class="neg">Plain http on a public address: the token and your data can be read on the way. Use HTTPS or a VPN away from home.</span>':host.protocol==='http:'?'<span class="mut">Plain http is fine on your home network.</span>':'';
+  const groups={};MB.cat.endpoints.forEach(e=>(groups[e.group]=groups[e.group]||[]).push(e));
+  const tok='$TOKEN';
+  const curl=e=>{let path=e.path.replace('{id}','1').replace('{symbol}','EFERT');const q=e.params.filter(x=>x.in==='query'&&x.required).map(x=>x.name+'='+x.example).join('&');
+    if(e.method==='GET')return `curl -H "Authorization: Bearer ${tok}" "${base}${path}${q?'?'+q:''}"`;
+    const b={};e.body.forEach(x=>b[x.name]=x.example);return `curl -X POST -H "Authorization: Bearer ${tok}" -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(b)}' \\\n  "${base}${path}"`};
+  const ptable=(rows,showIn)=>rows&&rows.length?`<table style="width:100%;font-size:12px"><tr><th class="l">Name</th>${showIn?'<th class="l">In</th>':''}<th class="l">Required</th><th class="l">What</th><th class="l">Example</th></tr>${rows.map(x=>`<tr><td class="l"><code>${esc(x.name)}</code></td>${showIn?`<td class="l">${esc(x.in)}</td>`:''}<td class="l">${x.required?'yes':'no'}</td><td class="l">${esc(x.desc)}</td><td class="l"><code>${esc(String(x.example))}</code></td></tr>`).join('')}</table>`:'<div class="small mut">No parameters.</div>';
+  $('mbEps').innerHTML=Object.entries(groups).map(([g,list])=>`<h2>${esc(g)}</h2>`+list.map(e=>`<details class="ep" id="ep-${e.id}"><summary><span class="mth ${e.method}">${e.method}</span><code>${esc(e.path)}</code><span>${esc(e.title)}</span>${e.scope==='trade'?'<span class="tag unv">trade token</span>':'<span class="tag con">any token</span>'}</summary>
+    <div class="bd"><div>${esc(e.desc)}</div><div class="small mut" style="margin-top:8px">${e.method==='POST'?'Path and body':'Parameters'}</div>${ptable(e.params,true)}${e.body?`<div class="small mut" style="margin-top:8px">JSON body</div>${ptable(e.body,false)}`:''}
+    <div class="small mut" style="margin-top:8px">Example request</div><pre class="js">${esc(curl(e))}</pre>
+    ${e.response?`<div class="small mut">Example response</div><pre class="js">${esc(JSON.stringify(e.response,null,2))}</pre>`:'<div class="small mut">The response is a JSON object; press Try it with a token to see it.</div>'}
+    ${e.method==='GET'?`<div class="form"><button class="sm pri" style="width:auto;flex:none" onclick="mbTry('${e.id}',this)">Try it</button><span class="small mut">uses the example values above</span></div><pre class="js" id="try-${e.id}" style="display:none"></pre>`:''}</div></details>`).join('')).join('')}
+$('mbAddr').oninput=()=>{if(MB.cat)mbDraw()};
+$('mbCopyBase').onclick=async()=>{try{await navigator.clipboard.writeText(mbBase());toast('Base URL copied')}catch(e){toast(mbBase())}};
+window.mbTry=async(id,btn)=>{const e=MB.cat.endpoints.find(x=>x.id===id),tok=$('mbTok').value.trim();if(!tok)return toast('Paste a token in "Try an endpoint" first',true);
+  let path=e.path.replace('{id}',(S.pid||1)).replace('{symbol}','EFERT');const q=e.params.filter(x=>x.in==='query'&&x.required).map(x=>x.name+'='+encodeURIComponent(x.example)).join('&');
+  const out=$('try-'+id);out.style.display='block';out.textContent='...';btn.disabled=true;
+  try{const r=await fetch(MB.cat.base_path+path+(q?'?'+q:''),{headers:{Authorization:'Bearer '+tok}});const t=await r.text();let j;try{j=JSON.stringify(JSON.parse(t),null,2)}catch(_){j=t}out.textContent=r.status+' '+r.statusText+'\n'+(j.length>6000?j.slice(0,6000)+'\n... (shortened)':j)}catch(err){out.textContent='Failed: '+err}btn.disabled=false};
 
 // ---------- ledger ----------
 const L={f:'all',rows:[],next:null};
@@ -640,6 +708,50 @@ $('btnScRun').onclick=async()=>{if(!S.pid)return toast('Create a profile first',
   if(!confirm('Scan all stocks now and buy the best set-ups with simulated money, within your spending limit?'))return;
   const s=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()));if(!s)return;
   const r=await act(()=>api(`/api/scan/${S.pid}/run`,{}));if(r){toast(r.started?'Scanning...':'A scan is already running');loadScan()}};
+
+// ---------- stock detail ----------
+const signedPct=x=>x==null?'<span class="mut">-</span>':pl(x)+'%';
+window.goStock=s=>{document.querySelector('[data-t=stk]').click();$('stkSym').value=s;loadStock(false)};
+async function loadStock(refresh){
+  let sym=$('stkSym').value.trim().toUpperCase();if(!sym)return toast('Enter a stock symbol first',true);
+  const m=(S.opp&&S.opp.companies||[]).find(c=>(c.name||'').toUpperCase()===sym);if(m){sym=m.symbol;$('stkSym').value=sym}
+  $('stkMsg').textContent='Loading...';$('stkOut').innerHTML='';
+  let r;try{r=await api('/api/stock/'+encodeURIComponent(sym)+(refresh?'?refresh=1':''))}catch(e){$('stkMsg').textContent='';return toast(e.message||String(e),true)}
+  $('stkMsg').textContent='';stkDraw(r)}
+function stkRange(label,r,price,extra){if(!r||r.low==null||r.high==null)return `<div class="kv"><span>${label}</span><span class="mut">not available</span></div>`;
+  const pos=r.high>r.low&&price!=null?Math.max(0,Math.min(100,(price-r.low)/(r.high-r.low)*100)):null;
+  return `<div style="margin:8px 0"><div class="small">${label}: <b>${fmt(r.low)}</b> to <b>${fmt(r.high)}</b>${extra||''}</div><div class="rbar">${pos==null?'':`<i style="left:calc(${pos}% - 2px)"></i>`}</div></div>`}
+function stkDraw(r){
+  const p=r.price,pf=r.performance,t=r.technical,f=r.fundamental,u=r.upside,own=t.own||{};
+  const tags=(r.indices||[]).map(x=>`<span class="tag con">${esc(x)}</span>`).join(' ')+(r.shariah?` ${shTag(r.shariah)}`:'');
+  let h=`<div class="panel"><div class="stk-h"><h2 style="margin:0">${esc(r.symbol)} <span class="mut" style="font-weight:400;font-size:15px">${esc(r.name||'')}</span></h2>
+    <span class="px">PKR ${fmt(p.last)}</span><span>${p.change_pct==null?'':pl(p.change_pct)+'%'}</span></div>
+    <div class="small mut" style="margin-top:4px">${esc(r.sector||'')} ${tags} &middot; price from ${esc(p.source)}${p.as_of?', as of '+esc(String(p.as_of).slice(0,25)):''} &middot; <a href="${esc(r.links.psx)}" target="_blank" rel="noopener">PSX page</a> &middot; <a href="#" onclick="goMap('${r.symbol}');return false">Investing.com page</a></div></div>`;
+  h+='<div class="stk-g">';
+  h+=`<div class="panel"><h3>Price</h3>${stkRange('Day range',p.day_range,p.last)}${stkRange('52-week range',p.week52,p.last)}${p.circuit?stkRange('Circuit breaker',p.circuit,p.last):''}
+    <div class="kv" style="margin-top:8px"><span>Open</span><span>${fmt(p.open)}</span><span>Previous close</span><span>${fmt(p.ldcp)}</span><span>Bid / Ask</span><span>${fmt(p.bid)} / ${fmt(p.ask)}</span><span>Volume</span><span>${p.volume==null?'-':Number(p.volume).toLocaleString('en-PK')}</span></div>
+    <div class="small" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>Upside</b> ${u.room?`: room to the 52-week high <b>${pl(u.room.to_52w_high_pct,1)}%</b>, ${fmt(u.room.above_52w_low_pct,1)}% above the 52-week low${u.room.position_pct==null?'':`, at ${fmt(u.room.position_pct,0)}% of the range`}.`:'is not available (no range yet).'}<div class="mut" style="margin-top:4px">${esc(u.investing_pro)}</div></div></div>`;
+  h+=`<div class="panel"><h3>Performance <span class="small mut">from your stored closing prices (${pf.bars} days${pf.first?', '+esc(pf.first)+' to '+esc(pf.last):''})</span></h3>
+    <table style="width:100%"><tr><th class="l">Period</th><th>Change</th></tr>${pf.returns.map(x=>`<tr><td class="l">${x.period}</td><td>${x.enough?signedPct(x.pct):`<span class="mut small">needs ${x.bars_needed+1} days</span>`}</td></tr>`).join('')}
+    <tr><td class="l">Year to date</td><td>${signedPct(pf.ytd_pct)}</td></tr></table>
+    <div class="kv" style="margin-top:8px"><span>Below its 52-week high</span><span>${pf.from_high_pct==null?'-':fmt(pf.from_high_pct,1)+'%'}</span><span>Worst fall from a peak (1 year)</span><span>${pf.drawdown_pct==null?'-':fmt(pf.drawdown_pct,1)+'%'}</span><span>Daily swing (volatility)</span><span>${pf.volatility_pct==null?'-':fmt(pf.volatility_pct,2)+'%'}</span>
+    ${pf.psx_1y_pct==null?'':`<span>PSX 1-year change</span><span>${signedPct(pf.psx_1y_pct)}</span>`}${pf.psx_ytd_pct==null?'':`<span>PSX year to date</span><span>${signedPct(pf.psx_ytd_pct)}</span>`}</div>
+    <div class="small mut" style="margin-top:6px">Returns are not adjusted for dividends.</div></div>`;
+  h+=`<div class="panel"><h3>Technical</h3>${t.verdict?`<div><span class="tag ${/BUY/.test(t.verdict)?'isl':/SELL/.test(t.verdict)?'unv':'con'}" style="font-size:14px">${esc(t.verdict)}</span> <span class="small mut">${t.from_investing?'Investing.com':'computed from your stored prices'}${t.asof?', '+esc(String(t.asof).slice(0,16).replace('T',' ')):''}</span></div>
+    <div class="kv" style="margin-top:8px"><span>RSI (14)</span><span>${fmt(t.rsi,1)}</span><span>MACD</span><span>${fmt(t.macd,2)}</span><span>Moving averages</span><span>${t.ma_buy==null?'-':t.ma_buy+' buy / '+t.ma_sell+' sell'}</span><span>Indicators</span><span>${t.ind_buy==null?'-':t.ind_buy+' buy / '+t.ind_sell+' sell'}</span></div>`:'<div class="mut">No verdict yet. Press Refresh data, or map the Investing.com page.</div>'}
+    ${t.note?`<div class="small neg" style="margin-top:6px">${esc(t.note)}</div>`:''}
+    ${own.trend?`<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>From your stored prices:</b> ${esc(own.trend)}${own.rsi_zone?', RSI '+esc(own.rsi_zone):''}<div class="kv" style="margin-top:6px"><span>Average of 20 / 50 / 200 days</span><span>${fmt(own.sma20)} / ${fmt(own.sma50)} / ${own.sma200==null?'-':fmt(own.sma200)}</span><span>20-day low (support)</span><span>${fmt(own.support_20d)}</span><span>20-day high (resistance)</span><span>${fmt(own.resistance_20d)}</span></div></div>`:''}</div>`;
+  const fin=(tb,title)=>tb&&tb.rows&&tb.rows.length?`<div class="small mut" style="margin:10px 0 2px">${title}</div><table style="width:100%;font-size:12px"><tr><th class="l"></th>${tb.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${tb.rows.map(x=>`<tr><td class="l">${esc(x.label)}</td>${x.values.map(v=>`<td class="${v<0?'neg':''}">${v==null?'-':fmt(v,/eps|margin|growth|peg|%/i.test(x.label)?2:0)}</td>`).join('')}</tr>`).join('')}</table>`:'';
+  h+=`<div class="panel"><h3>Fundamental</h3>${f.available?`<div class="kv"><span>P/E (last 12 months)</span><span>${f.pe==null?'-':fmt(f.pe,2)}</span><span>Market value</span><span>${f.market_cap==null?'-':'PKR '+fmt(f.market_cap/1e9,2)+' billion'}</span><span>Free float</span><span>${f.free_float_pct==null?'-':fmt(f.free_float_pct,1)+'%'}</span><span>Shares</span><span>${f.shares==null?'-':Number(f.shares).toLocaleString('en-PK')}</span><span>Financial year ends</span><span>${esc(f.fiscal_year_end||'-')}</span></div>
+    ${f.check?`<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>Checklist: ${esc(f.check.summary)}</b> <span class="small mut">${f.check.good} good, ${f.check.watch} to watch, ${f.check.concern} concern</span>${f.check.items.map(i=>`<div class="ck"><div class="${i.level}"><b>${i.level==='good'?'Good':i.level==='watch'?'Watch':'Concern'}</b></div><div><b>${esc(i.topic)}:</b> ${esc(i.text)}</div></div>`).join('')}
+      <div class="small mut">A checklist of facts from the PSX page, not a rating or a forecast. Figures in thousands of rupees except EPS.</div></div>`:''}
+    ${fin(f.annual,'Annual results')}${fin(f.quarterly,'Quarterly results')}${fin(f.ratios,'Ratios')}
+    ${f.payouts.length?`<div class="small mut" style="margin:10px 0 2px">Payouts</div><table style="width:100%;font-size:12px">${f.payouts.map(x=>`<tr><td class="l">${esc(x.date)}</td><td class="l">${esc(x.result)}</td><td class="l">${esc(x.details)}</td><td class="l">${esc(x.book_closure)}</td></tr>`).join('')}</table>`:''}
+    ${f.description?`<div class="small mut" style="margin-top:10px">${esc(f.description)}</div>`:''}
+    <div class="small mut" style="margin-top:6px">${esc(f.note||'')} PSX page read ${esc(String(f.fetched||'').slice(0,16).replace('T',' '))}.</div>`:`<div class="mut">${esc(f.note||'Fundamentals are not available.')}</div>`}</div>`;
+  h+='</div><div class="small mut" style="margin:6px 2px">Simulated money only. Not investment advice.</div>';
+  $('stkOut').innerHTML=h}
+$('btnStk').onclick=()=>loadStock(false);$('btnStkRef').onclick=()=>loadStock(true);$('stkSym').onkeydown=e=>{if(e.key==='Enter')loadStock(false)};
 
 // ---------- agents ----------
 async function loadAgents(){

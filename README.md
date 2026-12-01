@@ -182,3 +182,15 @@ PSX and Investing.com often use different codes for the same company (DINT on PS
 - Order of lookup for a stock: the page already set, then the catalog, then matching by name and price, then a guess from the company name (checked on the first fetch, dropped if the page does not exist or belongs to another company).
 - Autopilot & WAHA > URL Manager > "Investing.com page for each stock" has **Export catalog** and **Import catalog**, so a list can be moved to another computer or edited in bulk.
 - A stock with no Investing.com page at all is remembered for a day: it is logged once, and the auto-buy scan no longer gives it a shortlist place.
+
+## Stock Detail page
+
+Opportunities > **details** next to a symbol, or the **Stock Detail** tab, shows one stock on one page:
+
+- **Price:** live price, day range, 52-week range, circuit breaker, bid/ask, volume (PSX company page).
+- **Performance:** 1 week to 1 year and year-to-date from your stored closing prices, worst fall from a peak, daily swing, and PSX's own 1-year and year-to-date change.
+- **Technical:** the Investing.com verdict (RSI, MACD, moving-average tally) when available, plus trend, 20/50/200-day averages and 20-day support/resistance from your stored prices.
+- **Fundamental:** P/E, market value, free float, annual and quarterly sales/profit/EPS, margins, payouts, and a checklist of good / watch / concern facts. The checklist is plain rules on the numbers, not a rating or forecast.
+- **Upside:** the blurred "Upside" column on Investing.com is an InvestingPro (paid) fair-value estimate and cannot be read. The page shows room to the 52-week high instead, which is a price level, not a forecast.
+
+The PSX page is read at most once every 6 hours per stock (Refresh data forces it). If PSX is unreachable the last saved copy is shown with a note.
