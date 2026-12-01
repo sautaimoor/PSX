@@ -234,7 +234,7 @@ class PyBrokerAgent(base.Agent):
         m = best["metrics"]
         reasons = [f"{label}: {int(m['trade_count'] or 0)} trades since {best['period'][0]}, {m['total_return_pct']:+.1f}% after fees "
                    f"(just holding the stock: {best['buy_hold_pct']:+.1f}%), worst fall {abs(m['max_drawdown_pct'] or 0):.1f}%"
-                   f"{'' if m['win_rate'] is None else f', {m['win_rate']:.0f}% of trades won'}"]
+                   + ("" if m["win_rate"] is None else f", {m['win_rate']:.0f}% of trades won")]
         reasons += [w[0].upper() + w[1:] for w in best["why"]]
         if best["oos"]["trades"]:
             reasons.append(f"Most recent 30% of the history: {best['oos']['trades']} trade(s), {best['oos']['win_rate']:.0f}% won, "

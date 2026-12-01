@@ -1266,6 +1266,10 @@ class TestScanner(Base):
         orig, ocfg = agents.gate, agents.get
         agents.gate = gate
         self.addCleanup(setattr, agents, "gate", orig)
+        pb = agents.get("pybroker")
+        pb_avail = pb.available
+        pb.available = lambda: (True, "")                                              # the gate itself is mocked; PyBroker need not be installed
+        self.addCleanup(setattr, pb, "available", pb_avail)
         scanner.set_cfg(self.pid, {"agent": "pybroker", "agent_min_score": 55})
         r = scanner.scan(self.pid, force=True)
         bought = {b["symbol"] for b in r["bought"]}
@@ -1773,8 +1777,18 @@ class TestNoInvestingPage(Base):
         self.assertTrue(investing.no_page_known(self.sym))
         n = len(self.calls)
         import logging
-        with self.assertNoLogs("psx.signals", logging.WARNING):
+        seen = []
+
+        class Catch(logging.Handler):
+            def emit(self, rec):
+                seen.append(rec)
+        h, lg = Catch(level=logging.WARNING), logging.getLogger("psx.signals")
+        lg.addHandler(h)
+        try:
             r = signals.get_signal(self.sym, force=True)                              # second look: silent, no re-matching
+        finally:
+            lg.removeHandler(h)
+        self.assertEqual(seen, [])
         self.assertEqual(len(self.calls), n)
         self.assertIn("no matching Investing.com page", r["note"])
         self.assertNotEqual(r.get("source"), "investing")
@@ -1912,6 +1926,41 @@ FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 def _psx_page():
     with open(os.path.join(FIXTURES, "psx_company_DINT.html"), encoding="utf-8") as fh:
         return fh.read()
+
+
+class TestPortableSyntax(unittest.TestCase):
+    """The app must start on the Python the user runs (3.9+). Python 3.12 accepts an f-string that reuses its own quote
+    character inside {...}, older versions raise a SyntaxError and the whole app fails to start, so refuse it here."""
+
+    def test_no_f_string_reuses_its_own_quote(self):
+        import io
+        import tokenize
+        if not hasattr(tokenize, "FSTRING_START"):
+            self.skipTest("older Python: compiling the files already rejects this")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        bad = []
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in (".venv", "venv", "__pycache__", ".git", "data", "backups")]
+            for name in files:
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(base, name)
+                with open(path, encoding="utf-8") as fh:
+                    src = fh.read()
+                stack = []
+                for t in tokenize.generate_tokens(io.StringIO(src).readline):
+                    if t.type == tokenize.FSTRING_START:
+                        q = t.string.lstrip("rRbBfFuU")
+                        if any(o == q for o in stack):
+                            bad.append(f"{os.path.relpath(path, root)}:{t.start[0]}")
+                        stack.append(q)
+                    elif t.type == tokenize.FSTRING_END:
+                        stack.pop()
+                    elif t.type == tokenize.STRING and stack:
+                        q = t.string.lstrip("rRbBfFuU")[:len(stack[-1])]
+                        if any(o == q for o in stack):
+                            bad.append(f"{os.path.relpath(path, root)}:{t.start[0]}")
+        self.assertEqual(bad, [], "f-string reuses its own quote (fails on Python before 3.12)")
 
 
 class TestMobileTrading(Base):
