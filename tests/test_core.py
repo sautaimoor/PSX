@@ -5,6 +5,7 @@ import time
 import shutil
 import tempfile
 import unittest
+from datetime import timedelta
 
 _TMP = tempfile.mkdtemp(prefix="psxtest_")
 os.environ.setdefault("PSX_HOME", _TMP)
@@ -12,7 +13,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents  # noqa: E402
+from psx_app import symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -1744,6 +1745,244 @@ class TestAgents(Base):
         self.assertEqual(post({"agent": "pybroker", "symbol": "APIS", "strategy": "x"}).status_code, 400)
         self.assertEqual(post({"agent": "ghost", "symbol": "APIS"}).status_code, 400)
         self.assertEqual(post({"symbol": "../x"}).status_code, 400)
+
+
+class TestNoInvestingPage(Base):
+    """Stocks Investing.com has no page for (small caps outside its index lists) must not spam the log or waste scan places."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.calls = []
+        orig = investing._components
+        investing._components = lambda force=False: (self.calls.append(1), [("Totally Different Corp", "other-corp", 10.0)])[1]
+        self.addCleanup(setattr, investing, "_components", orig)
+        self.sym = "DEM01"
+        db.set_kv("map_rejected:DEM01", investing.guess_slugs(psx_source.company_name("DEM01")))   # guessed pages already tried and refused
+        self.pid = trading.create_profile("NoPage", 1_000_000)
+        os.environ["PSX_DEMO"] = "0"                                                     # the real (non-demo) code path; no network is used
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        orig = signals.best
+        signals.best = lambda sym: {"symbol": sym, "verdict": "NEUTRAL", "reliable": 1, "ma_buy": 8, "ma_sell": 4, "rsi": 55.0, "macd": 0.5}
+        self.addCleanup(setattr, signals, "best", orig)
+
+    def test_miss_is_remembered_logged_once_and_cleared_by_a_manual_page(self):
+        with self.assertLogs("psx.signals", "WARNING") as cm:
+            signals.get_signal(self.sym, force=True)
+        self.assertEqual(len(cm.output), 1)
+        self.assertTrue(investing.no_page_known(self.sym))
+        n = len(self.calls)
+        import logging
+        with self.assertNoLogs("psx.signals", logging.WARNING):
+            r = signals.get_signal(self.sym, force=True)                              # second look: silent, no re-matching
+        self.assertEqual(len(self.calls), n)
+        self.assertIn("no matching Investing.com page", r["note"])
+        self.assertNotEqual(r.get("source"), "investing")
+        with self.assertRaises(investing.NoMapping):
+            investing.get_mapping(self.sym, retry=True)                               # an explicit retry does look again
+        self.assertGreater(len(self.calls), n)
+        investing.set_mapping(self.sym, "my-page")
+        self.assertFalse(investing.no_page_known(self.sym))
+
+    def test_memory_expires_after_a_day(self):
+        with self.assertRaises(investing.NoMapping):
+            investing.get_mapping(self.sym)
+        self.assertTrue(investing.no_page_known(self.sym))
+        db.set_kv("map_miss:" + self.sym, (util.now_pkt() - timedelta(hours=25)).isoformat())
+        self.assertFalse(investing.no_page_known(self.sym))
+
+    def test_scanner_skips_them_so_they_do_not_use_shortlist_places(self):
+        pid = self.pid
+        p = trading.get_profile(pid)
+        cfg = scanner.get_cfg(pid)
+        before = {c[1] for c in scanner._candidates(pid, cfg, p)}
+        self.assertIn(self.sym, before)
+        db.set_kv("map_miss:" + self.sym, util.iso())
+        after = {c[1] for c in scanner._candidates(pid, cfg, p)}
+        self.assertNotIn(self.sym, after)
+
+
+class TestInvestingPageGuess(Base):
+    """A company that is not in the Investing.com index lists (DINT = Din Textile Mills, page 'din-textile', ticker DNTX)."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        orig = investing._components
+        investing._components = lambda force=False: [("Other Corp", "other-corp", 10.0)]
+        self.addCleanup(setattr, investing, "_components", orig)
+        self.pages = {}
+        self.fetched = []
+
+        def fetch(slug):
+            self.fetched.append(slug)
+            r = self.pages.get(slug)
+            if r is None:
+                raise investing.FetchError(f"https://x/{slug}-technical: HTTP 404")
+            return dict(r)
+        orig2 = investing.fetch_technical
+        investing.fetch_technical = fetch
+        self.addCleanup(setattr, investing, "fetch_technical", orig2)
+        base = {"verdict": "BUY", "rsi": 55.0, "macd": 1.0, "ma_buy": 8, "ma_sell": 4, "ind_buy": 6, "ind_sell": 2, "text_has_symbol": ""}
+        self.good = {**base, "ticker": "DNTX", "page_name": "Din Textile Mills Ltd"}
+        self.other = {**base, "ticker": None, "page_name": "Something Else Industries"}
+
+    def test_slug_guesses(self):
+        self.assertEqual(investing.guess_slugs("Din Textile Mills Ltd."), ["din-textile-mills", "din-textile"])
+        self.assertEqual(investing.guess_slugs("Cherat Cement Company Limited"), ["cherat-cement"])
+        self.assertEqual(investing.guess_slugs("Oil & Gas Dev.Co"), ["oil-gas-dev"])
+        self.assertEqual(investing.guess_slugs(""), [])
+
+    def test_dint_is_known_without_any_matching(self):
+        self.assertEqual(investing.get_mapping("DINT", resolve=False)["slug"], "din-textile")     # from the shipped catalog
+        with db.tx() as c:
+            c.execute("UPDATE companies SET name='Din Textile Mills Ltd.' WHERE symbol='DEM01'")
+        self.pages["din-textile"] = self.good
+        investing.set_mapping("DEM01", "din-textile")
+        self.assertEqual(investing.technical_for("DEM01")["verdict"], "BUY")          # name matches although ticker differs
+        self.assertEqual(db.row("SELECT verified FROM symbol_map WHERE symbol='DEM01'")["verified"], 1)
+
+    def test_guesses_are_tried_in_turn_and_wrong_pages_are_dropped(self):
+        with db.tx() as c:
+            c.execute("UPDATE companies SET name='Din Textile Mills Ltd.' WHERE symbol='DEM01'")
+        self.pages["din-textile"] = self.good                                           # 'din-textile-mills' does not exist (404)
+        with self.assertRaises(investing.FetchError):
+            investing.technical_for("DEM01")                                            # first guess 404s and is dropped
+        self.assertIsNone(db.row("SELECT 1 FROM symbol_map WHERE symbol='DEM01'"))
+        self.assertEqual(investing.technical_for("DEM01")["verdict"], "BUY")            # second guess works
+        self.assertEqual(self.fetched, ["din-textile-mills", "din-textile"])
+        self.assertEqual(db.row("SELECT slug FROM symbol_map WHERE symbol='DEM01'")["slug"], "din-textile")
+        # a guessed page that belongs to another company (and shows no ticker) is refused too
+        with db.tx() as c:
+            c.execute("UPDATE companies SET name='Zeta Spinning Mills Ltd' WHERE symbol='DEM02'")
+        self.pages["zeta-spinning-mills"] = self.other
+        with self.assertRaises(investing.ParseError):
+            investing.technical_for("DEM02")
+        self.assertIn("zeta-spinning-mills", db.get_kv("map_rejected:DEM02"))
+
+    def test_gives_up_quietly_when_every_guess_failed(self):
+        with db.tx() as c:
+            c.execute("UPDATE companies SET name='Zeta Mills Ltd' WHERE symbol='DEM03'")
+        for _ in range(3):
+            try:
+                investing.technical_for("DEM03")
+            except (investing.FetchError, investing.NoMapping):
+                pass
+        self.assertTrue(investing.no_page_known("DEM03"))
+
+
+class TestNameMatchWithStalePrice(unittest.TestCase):
+    """Real rows from Investing.com's all-share list. Thinly traded stocks show an old price there, so the PSX price can be
+    far away from it; an exact company name must still be accepted (this is why DINT and similar stocks were never matched)."""
+    COMPS = [("Din Textile Mills", "din-textile", 62.31), ("Dewan Textile Mills", "dewan-textile", 10.16),
+             ("Dewan Khalid Textiles Mills", "dewan-khalid-t", 0.94),
+             ("Jubilee Spinning & Weaving Mills", "jubilee-sp---w", 62.55), ("Jubilee Life Insurance Company", "jubilee-life", 105.09),
+             ("Crescent Cotton Mills", "crescent-cott", 49.12), ("Crescent Textile Mills", "crescent-texti", 64.0),
+             ("Crescent Fibres", "crescent-fibr", 83.03), ("Baba Farid Sugar Mills", "baba-farid-sug", 752.0),
+             ("National Silk & Rayon Mills", "nat-silk---ray", 241.99), ("National Fibres", "national-fibres", 10.0),
+             ("First Imrooz Modaraba", "first-imrooz-modaraba", 203.07), ("First Fidelity Leasing Modaraba", "1st-fidelity", 13.03),
+             ("Nazir Cotton Mills Ltd", "nazir-cotton-mills-ltd", 17.34), ("Pak Gulf Leasing", "pak-gulf-leasi", 17.49),
+             ("Kohinoor Textile Mills", "kohinoor-texti", 45.56), ("Kohinoor Spinning Mills", "kohinoor-sping", 5.58)]
+
+    def test_exact_names_match_whatever_the_price(self):
+        for name, price, slug in (("Din Textile Mills Ltd.", 70.0, "din-textile"), ("Din Textile Mills Ltd.", 40.0, "din-textile"),
+                                  ("Jubilee Spinning & Weaving Mills Ltd.", 50.0, "jubilee-sp---w"),
+                                  ("Baba Farid Sugar Mills Ltd.", 700.0, "baba-farid-sug"), ("National Silk & Rayon Mills Ltd.", 260.0, "nat-silk---ray"),
+                                  ("First Imrooz Modaraba", 150.0, "first-imrooz-modaraba"), ("Nazir Cotton Mills Ltd.", 20.0, "nazir-cotton-mills-ltd"),
+                                  ("Pak Gulf Leasing Company Ltd.", 17.0, "pak-gulf-leasi"), ("Kohinoor Textile Mills Ltd.", 30.0, "kohinoor-texti"),
+                                  ("Din Textile Mills Ltd.", None, "din-textile")):
+            self.assertEqual(investing.best_slug_for(name, self.COMPS, price), slug, (name, price))
+
+    def test_similar_names_still_need_the_price_to_agree(self):
+        # not an exact name: "Crescent Mills" must not jump to a Crescent company whose price is far off
+        self.assertIsNone(investing.best_slug_for("Crescent Mills Ltd.", self.COMPS, 5.0))
+        self.assertEqual(investing.best_slug_for("Crescent Textile Mills Ltd.", self.COMPS, 64.5), "crescent-texti")
+        self.assertEqual(investing.best_slug_for("Dewan Textile Mills Ltd.", self.COMPS, 10.2), "dewan-textile")
+
+    def test_price_cannot_turn_a_wrong_company_into_the_right_one(self):
+        # a different company priced like Din Textile is not matched to it
+        self.assertNotEqual(investing.best_slug_for("Zeta Spinning Mills Ltd.", self.COMPS, 62.3), "din-textile")
+
+
+class TestSymbolCatalog(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        orig = investing._components
+        investing._components = lambda force=False: []
+        self.addCleanup(setattr, investing, "_components", orig)
+
+    def test_shipped_entries(self):
+        e = symbol_catalog.entries()
+        self.assertEqual((e["DINT"]["slug"], e["DINT"]["ticker"], e["DINT"]["source"]), ("din-textile", "DNTX", "shipped"))
+        self.assertEqual(e["OGDC"]["slug"], "oil---gas-dev")
+        self.assertIsNone(symbol_catalog.get("NOPE"))
+
+    def test_manual_page_is_remembered_and_survives_a_database_reset(self):
+        investing.set_mapping("DEM01", "my-page", manual=1)
+        self.assertEqual(symbol_catalog.get("DEM01")["slug"], "my-page")
+        self.assertEqual(symbol_catalog.get("DEM01")["source"], "manual")
+        with db.tx() as c:
+            c.execute("DELETE FROM symbol_map")                                          # e.g. a rebuilt database
+        self.assertEqual(investing.get_mapping("DEM01")["slug"], "my-page")              # comes back from the catalog, no matching
+        investing.set_mapping("DEM01", "auto-page", manual=0)                            # an automatic page never overwrites it
+        symbol_catalog.remember("DEM01", "auto-page", source="verified")
+        self.assertEqual(symbol_catalog.get("DEM01")["slug"], "my-page")
+
+    def test_confirmed_page_is_saved_with_its_investing_code(self):
+        investing.set_mapping("DEM02", "din-textile")
+        orig = investing.fetch_technical
+        investing.fetch_technical = lambda slug: {"verdict": "BUY", "rsi": 55.0, "macd": 1.0, "ma_buy": 8, "ma_sell": 4, "ind_buy": 6, "ind_sell": 2,
+                                                  "ticker": "DNTX", "page_name": "Demo Company 02 Ltd", "text_has_symbol": ""}
+        self.addCleanup(setattr, investing, "fetch_technical", orig)
+        investing.technical_for("DEM02")
+        e = symbol_catalog.get("DEM02")
+        self.assertEqual((e["slug"], e["ticker"], e["source"]), ("din-textile", "DNTX", "verified"))
+
+    def test_clear_forgets_learned_but_not_shipped(self):
+        investing.set_mapping("DEM03", "x-page", manual=1)
+        symbol_catalog.forget("DEM03")
+        self.assertIsNone(symbol_catalog.get("DEM03"))
+        symbol_catalog.forget("DINT")
+        self.assertEqual(symbol_catalog.get("DINT")["slug"], "din-textile")
+
+    def test_import_validation_and_export_round_trip(self):
+        with self.assertRaises(ValueError):
+            symbol_catalog.parse_import("not json")
+        with self.assertRaises(ValueError):
+            symbol_catalog.parse_import('{"AAA": {"slug": "Bad Slug!"}}')
+        with self.assertRaises(ValueError):
+            symbol_catalog.parse_import("[1]")
+        got = symbol_catalog.parse_import('{"_about":"x","AAA":"https://www.investing.com/equities/some-co-technical","BBB":{"slug":"b-co","ticker":"BC"}}')
+        self.assertEqual(got["AAA"]["slug"], "some-co")
+        self.assertEqual(got["BBB"]["ticker"], "BC")
+        again = symbol_catalog.parse_import(symbol_catalog.export_text())
+        self.assertEqual(again["DINT"]["slug"], "din-textile")
+
+    def test_web_export_import_and_login(self):
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get("/api/symbolcatalog/export").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        r = c.get("/api/symbolcatalog/export")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("din-textile", r.get_data(as_text=True))
+        self.assertIn("attachment", r.headers["Content-Disposition"])
+        post = lambda d: c.post("/api/symbolcatalog/import", json=d, headers={"X-CSRF": csrf})
+        self.assertEqual(c.post("/api/symbolcatalog/import", json={"text": "{}"}).status_code, 403)
+        self.assertEqual(post({"text": "garbage"}).status_code, 400)
+        r = post({"text": '{"DEM04": {"slug": "dem-four", "ticker": "DFR"}, "ZZZ9": {"slug": "not-in-universe"}}'})
+        self.assertEqual(r.get_json(), {"ok": True, "entries": 2, "applied": 1})
+        self.assertEqual(db.row("SELECT slug,manual FROM symbol_map WHERE symbol='DEM04'")["slug"], "dem-four")
+        self.assertEqual(symbol_catalog.get("ZZZ9")["slug"], "not-in-universe")         # kept for when that company appears
+        m = {x["symbol"]: x for x in c.get("/api/symbolmap?q=DEM04").get_json()["map"]}
+        self.assertEqual((m["DEM04"]["ticker"], m["DEM04"]["manual"]), ("DFR", True))
 
 
 class TestKeepIfStrong(Base):

@@ -305,7 +305,11 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
     <div class="panel"><h3>Investing.com page for each stock</h3>
       <div class="small mut">PSX symbols are matched to Investing.com pages automatically (name + price) and confirmed against the ticker on the page. Anything missing or wrong can be pasted here, e.g. <code>https://www.investing.com/equities/oil---gas-dev-technical</code>.</div>
       <div class="row"><input type="text" id="mapQ" placeholder="Search symbol / name"><select id="mapF"><option value="all">All companies</option><option value="attention">Held / watched and not verified</option><option value="missing">Missing</option><option value="unverified">Unverified</option><option value="manual">Set manually</option></select>
-        <button id="btnAutofill">Auto-match all index companies</button><span class="small mut" id="mapMsg"></span></div>
+        <button id="btnAutofill">Auto-match all index companies</button>
+        <button onclick="location.href='/api/symbolcatalog/export'" title="Download the list of PSX symbol to Investing.com page and ticker">Export catalog</button>
+        <button id="btnCatImport" title="Load a catalog file you edited or exported elsewhere">Import catalog</button><input type="file" id="catFile" accept=".json,application/json" style="display:none">
+        <span class="small mut" id="mapMsg"></span></div>
+      <div class="small mut" style="margin:4px 0 8px">The catalog remembers which Investing.com page belongs to each PSX symbol, because the codes differ (for example DINT on PSX is DNTX on Investing.com). Pages you set by hand, and pages the app confirmed by company name, are saved and reused.</div>
       <div class="wrap" style="margin:0"><table id="mapTable"></table></div></div>
   </section>
   <footer>Simulated trading with virtual money. Verdicts are technical indicators, not investment advice. Investing.com data may be delayed.</footer>
@@ -692,13 +696,16 @@ $('btnTestAll').onclick=async()=>{const ids=(await api('/api/urls')).urls.map(u=
 async function loadMap(){
   const r=await api('/api/symbolmap?q='+encodeURIComponent($('mapQ').value)+'&filter='+$('mapF').value);
   $('mapMsg').textContent=`${r.total} shown - ${r.mapped} mapped, ${r.verified} verified`;
-  $('mapTable').innerHTML='<tr><th class="l">Symbol</th><th class="l">Company</th><th>Price</th><th class="l">Investing.com page</th><th>Status</th><th class="l">Set / change (paste URL)</th><th></th></tr>'+
+  $('mapTable').innerHTML='<tr><th class="l">Symbol</th><th class="l">Company</th><th>Price</th><th class="l">Investing.com page</th><th>Investing code</th><th>Status</th><th class="l">Set / change (paste URL)</th><th></th></tr>'+
    (r.map.map(m=>`<tr><td class="l"><b>${m.symbol}</b>${m.held?'<span class="tag A">held/watched</span>':''}</td><td class="l small">${esc(m.name||'')}</td><td>${fmt(m.price)}</td>
    <td class="l">${m.slug?`<a target="_blank" rel="noopener" href="${esc(m.url)}">${esc(m.slug)}</a>`:'<span class="mut">not mapped</span>'}</td>
+   <td>${esc(m.ticker||'')}</td>
    <td>${m.verified?'<span class="tag isl">verified</span>':m.slug?'<span class="tag unv">unverified</span>':'<span class="tag con">missing</span>'}${m.manual?'<span class="tag M">manual</span>':''}</td>
    <td class="l"><input type="text" id="mp-${m.symbol}" placeholder="https://www.investing.com/equities/..." style="width:300px"></td>
-   <td><button class="sm pri" onclick="saveMap('${m.symbol}')">Save</button> <button class="sm" onclick="findMap('${m.symbol}',this)">Find</button> <button class="sm" onclick="testMap('${m.symbol}',this)">Test</button>${m.slug?` <button class="sm dng" onclick="clearMap('${m.symbol}')">Clear</button>`:''}</td></tr>`).join('')||'<tr><td colspan=7 class="l mut">Nothing matches. Run discovery first if the list is empty.</td></tr>');
+   <td><button class="sm pri" onclick="saveMap('${m.symbol}')">Save</button> <button class="sm" onclick="findMap('${m.symbol}',this)">Find</button> <button class="sm" onclick="testMap('${m.symbol}',this)">Test</button>${m.slug?` <button class="sm dng" onclick="clearMap('${m.symbol}')">Clear</button>`:''}</td></tr>`).join('')||'<tr><td colspan=8 class="l mut">Nothing matches. Run discovery first if the list is empty.</td></tr>');
 }
+$('btnCatImport').onclick=()=>$('catFile').click();
+$('catFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const text=await f.text();const r=await act(()=>api('/api/symbolcatalog/import',{text}));if(r){toast(`Catalog loaded: ${r.entries} entries, ${r.applied} applied to your stocks`);loadMap()}};
 $('mapQ').oninput=()=>{clearTimeout($('mapQ')._h);$('mapQ')._h=setTimeout(loadMap,300)};$('mapF').onchange=loadMap;
 window.saveMap=async s=>{const v=$('mp-'+s).value.trim();if(!v)return toast('Paste an Investing.com equity URL first',true);await act(()=>api('/api/symbolmap',{symbol:s,url:v}),'Saved - press Test to confirm');loadMap()};
 window.testMap=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/symbolmap/test',{symbol:s}));b.disabled=false;if(r){toast(`${s}: ${r.message}${r.ok?' Verdict '+r.verdict:''}`,!r.ok);loadMap()}};

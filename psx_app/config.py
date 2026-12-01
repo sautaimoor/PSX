@@ -41,7 +41,6 @@ MACRO_INDICES = [
 ]
 
 # Known-good example given in the requirements (a seed, not a stock list).
-SEED_SYMBOL_MAP = {"OGDC": "oil---gas-dev"}
 
 DEFAULT_SETTINGS = {
     "waha_url": "",

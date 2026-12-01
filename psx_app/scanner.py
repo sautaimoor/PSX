@@ -9,7 +9,7 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import db, trading, signals, investing, xmlstore, market, agents
+from . import config, db, trading, signals, investing, xmlstore, market, agents
 from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
@@ -139,6 +139,8 @@ def _candidates(pid, cfg, p):
             continue
         if db.row("SELECT 1 FROM trades WHERE profile_id=? AND symbol=? AND side='BUY' AND ts>=?", (pid, s, today)):
             continue
+        if not config.demo_mode() and investing.no_page_known(s):                   # no Investing.com page: it can never get a STRONG BUY,
+            continue                                                                  # so it must not use up a shortlist place
         sig = signals.best(s)
         if not sig or not sig.get("reliable") or sig.get("verdict") in ("SELL", "STRONG SELL"):
             continue

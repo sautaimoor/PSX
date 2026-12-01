@@ -1,0 +1,5 @@
+{
+  "_about": "PSX symbol -> Investing.com page. Curated by hand: the PSX code and the Investing.com code often differ (DINT is DNTX there). Add entries as \"SYMBOL\": {\"slug\": \"page-name-from-the-url\", \"ticker\": \"code shown on Investing.com\", \"name\": \"company\"}. Pages the app confirms or you set yourself are also saved in data/symbol_catalog.json.",
+  "OGDC": {"slug": "oil---gas-dev", "ticker": "OGDC", "name": "Oil & Gas Development Company"},
+  "DINT": {"slug": "din-textile", "ticker": "DNTX", "name": "Din Textile Mills Ltd"}
+}

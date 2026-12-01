@@ -54,7 +54,7 @@ def get_signal(symbol, allow_fetch=True, force=False):
     inv = stored(symbol, "investing")
     if inv and not force and (age_minutes(inv["ts"]) or 1e9) < ttl:
         return inv
-    note = None
+    note, quiet = None, False
     if allow_fetch:
         try:
             p = investing.technical_for(symbol)
@@ -66,11 +66,15 @@ def get_signal(symbol, allow_fetch=True, force=False):
             return stored(symbol, "investing")
         except investing.Blocked as e:
             note = f"Investing.com blocked: {e}"
-        except (investing.NoMapping, investing.ParseError, investing.FetchError) as e:
+        except investing.NoMapping as e:
+            note = f"Investing.com unavailable: {e}"
+            quiet = getattr(e, "repeat", False)                                  # said once a day per stock, not on every scan
+        except (investing.ParseError, investing.FetchError) as e:
             note = f"Investing.com unavailable: {e}"
         except Exception as e:  # never let one stock break a cycle
             note = f"Investing.com error: {e}"
-        log.warning("%s: %s", symbol, note)
+        if not quiet:
+            log.warning("%s: %s", symbol, note)
     comp = compute_local(symbol)
     row = stored(symbol, "computed") or comp
     row = dict(row)

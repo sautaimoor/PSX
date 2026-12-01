@@ -10,7 +10,7 @@ import threading
 import time
 from datetime import timedelta
 from bs4 import BeautifulSoup
-from . import config, db, xmlstore, demo, urls
+from . import config, db, xmlstore, demo, urls, symbol_catalog
 from .util import iso, now_pkt, parse_iso, safe_symbol
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -313,7 +313,7 @@ def auto_map_all():
     mapped, unmatched = 0, []
     for sym in todo:
         try:
-            get_mapping(sym)
+            get_mapping(sym, retry=True, guess=False)
             mapped += 1
         except (NoMapping, ValueError):       # one company that cannot be matched must never stop the rest
             unmatched.append(sym)
@@ -335,15 +335,40 @@ def _score_all(name, comps, price=None, exclude=()):
         if n and cand and (n in cand or cand in n):
             r = max(r, 0.8)
         r = max(r, _token_overlap(n, cand))
+        exact = bool(n) and n == cand                  # the same company name: strong evidence on its own
+        if exact:
+            r = max(r, 1.3)
         if price and iprice:
             dev = abs(iprice / price - 1)
             if dev >= 0.05:
-                r -= 0.5
+                if not exact:                          # the list price of thinly traded stocks is often stale, so it must never reject an exact name
+                    r -= 0.5
             elif r >= 0.4:                     # price only helps when the names are at least loosely alike
                 r += 0.6 if dev < 0.02 else 0.2
         scored.append((r, slug, iname, iprice))
     scored.sort(key=lambda x: x[0], reverse=True)
     return scored
+
+
+_SLUG_SUFFIX = {"limited", "ltd", "pvt", "private", "co", "company", "corporation", "corp", "plc", "inc"}
+_SLUG_TRIM = {"mills", "mill", "industries", "industry", "pakistan"}
+
+
+def guess_slugs(name):
+    """Likely Investing.com page names for a company that is not in the index lists, e.g. "Din Textile Mills Ltd" ->
+    ["din-textile-mills", "din-textile"]. They are only guesses: the page's company name is checked on the first fetch."""
+    words = re.sub(r"[^a-z0-9 ]", " ", (name or "").lower().replace("&", " ")).split()
+    while words and words[-1] in _SLUG_SUFFIX:
+        words.pop()
+    out = []
+    for cut in (0, 1, 2):
+        w = words[:len(words) - cut] if cut else list(words)
+        if cut and (len(w) < 1 or words[len(w)] not in _SLUG_TRIM):      # only ever drop words like "Mills" / "Industries"
+            break
+        slug = "-".join(w)
+        if len(slug) >= 3 and slug not in out and SLUG_RE.fullmatch(slug):
+            out.append(slug)
+    return out
 
 
 def best_slug_for(name, comps, price=None, exclude=()):
@@ -391,14 +416,30 @@ def _components(force=False):
     return allc
 
 
-def get_mapping(symbol, resolve=True):
-    """Return slug for a PSX symbol, resolving+caching it on first use. Raises NoMapping."""
+MISS_HOURS = 24
+
+
+def no_page_known(symbol):
+    """True when automatic matching failed for this symbol recently (so it is not retried, and not logged, on every scan)."""
+    t = parse_iso(db.get_kv("map_miss:" + symbol))
+    return bool(t) and (now_pkt() - t).total_seconds() < MISS_HOURS * 3600 and not db.row("SELECT 1 FROM symbol_map WHERE symbol=?", (symbol,))
+
+
+def get_mapping(symbol, resolve=True, retry=False, guess=True):
+    """Return slug for a PSX symbol, resolving+caching it on first use. Raises NoMapping.
+    A failed match is remembered for a day; retry=True ignores that memory."""
     symbol = safe_symbol(symbol)
     r = db.row("SELECT * FROM symbol_map WHERE symbol=?", (symbol,))
     if r:
         return r
-    if symbol in config.SEED_SYMBOL_MAP:
-        set_mapping(symbol, config.SEED_SYMBOL_MAP[symbol], verified=0, manual=0)
+    if resolve and not retry and no_page_known(symbol):
+        e = NoMapping(f"{symbol}: no matching Investing.com page was found (it is probably not in the Investing.com index lists); "
+                      "set it in Autopilot & WAHA > Symbol map if you know the page")
+        e.repeat = True
+        raise e
+    known = symbol_catalog.get(symbol)
+    if known and known["slug"] not in (db.get_kv("map_rejected:" + symbol, []) or []):   # written down before: no guessing needed
+        set_mapping(symbol, known["slug"], verified=0, manual=0, remember=False)
         return db.row("SELECT * FROM symbol_map WHERE symbol=?", (symbol,))
     if not resolve:
         raise NoMapping(symbol)
@@ -408,19 +449,25 @@ def get_mapping(symbol, resolve=True):
     price = (comp.get("price_p") or 0) / 100.0 or None
     rejected = set(db.get_kv("map_rejected:" + symbol, []) or [])
     slug = best_slug_for(name, _components(), price, rejected)
+    if not slug and name and guess:                                                    # not in the index lists: try the page name the company would have
+        slug = next((g for g in guess_slugs(name) if g not in rejected), None)
     if not slug:
+        db.set_kv("map_miss:" + symbol, iso())
         raise NoMapping(f"{symbol}: could not auto-match an Investing.com page; set it in Autopilot & WAHA > Symbol map")
     set_mapping(symbol, slug, verified=0, manual=0)
     return db.row("SELECT * FROM symbol_map WHERE symbol=?", (symbol,))
 
 
-def set_mapping(symbol, slug, verified=0, manual=0):
+def set_mapping(symbol, slug, verified=0, manual=0, remember=True):
     symbol = safe_symbol(symbol)
     slug = slug.strip().strip("/")
     slug = re.sub(r"^https?://[^/]+/equities/", "", slug)
     slug = re.sub(r"-technical$|-news$", "", slug)
     if not SLUG_RE.fullmatch(slug):
         raise ValueError("Slug must look like 'oil---gas-dev'")
+    db.set_kv("map_miss:" + symbol, None)
+    if manual and remember:
+        symbol_catalog.remember(symbol, slug, source="manual")
     with db.tx() as c:
         c.execute("INSERT INTO symbol_map(symbol,slug,verified,manual,updated) VALUES(?,?,?,?,?) "
                   "ON CONFLICT(symbol) DO UPDATE SET slug=excluded.slug, verified=excluded.verified, "
@@ -433,30 +480,41 @@ def mark_verified(symbol, ok):
 
 
 # ---------------- high-level helpers used by signals/autopilot ----------------
+def _reject_slug(symbol, slug):
+    rej = set(db.get_kv("map_rejected:" + symbol, []) or [])
+    rej.add(slug)
+    db.set_kv("map_rejected:" + symbol, sorted(rej))
+    with db.tx() as c:
+        c.execute("DELETE FROM symbol_map WHERE symbol=?", (symbol,))
+
+
 def technical_for(symbol):
     """Fetch+parse the technical page for a PSX symbol. Verifies the ticker on the page."""
     if config.demo_mode():
         raise NoMapping("demo mode has no Investing.com")
     m = get_mapping(symbol)
-    parsed = fetch_technical(m["slug"])
+    try:
+        parsed = fetch_technical(m["slug"])
+    except FetchError as e:
+        if "HTTP 404" in str(e) and not m["manual"] and not m["verified"] and not symbol_catalog.get(symbol):
+            _reject_slug(symbol, m["slug"])                                  # a guessed page that does not exist: do not keep it
+        raise
     tk = parsed.get("ticker")
     # Investing.com tickers often differ from PSX symbols (EFERT is "ENGR" there), so the company name decides.
     from . import psx_source
     psx_name = psx_source.company_name(symbol) or ""
     name_ok = bool(psx_name) and _names_match(psx_name, parsed.get("page_name"))
-    if tk and tk != symbol and not name_ok:
+    no_ticker_wrong_name = (not tk) and bool(parsed.get("page_name")) and not name_ok and not m["manual"]   # a guessed page of another company
+    if (tk and tk != symbol and not name_ok) or no_ticker_wrong_name:
         if not m["manual"]:
-            rej = set(db.get_kv("map_rejected:" + symbol, []) or [])
-            rej.add(m["slug"])
-            db.set_kv("map_rejected:" + symbol, sorted(rej))
-            with db.tx() as c:
-                c.execute("DELETE FROM symbol_map WHERE symbol=?", (symbol,))
+            _reject_slug(symbol, m["slug"])
         else:
             mark_verified(symbol, False)
         raise ParseError(f"Mapping mismatch: the page is '{parsed.get('page_name')}' ({tk}), which does not look like {symbol}"
                          f" ({psx_name or 'name unknown'}). Fix it in the URL Manager.")
     if tk == symbol or name_ok or re.search(rf"\b{re.escape(symbol)}\b", parsed.get("text_has_symbol", "")):
         mark_verified(symbol, True)
+        symbol_catalog.remember(symbol, m["slug"], ticker=tk, name=parsed.get("page_name"), source="manual" if m["manual"] else "verified")
     parsed.pop("text_has_symbol", None)
     return parsed
 

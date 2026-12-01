@@ -172,3 +172,13 @@ An agent gives an opinion about one stock. It never places an order. Agents are 
 Limits: the app stores daily closes only, so open/high/low are treated as the close. Past results do not predict the future. The score is a plain formula on the track record, not a forecast. With fewer than 120 stored days the agent refuses to answer.
 
 Adding another agent means one new file in `psx_app/agents/` that subclasses `Agent` and is registered in `__init__.py`.
+
+## Symbol catalog (PSX code vs Investing.com page)
+
+PSX and Investing.com often use different codes for the same company (DINT on PSX is DNTX on Investing.com, page `din-textile`). The app keeps a catalog of what is known:
+
+- `psx_app/symbol_catalog.json` is the curated list that ships with the app. Add a line per company: `"DINT": {"slug": "din-textile", "ticker": "DNTX", "name": "Din Textile Mills Ltd"}`.
+- `data/symbol_catalog.json` is filled in by the app on this computer: every page you set by hand, and every page confirmed against the company name, with the Investing.com code. It survives a database reset.
+- Order of lookup for a stock: the page already set, then the catalog, then matching by name and price, then a guess from the company name (checked on the first fetch, dropped if the page does not exist or belongs to another company).
+- Autopilot & WAHA > URL Manager > "Investing.com page for each stock" has **Export catalog** and **Import catalog**, so a list can be moved to another computer or edited in bulk.
+- A stock with no Investing.com page at all is remembered for a day: it is logged once, and the auto-buy scan no longer gives it a shortlist place.

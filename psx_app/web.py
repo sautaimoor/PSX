@@ -8,7 +8,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -517,11 +517,14 @@ def create_app():
         q = (request.args.get("q") or "").strip().lower()
         flt = request.args.get("filter") or "all"
         maps = {m["symbol"]: m for m in db.rows("SELECT * FROM symbol_map")}
+        cats = symbol_catalog.entries()
         held = {r["symbol"] for r in db.rows("SELECT DISTINCT symbol FROM holdings UNION SELECT DISTINCT symbol FROM watchlist")}
         out = []
         for c in db.rows("SELECT symbol,name,price_p,in_kse100,in_kse30,in_kmi30,in_psxdiv20 FROM companies ORDER BY symbol"):
             m = maps.get(c["symbol"])
+            cat = cats.get(c["symbol"]) or {}
             row = {"symbol": c["symbol"], "name": c["name"], "price": pkr(c["price_p"]), "held": c["symbol"] in held,
+                   "ticker": cat.get("ticker") or "", "in_catalog": bool(cat),
                    "slug": m["slug"] if m else None, "verified": bool(m and m["verified"]), "manual": bool(m and m["manual"]),
                    "url": investing.technical_url(m["slug"]) if m else None,
                    "indexed": bool(c["in_kse100"] or c["in_kse30"] or c["in_kmi30"] or c["in_psxdiv20"])}
@@ -574,7 +577,26 @@ def create_app():
         with db.tx() as c:
             c.execute("DELETE FROM symbol_map WHERE symbol=?", (sym,))
         db.set_kv("map_rejected:" + sym, [])
+        symbol_catalog.forget(sym)
         return {"ok": True}
+
+    @app.get("/api/symbolcatalog/export")
+    def catalog_export():
+        return Response(symbol_catalog.export_text(), mimetype="application/json",
+                        headers={"Content-Disposition": "attachment; filename=psx_investing_symbol_catalog.json"})
+
+    @app.post("/api/symbolcatalog/import")
+    @api
+    def catalog_import():
+        items = symbol_catalog.parse_import(body().get("text") or "")
+        known = {r["symbol"] for r in db.rows("SELECT symbol FROM companies")}
+        applied = 0
+        for sym, v in items.items():
+            symbol_catalog.remember(sym, v["slug"], ticker=v["ticker"], name=v["name"], source="manual")
+            if sym in known:
+                investing.set_mapping(sym, v["slug"], verified=0, manual=1, remember=False)
+                applied += 1
+        return {"ok": True, "entries": len(items), "applied": applied}
 
     @app.post("/api/symbolmap/autofill")
     @api
