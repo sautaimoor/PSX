@@ -144,6 +144,18 @@ Autopilot Settings > Notifications > **Day start & day end message**. Two switch
 - **Preview** buttons show the text without sending. **Send now (test)** sends a real message marked "(Test send)" and does not count as the day's message.
 - Prices are refreshed just before each message is built. Simulated money only, not investment advice.
 
+## Today's range (Portfolio Monitor)
+
+Each holding in **Portfolio Monitor** has a **Today's range** column, so you can see where the price can go today before deciding to sell.
+
+- **Limit**: the lowest and highest price PSX allows today (its circuit breaker). PSX fixes it at the open from yesterday's closing price, so it does not change during the day. Read from the PSX company page.
+- **Day**: the lowest and highest price traded so far today.
+- The bar runs from the lower to the upper limit. The grey part is the day's range so far, the blue marker is the price now, and the black tick is your average cost.
+- A one-line summary says whether the price is at the upper or lower limit, near today's high or low, or in the middle.
+- It also shows how far the price is from each limit, and whether the profile's **profit target** and **loss limit** (Max profit and Max loss, measured from your average cost) are inside today's limit. A target outside the limit cannot trigger today.
+- The column fills in a moment after the table appears, because the PSX pages are read one stock at a time (cached for 20 minutes while the market is open). If PSX does not answer, the cell says so and nothing is guessed.
+- Simulated money. This is information, not investment advice.
+
 ## WhatsApp recipients
 Autopilot Settings > Notifications > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
 messages, off = kept in the list but skipped), a **Test** button that messages only that recipient, and **Remove**.
@@ -176,7 +188,7 @@ past prices, not a forecast.
 ## Autopilot Settings
 
 The menu is split into sub-tabs, each with a "How this works" block (what it does, how to set it up, good to know):
-**Autopilot** (sell limits, check interval, range guide), **Auto-buy**, **Agents**, **Notifications** (WhatsApp through WAHA, and a pointer to the Mobile API page), **Risk & costs**, and **Data health**.
+**Autopilot** (sell limits, check interval, range guide), **Auto-buy**, **Asad (agent)**, **Notifications** (WhatsApp through WAHA, and a pointer to the Mobile API page), **Risk & costs**, and **Data health**.
 
 ## Stock Detail: top 10 and my stocks
 
@@ -193,16 +205,29 @@ Portfolio Monitor groups what you hold into **High risk**, **Mid risk**, **Low r
 
 When the app cannot get data it shows an alert box at the top of every page, and the same list under Autopilot Settings > Data health. Each alert says what happened, what it affects and what to do, and **Retry now** tries the failed fetches again. It covers: live prices or the daily market refresh from PSX failing or going stale, Investing.com unreachable or limiting requests (and that auto-buy is paused because of it), PSX daily price files that could not be downloaded, holdings with no live price or no Investing.com page, a failed auto-buy scan or autopilot cycle, a WhatsApp (WAHA) message that was not accepted, and the agent being unavailable or unable to check a stock. A failure is shown until the next fetch of that kind works; a failure that nothing has retried for 24 hours is dropped.
 
-## Agents (optional extra analysts)
+## Asad, the agent (optional)
 
-An agent gives an opinion about one stock. It never places an order. Agents are off until you ask for them.
+Asad is the app's analyst agent. He is off until you ask for him. By himself he only gives an opinion about one stock; he trades only when you give him money of his own (next section).
 
-**PyBroker agent** ([edtechre/pybroker](https://github.com/edtechre/pybroker), Apache 2.0 with Commons Clause). It back-tests a simple rule on the stock's own stored daily history, after PSX fees, and reports how that rule would have done: return, worst fall, win rate, profit factor, and the most recent trades. Rules: 10/30-day trend crossover, 20-day breakout, and buying a dip in an uptrend. "Auto" tries all three and shows the one with the best track record.
+**The engine under Asad: PyBroker** ([edtechre/pybroker](https://github.com/edtechre/pybroker), Apache 2.0 with Commons Clause). It back-tests a simple rule on the stock's own stored daily history, after PSX fees, and reports how that rule would have done: return, worst fall, win rate, profit factor, and the most recent trades. Rules: 10/30-day trend crossover, 20-day breakout, and buying a dip in an uptrend. "Auto" tries all three and shows the one with the best track record.
+
+### Asad invests with his own budget
+
+Autopilot Settings > **Asad (agent)** > **Asad invests for me**. Tick **Let Asad invest**, enter **Money for Asad (PKR)** and **Most stocks at once**, press Save. That also switches the profile's autopilot on, because the autopilot cycle is what runs him. **Run Asad now** makes him check the market straight away.
+
+- **Auto-buy and Asad work at the same time**, in the same autopilot cycle, each with its **own budget and its own stocks**. A stock Auto-buy bought never uses up Asad's money or places, and the other way round. Stocks you bought by hand belong to neither.
+- **The two budgets share the profile's money.** Together they cannot be more than the profile is worth (cash plus the value of the stocks). The app refuses to save if they are, and says by how much. A bar under both Auto-buy and Asad shows the split: Auto-buy, Asad and not assigned. A profile that does not use Asad behaves exactly as before.
+- **How he buys:** he takes the market's best technical set-ups that are not held, not in cooldown, not at the circuit limit and not bought today (Shariah-only profiles get Islamic stocks only), tests a rule on each one's own price history (fees included), and buys those where the rule says **buy now** and the track-record score is at least 50, best score first. The money is split between the picks, never more than the profile's Max allocation per stock.
+- **How he sells:** only the stocks he bought, when his rule turns to **sell**. The profile's **Max profit**, **Max loss** and the Investing.com **STRONG SELL** exit still apply to every stock he holds, so he cannot keep a loser past your limit. After any automated sale the stock is in cooldown as usual.
+- **Who manages what** is shown in Portfolio Monitor: every stock is tagged **Auto-buy**, **Asad** or **Manual**, and a strip above the table gives each manager's stocks, value and budget. Trade history has an **ASAD** source (filterable). The Timeline shows "Asad: bought 2, sold 1". The mobile API's holdings carry `owner` (`auto`, `asad` or `manual`) and trades can have source `ASAD`.
+- **Honest limits:** his opinion comes from past daily prices and is not a forecast. A rule that worked before may not work next month. Simulated money only, not investment advice.
+
+**Install and other uses**
 
 - **Install** (needs Python 3.11 or newer; it is a large download): `bat\install_agents.bat`, or `control.bat` option G. Restart the app afterwards.
 - **Already running on an older Python?** Install Python 3.11 or newer next to it, then run `bat\rebuild_venv.bat` (or `control.bat` option V). It stops the app, moves the old `.venv` aside as `.venv_old`, builds a new one with the newest Python 3.11+ it finds, installs the app packages and PyBroker, and puts the old environment back if anything fails. To force one Python, pass its path (`bat\rebuild_venv.bat "C:\Path\To\python.exe"`) or put the path on the first line of `bat\python.txt`. Python 3.15 was tested with every package this app and PyBroker need.
-- **Watch my stocks:** Autopilot Settings > Agents. Choose **My whole portfolio** (every stock you hold now and any you buy later) or **Only stocks I choose** (tick them in the list of everything you hold, each shown with its risk tier), then press **Save & review now**. Each watched stock gets Supports, Neutral or Concern, with the reasons behind a "Why?" link, and the answer also shows in the Agent column of the Portfolio. The agent re-checks about twice a day and when you buy a new stock it is watching. A Concern (the rule would sell) is written to the Timeline and the alert box. It is advice only: the agent never sells or buys.
-- **Try it on any stock:** the same page, "Ask the agent about any stock".
+- **Review my stocks (advice only):** Autopilot Settings > Asad (agent), second panel. Choose **My whole portfolio** (every stock you hold now and any you buy later) or **Only stocks I choose** (tick them in the list of everything you hold, each shown with its risk tier), then press **Save & review now**. Each watched stock gets Supports, Neutral or Concern, with the reasons behind a "Why?" link, and the answer also shows in the Agent column of the Portfolio. The agent re-checks about twice a day and when you buy a new stock it is watching. A Concern (the rule would sell) is written to the Timeline and the alert box. It is advice only: the agent never sells or buys.
+- **Try it on any stock:** the same page, "Ask Asad about any stock".
 - **Use it before auto-buy:** Auto-buy panel, "Extra check before buying". A stock is bought only when Investing.com says STRONG BUY and the agent also agrees (BUY, or HOLD, with a score at or above your minimum). If the agent cannot answer, the stock is skipped, never bought.
 
 Limits: the app stores daily closes only, so open/high/low are treated as the close. Past results do not predict the future. The score is a plain formula on the track record, not a forecast. With fewer than 120 stored days the agent refuses to answer.

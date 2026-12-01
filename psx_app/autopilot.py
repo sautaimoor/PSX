@@ -222,6 +222,20 @@ def _run_cycle(pid, force=False, notify=True):
         notes.append(f"auto-buy scan failed: {e}")
         kids.append({"t": f"Auto-buy scan failed: {e}", "k": "warn"})
 
+    # 3c) Asad: invests with his own budget at the same time as the scanner
+    try:
+        from . import asad
+        asad_res = asad.run(pid, force)
+        if asad_res:
+            trade_ids += asad_res["trade_ids"]
+            actions += asad.actions(asad_res)
+            notes += asad_res["notes"][:2]
+            kids += [{"t": c["t"], "k": c["k"]} for c in asad.detail(asad_res)["children"][:8]]
+    except Exception as e:
+        log.exception("asad failed")
+        notes.append(f"Asad failed: {e}")
+        kids.append({"t": f"Asad failed: {e}", "k": "warn"})
+
     # 4) housekeeping
     after = trading.portfolio(pid)
     _refresh_news([h["symbol"] for h in after["holdings"]])

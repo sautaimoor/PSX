@@ -166,6 +166,23 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
             "realized": pkr(realized), "source": source}
 
 
+def owners(pid):
+    """symbol -> 'manual' | 'asad' | 'auto': who opened each open position (a hand-bought position stays 'manual')."""
+    out = {}
+    for h in db.rows("SELECT symbol, manual_lock, opened FROM holdings WHERE profile_id=?", (pid,)):
+        if h["manual_lock"]:
+            out[h["symbol"]] = "manual"
+            continue
+        # the buy that opened the position has exactly the `opened` timestamp; the newest one wins if an earlier,
+        # closed position was bought in the same second
+        r = (db.row("SELECT source FROM trades WHERE profile_id=? AND symbol=? AND side='BUY' AND ts=? ORDER BY id DESC LIMIT 1",
+                    (pid, h["symbol"], h["opened"] or ""))
+             or db.row("SELECT source FROM trades WHERE profile_id=? AND symbol=? AND side='BUY' AND ts>=? ORDER BY id LIMIT 1",
+                       (pid, h["symbol"], h["opened"] or "")))
+        out[h["symbol"]] = "asad" if r and r["source"] == "ASAD" else "auto"
+    return out
+
+
 def in_cooldown(pid, symbol):
     r = db.row("SELECT until FROM cooldowns WHERE profile_id=? AND symbol=?", (pid, symbol))
     return bool(r and r["until"] >= now_pkt().date().isoformat())
@@ -194,6 +211,7 @@ def portfolio(pid):
     holds = db.rows("SELECT h.*, c.price_p, c.change_pct, c.name, c.shariah FROM holdings h "
                     "LEFT JOIN companies c ON c.symbol=h.symbol WHERE h.profile_id=? ORDER BY h.symbol", (pid,))
     out, invested, mkt = [], 0, 0
+    own = owners(pid)
     win_pl = win_cost = loss_pl = loss_cost = 0
     for h in holds:
         price = h["price_p"] or 0
@@ -214,7 +232,7 @@ def portfolio(pid):
             "pl_pct": round(pl / h["cost_p"] * 100, 2) if h["cost_p"] else 0.0,
             "verdict": sig.get("verdict"), "signal_source": sig.get("source"), "rsi": sig.get("rsi"),
             "macd": sig.get("macd"), "ma_buy": sig.get("ma_buy"), "ma_sell": sig.get("ma_sell"),
-            "signal_ts": sig.get("ts"), "manual_lock": bool(h["manual_lock"]), "change_pct": h["change_pct"],
+            "signal_ts": sig.get("ts"), "manual_lock": bool(h["manual_lock"]), "owner": own.get(h["symbol"], "auto"), "change_pct": h["change_pct"],
             "shariah": h["shariah"],
         })
     realized = db.row("SELECT COALESCE(SUM(realized_p),0) AS r, COALESCE(SUM(fee_p),0) AS f FROM trades "

@@ -24,7 +24,7 @@ def add(c, pid, epoch, kind, amount_p, balance_p, desc, symbol=None, trade_id=No
 def add_trade(c, pid, epoch, side, symbol, shares, price_p, gross_p, fee_p, bal_before_p, trade_id, source, ts):
     """A trade is two entries: the principal and the commission, so fees are visible on their own."""
     sign = -1 if side == "BUY" else 1
-    who = {"MANUAL": "manual", "AUTOPILOT": "autopilot", "GUARDRAIL": "guardrail"}.get(source, source.lower())
+    who = {"MANUAL": "manual", "AUTOPILOT": "autopilot", "GUARDRAIL": "guardrail", "ASAD": "Asad"}.get(source, source.lower())
     desc = f"{'Bought' if side == 'BUY' else 'Sold'} {shares:,} {symbol} @ PKR {pkr(price_p):,.2f} ({who})"
     bal = bal_before_p + sign * gross_p
     add(c, pid, epoch, side, sign * gross_p, bal, desc, symbol, trade_id, ts)

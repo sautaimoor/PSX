@@ -9,7 +9,7 @@ from .util import pkr, now_pkt, parse_iso, iso
 
 ACTOR = {"user": "you", "profile": "you", "autopilot": "autopilot", "scan": "autopilot", "alert": "system",
          "whatsapp": "system", "system": "system", "agent": "system"}
-TRADE_ACTOR = {"MANUAL": "you", "AUTOPILOT": "autopilot", "GUARDRAIL": "guardrail"}
+TRADE_ACTOR = {"MANUAL": "you", "AUTOPILOT": "autopilot", "GUARDRAIL": "guardrail", "ASAD": "autopilot"}
 
 
 def _trade_node(t):

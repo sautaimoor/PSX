@@ -146,7 +146,7 @@ def _review(pid, force):
     if syms and (not prev or flagged):
         db.log_event(pid, "agent", f"{agent.name} reviewed {len(syms)} stock(s): {counts['supports']} supportive, "
                      f"{counts['neutral']} neutral, {counts['concern']} with a concern" + (f", {counts['unknown']} could not be checked" if counts["unknown"] else ""),
-                     {"children": [{"t": "The agent gives advice only. It does not place orders.", "k": "info"}]})
+                     {"children": [{"t": "This review is advice only. Asad trades only with the budget you give him.", "k": "info"}]})
     db.set_kv(f"agentwatch_state:{pid}", {"running": False, "finished": iso(), "done": len(syms), "total": len(syms)})
 
 
@@ -216,21 +216,21 @@ def alerts(pid):
     a = next((x for x in list_agents() if x["id"] == cfg["agent"]), None)
     name = a["name"] if a else cfg["agent"]
     if not a or not a["available"]:
-        out.append(health._alert("agent_missing", "warn", f"The {name} is switched on but not available",
+        out.append(health._alert("agent_missing", "warn", f"{name} is switched on but not available",
                                  (a or {}).get("reason", "Unknown agent"),
-                                 "Your stocks are not being reviewed by the agent.",
+                                 f"{name} cannot review or trade your stocks until this is fixed.",
                                  "Open Autopilot Settings, then Agents, and follow the install steps, or turn the watch off.", tab="auto:agents"))
         return out
     res = results(pid)
     bad = {s: v["error"] for s, v in res["items"].items() if v.get("error") and s in set(scope(pid, cfg))}
     if bad:
         first = next(iter(bad.items()))
-        out.append(health._alert("agent_errors", "warn", f"The {name} could not check {', '.join(sorted(bad))}",
-                                 f"{first[0]}: {first[1]}", "These stocks have no agent opinion. Nothing else is affected.",
+        out.append(health._alert("agent_errors", "warn", f"{name} could not check {', '.join(sorted(bad))}",
+                                 f"{first[0]}: {first[1]}", "These stocks have no opinion from Asad. Nothing else is affected.",
                                  "Usually a stock needs more price history. It is retried at the next review.", res.get("ts"), tab="auto:agents"))
     age = age_minutes(res.get("ts"))
     if scope(pid, cfg) and age is not None and age > 3 * REVIEW_EVERY_MIN and pid not in _running:
-        out.append(health._alert("agent_stale", "warn", f"The {name} has not reviewed your stocks for over a day",
+        out.append(health._alert("agent_stale", "warn", f"{name} has not reviewed your stocks for over a day",
                                  f"Last review: {(res.get('ts') or '')[:16].replace('T', ' ')}.",
-                                 "Agent opinions shown next to your holdings are old.", "Open Agents and press Review now.", res.get("ts"), tab="auto:agents"))
+                                 "Asad's opinions shown next to your holdings are old.", "Open Agents and press Review now.", res.get("ts"), tab="auto:agents"))
     return out

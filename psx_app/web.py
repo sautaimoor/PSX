@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -256,6 +256,7 @@ def create_app():
         from .agents import watch
         pf = risk.annotate(trading.portfolio(pid), trading.get_profile(pid)["max_alloc_pct"])
         pf["agent_watch"] = watch.light(pid)
+        pf["managers"] = asad.managers(pid, pf)
         return pf
 
     @app.get("/api/trades/<int:pid>")
@@ -365,6 +366,26 @@ def create_app():
         trading.get_profile(pid)
         return {"started": watch.start(pid, force=bool(body().get("force")))}
 
+    # ---------- Asad: invests with his own budget, next to Auto-buy ----------
+    @app.get("/api/asad/<int:pid>")
+    @api
+    def asad_get(pid):
+        trading.get_profile(pid)
+        return asad.state(pid)
+
+    @app.post("/api/asad/<int:pid>")
+    @api
+    def asad_set(pid):
+        return {"config": asad.set_cfg(pid, body()), "managers": asad.managers(pid)}
+
+    @app.post("/api/asad/<int:pid>/run")
+    @api
+    def asad_run(pid):
+        trading.get_profile(pid)
+        if not asad.get_cfg(pid)["on"]:
+            raise ValueError("Turn Asad on and give him a budget first")
+        return {"started": asad.start_background(pid)}
+
     # ---------- data problems (the alert box) ----------
     @app.get("/api/alerts")
     @api
@@ -407,6 +428,11 @@ def create_app():
             raise ValueError("Enter a stock symbol")
         return ranges.guide(pid, sym, force=request.args.get("refresh") == "1",
                             max_profit=request.args.get("max_profit"), max_loss=request.args.get("max_loss"))
+
+    @app.get("/api/dayrange/<int:pid>")
+    @api
+    def day_range(pid):
+        return ranges.today(pid)
 
     # ---------- mobile app access ----------
     mobile.register(app)

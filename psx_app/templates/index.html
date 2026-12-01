@@ -156,8 +156,13 @@ tr.grp td{text-align:left;background:#f9fafb;border-left:4px solid #98a2b3;paddi
 tr.grp.high td{border-left-color:#f04438;background:#fff6f5}tr.grp.mid td{border-left-color:#f79009;background:#fffaf0}
 tr.grp.low td{border-left-color:#12b76a;background:#f4fbf7}
 tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white-space:normal}
+.drc{min-width:230px}.drb{position:relative;height:10px;background:#e4e7ec;border-radius:5px;margin:4px 0 3px}.drb .dd{position:absolute;top:0;bottom:0;background:#98a2b3;border-radius:5px}.drb .dp{position:absolute;top:-3px;width:4px;height:16px;margin-left:-2px;background:#1570ef;border-radius:2px}.drb .dc{position:absolute;top:-1px;width:2px;height:12px;margin-left:-1px;background:#101828}
+.drn{font-size:11px;color:var(--mut);margin-top:2px;line-height:1.35}.drs{font-size:11px;font-weight:600}.drs.limit_up,.drs.near_high{color:#067647}.drs.limit_down,.drs.near_low{color:#b42318}
 .hsub{font-size:11.5px;color:var(--mut);white-space:normal;margin-top:1px}
-.tag.over{background:#fee4e2;color:#b42318}
+.tag.over{background:#fee4e2;color:#b42318}.tag.asad{background:#ebe9fe;color:#5925dc}
+.split{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e4e7ec;margin:6px 0}.split i{display:block;height:100%}.split .sa{background:#1570ef}.split .ss{background:#7a5af8}
+.splegend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px}.splegend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;background:#98a2b3}.splegend .sa::before{background:#1570ef}.splegend .ss::before{background:#7a5af8}
+.mgrs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}.mgr{border:1px solid var(--line,#e4e7ec);border-radius:8px;padding:6px 10px;font-size:12px;background:#fff}.mgr b{display:block;font-size:13px}
 /* alert box */
 .alertbox{border:1px solid #fedf89;background:#fffcf5;border-radius:12px;padding:10px 14px;margin:0 0 14px}
 .alertbox.err{border-color:#fda29b;background:#fffbfa}
@@ -231,10 +236,10 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
   </section>
 
   <section class="tab" id="t-port">
-    <h2>Holdings by risk</h2><div id="riskMix"></div><div class="wrap"><table id="holdTable"></table></div>
+    <h2>Holdings by risk</h2><div class="mgrs" id="mgrStrip"></div><div id="riskMix"></div><div class="wrap"><table id="holdTable"></table></div><div class="small mut" id="drAbout" style="margin-top:6px">The <b>limit</b> is the price band PSX fixes at the open from yesterday's close; the price cannot trade outside it today. The <b>day range</b> is the low and high so far.</div>
     <div class="row"><h2 style="margin:0">Trade history</h2>
       <label class="chk"><input type="checkbox" id="allEpochs"> include before last reset</label>
-      <select id="srcFilter"><option value="">All sources</option><option>MANUAL</option><option>AUTOPILOT</option><option>GUARDRAIL</option></select>
+      <select id="srcFilter"><option value="">All sources</option><option>MANUAL</option><option>AUTOPILOT</option><option>GUARDRAIL</option><option>ASAD</option></select>
       <button id="btnSendWA">Send to WhatsApp now</button></div>
     <div class="wrap"><table id="tradeTable"></table></div>
     <h2>Activity log</h2><div class="wrap"><table id="evTable"></table></div>
@@ -278,7 +283,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
 
   <section class="tab" id="t-auto">
     <div class="stabs" id="autoTabs">
-      <button data-s="ap" class="on">Autopilot</button><button data-s="buy">Auto-buy</button><button data-s="agents">Agents</button><button data-s="notify">Notifications</button><button data-s="risk">Risk &amp; costs</button><button data-s="health">Data health</button>
+      <button data-s="ap" class="on">Autopilot</button><button data-s="buy">Auto-buy</button><button data-s="agents">Asad (agent)</button><button data-s="notify">Notifications</button><button data-s="risk">Risk &amp; costs</button><button data-s="health">Data health</button>
     </div>
     <div class="spane on" id="s-ap">
       <details class="howto" open><summary>How this works</summary><div class="hcols">
@@ -311,8 +316,11 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     <div class="spane" id="s-buy">
       <details class="howto" open><summary>How this works</summary><div class="hcols">
         <div class="hc"><h4>What it does</h4><p>The scanner ranks the stocks it has found and buys the best set-ups inside the spending limit you give it. It buys <b>only</b> when Investing.com shows a fresh STRONG BUY, and the ranking favours stocks whose indicators agree.</p></div>
-        <div class="hc"><h4>How to set it up</h4><ol><li>Enter a <b>Spending limit</b> in PKR: the most the scanner may have invested at once.</li><li>Set <b>Max stocks</b> and the <b>Risk allowed</b> (what Safe, Medium and High mean is explained in Risk &amp; costs).</li><li>Raise <b>Minimum score</b> if you want fewer, stronger picks.</li><li>Optional: choose an <b>Extra check before buying</b>. An agent must agree before the scanner buys. You can set agents up in the Agents tab.</li><li>Tick <b>Auto-buy on</b> (and <b>Auto-sell on</b> if you want the autopilot to sell) and press <b>Save</b>.</li><li>Press <b>Scan &amp; buy now</b> to run it straight away. <b>Hand everything over</b> turns on buying and selling in one click.</li></ol></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Enter a <b>Spending limit</b> in PKR: the most the scanner may have invested at once.</li><li>Set <b>Max stocks</b> and the <b>Risk allowed</b> (what Safe, Medium and High mean is explained in Risk &amp; costs).</li><li>Raise <b>Minimum score</b> if you want fewer, stronger picks.</li><li>Optional: choose an <b>Extra check before buying</b>. Asad must agree before the scanner buys. You can set agents up in the Agents tab.</li><li>Tick <b>Auto-buy on</b> (and <b>Auto-sell on</b> if you want the autopilot to sell) and press <b>Save</b>.</li><li>Press <b>Scan &amp; buy now</b> to run it straight away. <b>Hand everything over</b> turns on buying and selling in one click.</li></ol></div>
         <div class="hc"><h4>Good to know</h4><ul><li>It is a rule-based ranking, not a prediction, and it cannot promise a profit.</li><li>If Investing.com is limiting requests, buying pauses by itself and an alert appears at the top of the page.</li><li>The table under the buttons shows what the last scan looked at and why each stock was or was not bought.</li></ul></div></div></details>
+      <div class="panel" style="margin-bottom:14px"><h3>How this profile's money is split</h3>
+        <div class="small mut">Auto-buy and Asad work at the same time. Each has its own budget and its own stocks, and the two budgets together cannot be more than the profile is worth.</div>
+        <div id="splitBuy"></div></div>
       <div class="grid2">
       <div class="panel"><h3>Auto-buy: let the app pick stocks <span class="small mut" id="scName"></span></h3>
         <div class="small mut">Set a spending limit. The scanner checks every discovered stock, ranks them, and buys the best set-ups within that limit. <b>Auto-sell</b> lets the autopilot sell on your max profit / max loss rules and on STRONG SELL; with it off the autopilot only alerts you and never sells. <b>Hand everything over</b> turns on both and also lets the autopilot manage positions you bought by hand. It only buys stocks with a fresh Investing.com STRONG BUY. Ranking favours broad moving-average agreement, a healthy RSI, positive MACD and momentum, and room to move. It is a rule-based ranking, not a prediction, and cannot promise profit. Simulated money only.</div>
@@ -321,8 +329,8 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
           <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5"></label>
           <label class="f">Risk allowed<select id="scRisk"><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
           <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
-          <label class="f" title="An optional extra analyst that must agree before a stock is bought. If it cannot answer, the stock is skipped.">Extra check before buying<select id="scAgent"><option value="">None</option></select></label>
-          <label class="f">Agent minimum score (0-100)<input type="number" id="scAgentMin" min="0" max="100" value="50"></label>
+          <label class="f" title="Asad can be asked to agree before Auto-buy buys a stock. If he cannot answer, the stock is skipped. This is separate from Asad investing with his own budget.">Ask Asad to agree before buying<select id="scAgent"><option value="">None</option></select></label>
+          <label class="f">Asad minimum score (0-100)<input type="number" id="scAgentMin" min="0" max="100" value="50"></label>
           <label class="chk"><input type="checkbox" id="scOn"> Auto-buy on</label>
           <label class="chk"><input type="checkbox" id="scSell" checked> Auto-sell on</label>
           <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button><button id="btnScHand" title="Auto-buy ON, auto-sell ON, and manage the positions you bought by hand too">Hand everything over</button>
@@ -334,30 +342,43 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     </div>
     <div class="spane" id="s-agents">
       <details class="howto" open><summary>How this works</summary><div class="hcols">
-        <div class="hc"><h4>What it does</h4><p>An agent is an optional extra analyst. The PyBroker agent tests simple trading rules on a stock's own price history and tells you whether a rule has worked on it. It gives <b>advice only</b> and never places an order.</p></div>
-        <div class="hc"><h4>How to set it up</h4><ol><li>If the status says <i>not installed</i>, close the app, run <b>control.bat</b> and choose <b>G</b> (it needs Python 3.11 or newer; <b>V</b> upgrades the environment), then start the app again.</li><li>Choose who the agent should watch: <b>my whole portfolio</b>, or <b>only the stocks I choose</b> from the list of everything you hold.</li><li>Press <b>Save &amp; review now</b>. A review takes a short while for each stock and runs in the background.</li><li>Read the answer next to each stock: <b>Supports</b>, <b>Neutral</b> or <b>Concern</b>. Press <i>Why?</i> to see the reasons.</li><li>Optional: use the same agent as the extra check before buying, in the Auto-buy tab.</li></ol></div>
-        <div class="hc"><h4>Good to know</h4><ul><li>A <b>Concern</b> is shown in the Timeline and in the alert box at the top. Nothing is sold for you.</li><li>The agent re-checks your stocks by itself about twice a day, and again when you buy a new stock it is watching.</li><li>A rule that worked in the past may not work next month. Treat the answer as one opinion among several.</li><li>A stock with too little price history cannot be checked, and the list says so.</li></ul></div></div></details>
-      <div class="panel" id="agentPanel"><h3>Who should the agent watch? <span class="mut small" id="agName"></span></h3>
+        <div class="hc"><h4>What it does</h4><p><b>Asad</b> is your analyst agent (built on the PyBroker backtesting engine). He tests simple trading rules on a stock's own price history and says whether a rule has worked and what it would do now. Give him his own <b>money</b> and he invests it by himself, at the same time as Auto-buy. He can also give <b>advice only</b> on stocks you hold.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Under <b>Asad invests for me</b>, tick <b>Let Asad invest</b>, enter the <b>money</b> he may use and press <b>Save</b>. Auto-buy and Asad share the profile's money, so the two budgets must fit within what the profile is worth. The bar shows the split.</li><li>If the status says <i>not installed</i>, close the app, run <b>control.bat</b> and choose <b>G</b> (it needs Python 3.11 or newer; <b>V</b> upgrades the environment), then start the app again.</li><li>Choose which stocks Asad should review (advice only): <b>my whole portfolio</b>, or <b>only the stocks I choose</b> from the list of everything you hold.</li><li>Press <b>Save &amp; review now</b>. A review takes a short while for each stock and runs in the background.</li><li>Read the answer next to each stock: <b>Supports</b>, <b>Neutral</b> or <b>Concern</b>. Press <i>Why?</i> to see the reasons.</li><li>Optional: use Asad as the extra check before buying, in the Auto-buy tab.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>Asad sells only stocks he bought himself, when his rule turns to sell. Your <b>Max profit</b>, <b>Max loss</b> and the Investing.com STRONG SELL exit still apply to every stock he holds. The Portfolio page tags each stock as Auto-buy, Asad or Manual.</li><li>A <b>Concern</b> is shown in the Timeline and in the alert box at the top. Nothing is sold because of a review.</li><li>Asad re-checks your stocks by itself about twice a day, and again when you buy a new stock it is watching.</li><li>A rule that worked in the past may not work next month. Treat the answer as one opinion among several.</li><li>A stock with too little price history cannot be checked, and the list says so.</li></ul></div></div></details>
+      <div class="panel" id="asadPanel" style="margin-bottom:14px"><h3>Asad invests for me <span class="mut small" id="asName"></span></h3>
+        <div class="small mut">Give Asad money of his own. He looks at the market's best set-ups, tests a rule on each stock's history and buys the ones where his rule says <b>buy now</b> and has a decent record. He sells the stocks he bought when his rule says <b>sell</b>. Your Max profit and Max loss limits still apply to every stock. Simulated money.</div>
+        <div id="asStatus" class="small" style="margin-top:6px"></div>
+        <div class="form" style="margin-top:8px">
+          <label class="chk"><input type="checkbox" id="asOn"> Let Asad invest</label>
+          <label class="f">Money for Asad (PKR)<input type="number" id="asBudget" min="0" step="1000" placeholder="e.g. 300000"></label>
+          <label class="f">Most stocks at once<input type="number" id="asMax" min="1" max="20" value="5"></label>
+          <button class="pri" id="btnAsSave">Save</button><button id="btnAsRun" title="Asad checks the market now and buys or sells within his budget">Run Asad now</button>
+        </div>
+        <h3 style="margin-top:14px">How this profile's money is split</h3>
+        <div id="splitAsad"></div>
+        <div class="small" id="asLast" style="margin-top:8px"></div>
+      </div>
+      <div class="panel" id="agentPanel"><h3>Should Asad also review my stocks? (advice only) <span class="mut small" id="agName"></span></h3>
         <div id="agStatus" class="small"></div>
         <div class="choices" id="agModeBox">
-          <label class="choice"><input type="radio" name="agMode" value="off"><span><b>Nobody</b><small>The agent stays off.</small></span></label>
+          <label class="choice"><input type="radio" name="agMode" value="off"><span><b>Nobody</b><small>No reviews. This does not affect the stocks Asad buys.</small></span></label>
           <label class="choice"><input type="radio" name="agMode" value="portfolio"><span><b>My whole portfolio</b><small>Every stock I hold now, and any I buy later.</small></span></label>
           <label class="choice"><input type="radio" name="agMode" value="selected"><span><b>Only stocks I choose</b><small>Tick them in the list of my invested stocks below.</small></span></label>
         </div>
         <div class="form" style="margin-top:12px">
-          <label class="f">Agent<select id="agSel"></select></label>
+          <label class="f">Analyst<select id="agSel"></select></label>
           <label class="f">Rule to test<select id="agStrat"></select></label>
           <label class="f">Stop loss % in the test<input type="number" id="agStop" value="5" min="0.5" max="50" step="0.5"></label>
         </div>
         <div class="row" style="margin:12px 0 4px"><h3 style="margin:0">My invested stocks</h3><span class="small mut" id="agScope"></span>
           <span style="flex:1"></span><button class="sm" id="agAll">Tick all</button><button class="sm" id="agNone">Tick none</button></div>
         <div class="wrap" style="margin:0 0 10px"><table id="agTable"></table></div>
-        <div class="row"><button class="pri" id="btnAgSave">Save</button><button id="btnAgRun" title="Save, then ask the agent about every watched stock now">Save &amp; review now</button><span class="small mut" id="agRunState"></span></div>
+        <div class="row"><button class="pri" id="btnAgSave">Save</button><button id="btnAgRun" title="Save, then ask Asad about every reviewed stock now">Save &amp; review now</button><span class="small mut" id="agRunState"></span></div>
       </div>
-      <div class="panel"><h3>Ask the agent about any stock</h3>
-        <div class="small mut">Try the agent on any stock, held or not, with the agent and rule chosen above. It does not change what is watched.</div>
+      <div class="panel"><h3>Ask Asad about any stock</h3>
+        <div class="small mut">Try Asad on any stock, held or not, with the rule chosen above. It does not change what is watched.</div>
         <div class="form" style="margin-top:8px"><label class="f">Stock<input type="text" id="agSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label>
-          <button class="pri" id="btnAg">Run agent</button></div>
+          <button class="pri" id="btnAg">Ask Asad</button></div>
         <div id="agOut" class="small" style="margin-top:8px"></div>
       </div>
     </div>
@@ -612,28 +633,48 @@ function agCell(aw,h){if(!aw||aw.mode==='off')return '';const it=(aw.items||{})[
   if(!(aw.scope||[]).includes(h.symbol))return '<td class="mut small">not watched</td>';
   if(!it)return '<td class="mut small">not reviewed yet</td>';const l=AGL[it.stance]||AGL.unknown;
   return `<td class="l"><span class="ag-v ${l[1]}" style="font-size:12px;padding:2px 9px" title="${esc(it.error||it.meaning||'')}">${l[0]}</span></td>`}
+function ownTag(o){return o==='manual'?'<span class="tag M" title="You bought this by hand. Autopilot will not sell it on signals">manual</span>':o==='asad'?'<span class="tag asad" title="Bought and managed by Asad, your agent">Asad</span>':'<span class="tag A" title="Bought by Auto-buy and managed by the autopilot">Auto-buy</span>'}
+function renderManagers(pf){const m=pf.managers;if(!m||!(pf.holdings||[]).length){$('mgrStrip').innerHTML='';return}
+  const one=(k,label,cls)=>{const x=m[k];if(!x||(!x.count&&!x.on))return '';return `<div class="mgr"><span class="tag ${cls}" style="margin:0">${label}</span><b>${x.count} stock${x.count===1?'':'s'} &middot; PKR ${fmt(x.value)}</b>${x.budget!=null?`<span class="mut">${x.on?`budget PKR ${fmt(x.budget)}`:'off'}</span>`:''}</div>`};
+  $('mgrStrip').innerHTML=one('auto','Auto-buy','A')+one('asad','Asad','asad')+one('manual','Manual','M')}
 function holdRow(h,aw){const sw=h.vol_pct==null?'swing not measured':`swings ${fmt(h.vol_pct,1)}% a day`;
-  return `<tr><td class="l"><b>${h.symbol}</b>${h.manual_lock?'<span class="tag M" title="Bought manually - autopilot will not sell on signals">manual</span>':'<span class="tag A">auto</span>'}${h.over_limit?'<span class="tag over" title="Bigger than your Max allocation per stock">over limit</span>':''}<div class="mut small">${esc(h.name||'')}</div>
+  return `<tr><td class="l"><b>${h.symbol}</b>${ownTag(h.owner)}${h.over_limit?'<span class="tag over" title="Bigger than your Max allocation per stock">over limit</span>':''}<div class="mut small">${esc(h.name||'')}</div>
    <div class="hsub" title="${esc(h.risk_why)}">${sw} &middot; ${fmt(h.weight_pct,1)}% of portfolio</div></td>
-   <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
+   <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td class="l drc" id="dr-${h.symbol}"><span class="mut small">loading...</span></td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
    <td>${h.rsi==null?'-':fmt(h.rsi,1)}</td><td>${h.ma_buy??0} / ${h.ma_sell??0}</td><td>${verdict(h.verdict,h.signal_source)}</td>${agCell(aw,h)}
    <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button></td></tr>`}
 function renderHoldings(pf){
-  const aw=pf.agent_watch,mix=pf.risk_mix||{},hs=pf.holdings||[],cols=11+((aw&&aw.mode!=='off')?1:0);
+  renderManagers(pf);const aw=pf.agent_watch,mix=pf.risk_mix||{},hs=pf.holdings||[],cols=12+((aw&&aw.mode!=='off')?1:0);
   const tiers=['high','mid','low','unrated'].filter(t=>mix[t]&&mix[t].count);
   $('riskMix').innerHTML=hs.length?`<div class="rmix"><div class="rbar">${tiers.map(t=>`<span class="${t}" style="width:${mix[t].pct||(100/tiers.length)}%" title="${RK[t][0]}: ${mix[t].pct}% of holdings"></span>`).join('')}</div>
     <div class="rleg">${tiers.map(t=>`<span class="rk ${t}">${RK[t][0]} &middot; ${mix[t].count} stock${mix[t].count>1?'s':''} &middot; ${fmt(mix[t].pct,1)}%</span>`).join('')}</div></div>`:'';
-  const head=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th>${cols>11?'<th class="l">Agent</th>':''}<th></th></tr>`;
+  const head=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th class="l">Today's range</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th>${cols>12?'<th class="l">Asad says</th>':''}<th></th></tr>`;
   let body='';
   tiers.forEach(t=>{body+=`<tr class="grp ${t}"><td colspan="${cols}"><b>${RK[t][0]}</b><span class="gd">${mix[t].count} stock${mix[t].count>1?'s':''} &middot; PKR ${fmt(mix[t].value)} &middot; ${fmt(mix[t].pct,1)}% of holdings &middot; ${RK[t][1]}</span></td></tr>`+hs.filter(h=>h.risk===t).map(h=>holdRow(h,aw)).join('')});
   $('holdTable').innerHTML=head+(body||`<tr><td colspan="${cols}" class="l mut">No open positions.</td></tr>`)}
+function drDraw(it){
+  const el=$('dr-'+it.symbol);if(!el)return;
+  const c=it.circuit,d=it.day,p=it.price;
+  if(!c&&!d){el.innerHTML=`<span class="mut small">${esc((it.notes&&it.notes[0])||'not available')}</span>`;return}
+  const lo=c?c.low:d.low,hi=c?c.high:d.high,span=(hi-lo)||1,pc=x=>Math.max(0,Math.min(100,(x-lo)/span*100));
+  const seg=(c&&d)?`<i class="dd" style="left:${pc(d.low)}%;width:${Math.max(1.5,pc(d.high)-pc(d.low))}%" title="Today's low and high so far"></i>`:'';
+  const dd=d&&!c?`<i class="dd" style="left:0;width:100%"></i>`:'';
+  el.innerHTML=`<div class="drs ${it.state||''}">${esc(it.state_text||'')}</div>
+   <div class="drb">${seg}${dd}${it.avg_cost>=lo&&it.avg_cost<=hi?`<span class="dc" style="left:${pc(it.avg_cost)}%" title="Your average cost ${fmt(it.avg_cost)}"></span>`:''}${p?`<b class="dp" style="left:${pc(p)}%" title="Price now ${fmt(p)}"></b>`:''}</div>
+   <div class="small">${c?`<span class="mut">Limit</span> ${fmt(c.low)} &ndash; ${fmt(c.high)}`:''}${c&&d?' &middot; ':''}${d?`<span class="mut">Day</span> ${fmt(d.low)} &ndash; ${fmt(d.high)}`:''}</div>
+   ${it.to_upper_pct!=null?`<div class="small mut">${fmt(it.to_upper_pct,1)}% to the upper limit &middot; ${fmt(it.to_lower_pct,1)}% to the lower</div>`:''}
+   ${(it.notes||[]).map(n=>`<div class="drn">${esc(n)}</div>`).join('')}`}
+async function loadDayRange(pid){
+  try{const r=await api('/api/dayrange/'+pid);if(pid!==S.pid)return;(r.items||[]).forEach(drDraw);
+    $('drAbout').textContent=r.about+` Profit target and loss limit come from this profile's Max profit (${r.max_profit_pct}%) and Max loss (${r.max_loss_pct}%), measured from your average cost.`}
+  catch(e){document.querySelectorAll('.drc').forEach(x=>{x.innerHTML='<span class="mut small">not available</span>'})}}
 async function loadPortfolio(){
   if(!S.pid){$('holdTable').innerHTML='';$('riskMix').innerHTML='';return}
-  await loadScore();const pf=S.pf;renderHoldings(pf);
+  await loadScore();const pf=S.pf;renderHoldings(pf);loadDayRange(S.pid);
   const t=await api(`/api/trades/${S.pid}?all=${$('allEpochs').checked?1:0}`),f=$('srcFilter').value;
   $('tradeTable').innerHTML=`<tr><th class="l">Time (PKT)</th><th class="l">Stock</th><th>Side</th><th>Shares</th><th>Price</th><th>Fee</th><th>Realized P/L</th><th class="l">Source</th><th class="l">Reason</th></tr>`+
    (t.trades.filter(x=>!f||x.source===f).map(x=>`<tr><td class="l">${x.ts.replace('T',' ').slice(0,16)}</td><td class="l"><b>${x.symbol}</b></td><td>${x.side}</td><td>${fmt(x.shares,0)}</td><td>${fmt(x.price)}</td><td>${fmt(x.fee)}</td>
-   <td>${x.side==='SELL'?pl(x.realized):'-'}</td><td class="l"><span class="tag ${x.source==='MANUAL'?'M':x.source==='AUTOPILOT'?'A':'G'}">${x.source}</span></td><td class="l mut small">${esc(x.reason||'')}</td></tr>`).join('')||'<tr><td colspan=9 class="l mut">No trades yet.</td></tr>');
+   <td>${x.side==='SELL'?pl(x.realized):'-'}</td><td class="l"><span class="tag ${x.source==='MANUAL'?'M':x.source==='AUTOPILOT'?'A':x.source==='ASAD'?'asad':'G'}">${x.source}</span></td><td class="l mut small">${esc(x.reason||'')}</td></tr>`).join('')||'<tr><td colspan=9 class="l mut">No trades yet.</td></tr>');
   $('evTable').innerHTML=(t.events.map(e=>`<tr><td class="l small mut">${e.ts.replace('T',' ').slice(0,16)}</td><td class="l small">${e.kind}</td><td class="l small">${esc(e.message)}</td></tr>`).join('')||'<tr><td class="l mut">Nothing yet.</td></tr>');
 }
 window.sellH=async(s,n,all)=>{let q=n;if(!all){q=parseInt(prompt(`Shares of ${s} to sell (you hold ${n}):`,Math.floor(n/2)));if(!q)return}
@@ -651,7 +692,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});renderHealthPane();
+  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();renderHealthPane();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
@@ -942,6 +983,33 @@ function loadStockLists(){loadTop();loadMine()}
 $('topKinds').onclick=e=>{const k=e.target.dataset.k;if(k){S.topKind=k;loadTop()}};
 $('btnStk').onclick=()=>loadStock(false);$('btnStkRef').onclick=()=>loadStock(true);$('stkSym').onkeydown=e=>{if(e.key==='Enter')loadStock(false)};
 
+// ---------- Asad: invests with his own budget ----------
+function drawSplit(id,m){
+  const el=$(id);if(!el||!m)return;const eq=m.equity||0;
+  const a=m.auto.on?m.auto.budget:0,b=m.asad.on?m.asad.budget:0,tot=Math.max(eq,a+b)||1;
+  const w=x=>(x/tot*100).toFixed(1)+'%';
+  el.innerHTML=`<div class="split"><i class="sa" style="width:${w(a)}" title="Auto-buy"></i><i class="ss" style="width:${w(b)}" title="Asad"></i></div>
+   <div class="splegend"><span class="sa"><b>Auto-buy</b> ${m.auto.on?`PKR ${fmt(a)} &middot; ${m.auto.count} stock${m.auto.count===1?'':'s'} bought (PKR ${fmt(m.auto.cost)})`:'off'}</span>
+   <span class="ss"><b>Asad</b> ${m.asad.on?`PKR ${fmt(b)} &middot; ${m.asad.count} stock${m.asad.count===1?'':'s'} bought (PKR ${fmt(m.asad.cost)})`:'off'}</span>
+   <span><b>Not assigned</b> PKR ${fmt(m.unassigned)}</span></div>
+   <div class="small mut" style="margin-top:3px">Profile worth PKR ${fmt(eq)}: cash PKR ${fmt(m.cash)}${m.manual.count?` &middot; ${m.manual.count} stock${m.manual.count===1?'':'s'} you bought by hand (PKR ${fmt(m.manual.value)}) are not part of either budget`:''}.</div>`}
+async function loadAsad(){
+  if(!S.pid)return;
+  let r;try{r=await api('/api/asad/'+S.pid)}catch(e){return}
+  S.asad=r;const c=r.config,p=S.profiles.find(x=>x.id==S.pid);
+  $('asName').textContent=p?'- '+p.name:'';
+  if(document.activeElement!==$('asBudget'))$('asBudget').value=c.budget||'';
+  if(document.activeElement!==$('asMax'))$('asMax').value=c.max_positions;$('asOn').checked=!!c.on;
+  $('asStatus').innerHTML=r.available?(c.on?`Asad is <b class="pos">on</b>: PKR ${fmt(r.used)} of ${fmt(c.budget)} invested in ${r.positions} stock${r.positions===1?'':'s'}.${r.running?' <b>Working now...</b>':''}`:'Asad is <b>off</b>. He buys nothing until you turn him on.')
+    :`<b class="neg">Asad is not available: ${esc(r.reason)}</b>`;
+  const l=r.last;
+  $('asLast').innerHTML=l?`Last run ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length||l.sold.length?[...l.bought.map(b=>`<b>bought ${fmt(b.shares,0)} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`),...l.sold.map(x=>`<b>sold ${fmt(x.shares,0)} ${x.symbol}</b> @ ${fmt(x.price)}`)].join(', '):'no trades'}${(l.notes||[]).length?' &middot; '+esc(l.notes[0]):''}`
+    +((l.considered||[]).length?'<div class="wrap" style="margin:6px 0 0"><table><tr><th class="l">Checked</th><th class="l">Asad says</th><th>Score</th><th class="l">Result</th></tr>'+l.considered.slice(0,12).map(x=>`<tr><td class="l"><b>${esc(x.symbol)}</b></td><td class="l">${esc(x.verdict||'-')}</td><td>${x.score==null?'-':fmt(x.score,1)}</td><td class="l">${esc(x.result)}</td></tr>`).join('')+'</table></div>':''):'';
+  drawSplit('splitAsad',r.managers);drawSplit('splitBuy',r.managers);
+  clearTimeout(S._asT);if(r.running)S._asT=setTimeout(loadAsad,3000)}
+$('btnAsSave').onclick=async()=>{const r=await act(()=>api('/api/asad/'+S.pid,{on:$('asOn').checked,budget:+$('asBudget').value||0,max_positions:+$('asMax').value||5}),$('asOn').checked?'Saved. Asad is on and autopilot is switched on':'Saved');if(r){await loadProfiles();loadAsad();loadScan()}};
+$('btnAsRun').onclick=async()=>{if(!S.pid)return;const r=await act(()=>api(`/api/asad/${S.pid}/run`,{}));if(r){toast(r.started?'Asad is checking the market. The result appears here in a moment.':'Asad is already working');loadAsad()}};
+
 // ---------- agents ----------
 async function loadAgents(){
   const r=await api('/api/agents');S.agents=r.agents;
@@ -1005,9 +1073,9 @@ function drawAgentTable(){
     const why=res&&!res.error?`<tr class="agwhy" id="why-${h.symbol}" style="display:none"><td colspan="6" class="l"><b>${esc(res.strategy_label)}</b>: ${esc(res.meaning)}.<br>${(res.reasons||[]).map(x=>'&bull; '+esc(x)).join('<br>')}<div class="mut" style="margin-top:4px">${esc((res.asof||'').slice(0,16).replace('T',' '))}</div></td></tr>`:'';
     return `<tr><td class="l"><input type="checkbox" data-sym="${h.symbol}" ${on?'checked':''} ${mode==='selected'?'':'disabled'}></td>
       <td class="l"><b>${h.symbol}</b><div class="mut small">${esc(h.name||'')}</div></td><td class="l"><span class="rk ${h.risk}">${esc(h.risk_label)}</span></td><td>${fmt(h.value)}</td><td>${fmt(h.weight_pct,1)}%</td><td class="l">${cell}</td></tr>${why}`}).join('');
-  $('agTable').innerHTML='<tr><th class="l">Watch</th><th class="l">Stock</th><th class="l">Risk</th><th>Value (PKR)</th><th>Share</th><th class="l">What the agent says</th></tr>'+(rows||'<tr><td colspan="6" class="l mut">You do not hold any stock yet. Buy something first, or choose the whole portfolio so the agent picks up what you buy later.</td></tr>');
+  $('agTable').innerHTML='<tr><th class="l">Watch</th><th class="l">Stock</th><th class="l">Risk</th><th>Value (PKR)</th><th>Share</th><th class="l">What Asad says</th></tr>'+(rows||'<tr><td colspan="6" class="l mut">You do not hold any stock yet. Buy something first, or choose the whole portfolio so Asad picks up what you buy later.</td></tr>');
   const n=mode==='portfolio'?hs.length:mode==='selected'?hs.filter(h=>S.awSel.has(h.symbol)).length:0;
-  $('agScope').textContent=mode==='off'?'The agent is off.':mode==='portfolio'?`Watching all ${n} stock${n===1?'':'s'} you hold.`:`Watching ${n} of ${hs.length} stock${hs.length===1?'':'s'}.`;
+  $('agScope').textContent=mode==='off'?'Asad is not reviewing your stocks.':mode==='portfolio'?`Watching all ${n} stock${n===1?'':'s'} you hold.`:`Watching ${n} of ${hs.length} stock${hs.length===1?'':'s'}.`;
   const st=r.state||{};$('agRunState').textContent=st.running?`Reviewing... ${st.done||0} of ${st.total||'?'}`:(r.last_review?'Last review '+r.last_review.slice(0,16).replace('T',' '):'')
   $('agAll').disabled=$('agNone').disabled=mode!=='selected';
   $('agTable').querySelectorAll('input[data-sym]').forEach(c=>c.onchange=()=>{c.checked?S.awSel.add(c.dataset.sym):S.awSel.delete(c.dataset.sym);drawAgentTable()});
@@ -1019,7 +1087,7 @@ async function agSave(thenRun){if(!S.pid)return;
   const body={mode:agMode(),agent:$('agSel').value,strategy:$('agStrat').value,stop_loss_pct:+$('agStop').value||5,symbols:[...S.awSel]};
   const r=await act(()=>api('/api/agents/watch/'+S.pid,body),thenRun?null:'Saved');if(!r)return;
   if(thenRun&&body.mode!=='off'){const x=await act(()=>api('/api/agents/watch/'+S.pid+'/run',{force:true}));if(x)toast(x.started?'Review started. Results appear in the list as they finish.':'A review is already running.')}
-  else if(thenRun)toast('The agent is off, so there is nothing to review.');
+  else if(thenRun)toast('Reviews are off, so there is nothing to review.');
   await loadAgentWatch();loadAlerts()}
 $('btnAgSave').onclick=()=>agSave(false);$('btnAgRun').onclick=()=>agSave(true);
 

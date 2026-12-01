@@ -68,6 +68,9 @@ def set_cfg(pid, raw):
         cfg["on"], cfg["auto_sell"] = True, True
     if cfg["on"] and cfg["budget"] <= 0:
         raise trading.OrderError("Enter a spending limit (PKR) before turning auto-buy on")
+    if cfg["on"] and ("budget" in raw or "on" in raw or raw.get("hand_over")):
+        from . import asad
+        asad.check_split(pid, auto_budget=cfg["budget"])
     before = db.get_kv(f"scan:{pid}", None)
     db.set_kv(f"scan:{pid}", cfg)
     fields = {}
@@ -124,7 +127,7 @@ def _features(sym):
     return mom
 
 
-def _candidates(pid, cfg, p):
+def _candidates(pid, cfg, p, need_investing=True):
     tiers = RISK_TIERS[cfg["risk"]]
     held = {h["symbol"] for h in db.rows("SELECT symbol FROM holdings WHERE profile_id=?", (pid,))}
     today = now_pkt().date().isoformat()
@@ -139,7 +142,7 @@ def _candidates(pid, cfg, p):
             continue
         if db.row("SELECT 1 FROM trades WHERE profile_id=? AND symbol=? AND side='BUY' AND ts>=?", (pid, s, today)):
             continue
-        if not config.demo_mode() and investing.no_page_known(s):                   # no Investing.com page: it can never get a STRONG BUY,
+        if need_investing and not config.demo_mode() and investing.no_page_known(s):                   # no Investing.com page: it can never get a STRONG BUY,
             continue                                                                  # so it must not use up a shortlist place
         sig = signals.best(s)
         if not sig or not sig.get("reliable") or sig.get("verdict") in ("SELL", "STRONG SELL"):

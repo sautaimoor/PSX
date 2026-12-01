@@ -58,8 +58,8 @@ def _num(x, nd=2):
 
 class PyBrokerAgent(base.Agent):
     id = "pybroker"
-    name = "PyBroker backtest agent"
-    description = ("Tests simple trading rules on this stock's own price history (fees included) and tells you whether the rule "
+    name = "Asad"
+    description = ("Asad (built on the PyBroker backtesting engine) tests simple trading rules on this stock's own price history (fees included) and tells you whether the rule "
                    "has worked and what it would do now.")
     strategies = [{"id": "auto", "label": "Auto: best of the three", "about": "Runs all three and reports the one with the best record."}] + STRATS
     limits = ("Uses daily closing prices only (open, high and low are taken as the close). Past results do not predict the future, "

@@ -13,7 +13,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -3584,6 +3584,366 @@ class TestDigest(Base):
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
         for needle in ("dgStartOn", "dgEndOn", "dgStartT", "dgEndT", "btnDgSave", "btnDgPrevS", "btnDgSendE", "Day start &amp; day end message"):
             self.assertIn(needle, html)
+
+
+class TestTodaysRange(Base):
+    """Portfolio Monitor: PSX's circuit breaker (fixed at the open) and the day range for every holding."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Range", 1_000_000)
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "")
+        ranges_mod = ranges
+        self._orig = ranges_mod.get_ranges
+        self.addCleanup(setattr, ranges_mod, "get_ranges", self._orig)
+
+    def give(self, circuit, day):
+        ranges.get_ranges = lambda sym, force=False: {"circuit": circuit, "day": day, "week52": None, "source": "test", "ts": "2026-12-01T10:00:00+05:00"}
+
+    def price(self):
+        return db.row("SELECT price_p FROM companies WHERE symbol='DEM01'")["price_p"] / 100.0
+
+    def item(self):
+        return ranges.today(self.pid)["items"][0]
+
+    def test_the_psx_page_circuit_breaker_is_read(self):
+        html = "<div>CIRCUIT BREAKER 270.83 \u2014 331.01 DAY RANGE 300.75 \u2014 303.99 52-WEEK RANGE ^ 238.20 \u2014 352.00 LDCP 300.92</div>"
+        r = ranges.parse_ranges(html)
+        self.assertEqual(r["circuit"], {"low": 270.83, "high": 331.01})
+        self.assertEqual(r["day"], {"low": 300.75, "high": 303.99})
+        self.assertEqual(r["week52"], {"low": 238.2, "high": 352.0})
+        self.assertIsNone(ranges.parse_ranges("<div>nothing here</div>")["circuit"])
+
+    def test_the_demo_source_has_a_band_around_yesterdays_close(self):
+        it = self.item()
+        self.assertTrue(it["circuit"]["low"] < it["price"] < it["circuit"]["high"])
+        self.assertIn("to_upper_pct", it)
+        self.assertEqual(it["source"], "demo data")
+
+    def test_price_in_the_middle_of_the_day_range(self):
+        p = self.price()
+        self.give({"low": p * 0.9, "high": p * 1.1}, {"low": p * 0.99, "high": p * 1.01})
+        it = self.item()
+        self.assertEqual(it["state"], "mid")
+        self.assertAlmostEqual(it["day_pos_pct"], 50.0, places=0)
+        self.assertAlmostEqual(it["to_upper_pct"], 10.0, places=0)
+
+    def test_near_the_high_and_near_the_low(self):
+        p = self.price()
+        self.give({"low": p * 0.9, "high": p * 1.1}, {"low": p * 0.97, "high": p * 1.005})
+        self.assertEqual(self.item()["state"], "near_high")
+        self.give({"low": p * 0.9, "high": p * 1.1}, {"low": p * 0.995, "high": p * 1.03})
+        self.assertEqual(self.item()["state"], "near_low")
+
+    def test_at_the_upper_and_lower_limit(self):
+        p = self.price()
+        self.give({"low": p * 0.9, "high": p}, {"low": p * 0.95, "high": p})
+        self.assertEqual(self.item()["state"], "limit_up")
+        self.give({"low": p, "high": p * 1.1}, {"low": p, "high": p * 1.05})
+        self.assertEqual(self.item()["state"], "limit_down")
+
+    def test_the_profit_target_and_loss_limit_say_whether_they_can_trigger_today(self):
+        p = self.price()
+        trading.update_profile(self.pid, {"max_profit_pct": 20, "max_loss_pct": 15})
+        self.give({"low": p * 0.9, "high": p * 1.1}, None)
+        notes = " | ".join(self.item()["notes"])
+        self.assertIn("above today's upper limit", notes)            # +20% cannot be reached inside a 10% band
+        self.assertIn("below today's lower limit", notes)             # -15% from cost is outside a 10% band
+        trading.update_profile(self.pid, {"max_profit_pct": 5, "max_loss_pct": 5})
+        notes = " | ".join(self.item()["notes"])
+        self.assertIn("inside today's limit, so it can trigger today", notes)
+        self.assertNotIn("cannot trigger", notes)
+
+    def test_a_target_already_reached_is_said_so(self):
+        p = self.price()
+        trading.update_profile(self.pid, {"max_profit_pct": 0.01, "max_loss_pct": 50})
+        with db.tx() as c:
+            c.execute("UPDATE holdings SET cost_p=cost_p*0.9 WHERE profile_id=?", (self.pid,))
+        self.give({"low": p * 0.9, "high": p * 1.1}, None)
+        self.assertTrue(any("already reached" in n for n in self.item()["notes"]))
+
+    def test_nothing_available_is_reported_not_guessed(self):
+        self.give(None, None)
+        it = self.item()
+        self.assertIsNone(it["circuit"])
+        self.assertIsNone(it["state"])
+        self.assertTrue(it["notes"] and "not available" in it["notes"][0])
+
+    def test_a_failing_source_does_not_break_the_list(self):
+        def boom(sym, force=False):
+            raise RuntimeError("PSX is down")
+        ranges.get_ranges = boom
+        self.assertEqual(len(ranges.today(self.pid)["items"]), 1)
+
+    def test_only_this_profiles_holdings_are_listed(self):
+        other = trading.create_profile("Other", 500_000)
+        self.assertEqual(ranges.today(other)["items"], [])
+
+    def test_endpoint_needs_a_login_and_the_page_has_the_column(self):
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/dayrange/%d" % self.pid).status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        d = c.get("/api/dayrange/%d" % self.pid).get_json()
+        self.assertEqual([i["symbol"] for i in d["items"]], ["DEM01"])
+        self.assertIn("Not investment advice", d["about"])
+        self.assertEqual(c.get("/api/dayrange/9999").status_code, 400)
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ("Today's range", "function drDraw", "loadDayRange(S.pid)", "drAbout"):
+            self.assertIn(needle, html)
+
+
+class TestAsad(Base):
+    """Asad: the agent that invests with its own budget while Auto-buy keeps its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Duo", 1_000_000)
+        self.calls, self.verdicts, self.scores = [], {}, {}
+        self.ok = True
+        outer = self
+
+        class Fake(agents.base.Agent):
+            id, name, description, strategies, limits = "pybroker", "Asad", "", [{"id": "auto", "label": "Auto", "about": ""}], ""
+
+            def available(self):
+                return (outer.ok, "" if outer.ok else "not installed")
+
+            def evaluate(self, symbol, strategy="auto", stop_loss_pct=5.0, force=False, **kw):
+                outer.calls.append(symbol)
+                v = outer.verdicts.get(symbol, outer.verdicts.get("*", "WAIT"))
+                if v == "ERR":
+                    raise agents.AgentError("Not enough history")
+                return {"agent": "pybroker", "symbol": symbol, "verdict": v, "meaning": "m", "score": outer.scores.get(symbol, 60.0),
+                        "rating": "Good", "strategy": "auto", "strategy_label": "Trend rule", "reasons": [], "asof": util.iso()}
+        orig = agents.REGISTRY["pybroker"]
+        agents.REGISTRY["pybroker"] = Fake()
+        self.addCleanup(agents.REGISTRY.__setitem__, "pybroker", orig)
+        self.addCleanup(asad._running.clear)
+
+    def on(self, budget=300_000, maxn=3):
+        return asad.set_cfg(self.pid, {"on": True, "budget": budget, "max_positions": maxn})
+
+    def src(self, side="BUY"):
+        return [(t["symbol"], t["source"]) for t in db.rows("SELECT symbol, source FROM trades WHERE profile_id=? AND side=? ORDER BY id", (self.pid, side))]
+
+    def test_the_agent_is_called_asad(self):
+        from psx_app.agents.pybroker_agent import PyBrokerAgent
+        self.assertEqual(PyBrokerAgent.name, "Asad")
+
+    def test_he_is_off_by_default_and_does_nothing(self):
+        self.verdicts["*"] = "BUY"
+        self.assertFalse(asad.get_cfg(self.pid)["on"])
+        self.assertIsNone(asad.run(self.pid, force=True))
+        self.assertEqual(self.src(), [])
+
+    def test_turning_him_on_needs_a_budget_an_available_engine_and_starts_the_autopilot(self):
+        with self.assertRaises(trading.OrderError):
+            asad.set_cfg(self.pid, {"on": True})
+        self.ok = False
+        with self.assertRaises(trading.OrderError):
+            asad.set_cfg(self.pid, {"on": True, "budget": 100000})
+        self.ok = True
+        for bad in ({"budget": -5}, {"budget": "x"}, {"max_positions": 0}, {"max_positions": 99}):
+            with self.assertRaises(trading.OrderError):
+                asad.set_cfg(self.pid, bad)
+        self.assertEqual(trading.get_profile(self.pid)["autopilot_on"], 0)
+        self.on()
+        self.assertEqual(trading.get_profile(self.pid)["autopilot_on"], 1)
+
+    def test_he_buys_what_his_rule_says_buy_within_his_budget_and_tags_the_trade(self):
+        self.verdicts["*"] = "BUY"
+        self.on(budget=300_000, maxn=3)
+        res = asad.run(self.pid, force=True)
+        self.assertEqual(len(res["bought"]), 3)
+        self.assertEqual({s for _, s in self.src()}, {"ASAD"})
+        used, n = asad.invested(self.pid)
+        self.assertEqual(n, 3)
+        self.assertLessEqual(used, 300_000)
+        self.assertGreater(used, 200_000)
+        self.assertEqual(set(trading.owners(self.pid).values()), {"asad"})
+        self.assertTrue(all(h["owner"] == "asad" for h in trading.portfolio(self.pid)["holdings"]))
+
+    def test_nothing_is_bought_when_the_rule_says_wait_or_the_record_is_weak_or_it_cannot_check(self):
+        self.on()
+        self.verdicts["*"] = "WAIT"
+        self.assertEqual(asad.run(self.pid, force=True)["bought"], [])
+        self.verdicts["*"] = "BUY"
+        db.set_kv(f"asad:{self.pid}", {**asad.get_cfg(self.pid), "min_score": 95})
+        self.assertEqual(asad.run(self.pid, force=True)["bought"], [])
+        self.verdicts["*"] = "ERR"
+        db.set_kv(f"asad:{self.pid}", {**asad.get_cfg(self.pid), "min_score": 50})
+        r = asad.run(self.pid, force=True)
+        self.assertEqual(r["bought"], [])
+        self.assertTrue(any("could not check" in c["result"] for c in r["considered"]))
+
+    def test_the_best_track_record_is_bought_first_when_there_are_few_places(self):
+        self.verdicts["*"] = "BUY"
+        probe = [sym for _, sym, _ in asad._candidates(self.pid, asad.get_cfg(self.pid), trading.get_profile(self.pid))[:asad.DEFAULT_CFG["shortlist"]]]
+        best = probe[-1]                                              # the last one on his list would normally rank lowest
+        self.scores[best] = 90.0
+        self.on(maxn=1)
+        res = asad.run(self.pid, force=True)
+        self.assertEqual([b["symbol"] for b in res["bought"]], [best])
+
+    def test_a_used_up_budget_or_a_full_book_stops_new_buys(self):
+        self.verdicts["*"] = "BUY"
+        self.on(budget=300_000, maxn=2)
+        asad.run(self.pid, force=True)
+        again = asad.run(self.pid, force=True)
+        self.assertEqual(again["bought"], [])
+        self.assertTrue(any("maximum is 2" in n or "budget is used up" in n for n in again["notes"]))
+
+    def test_his_budget_is_separate_from_auto_buy_positions(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 1000, "AUTOPILOT", "AUTO-BUY score 70")
+        self.verdicts["*"] = "BUY"
+        self.on(budget=300_000, maxn=3)
+        asad.run(self.pid, force=True)
+        used, n = asad.invested(self.pid)
+        self.assertEqual(n, 3)                                           # the Auto-buy stock does not use up his places or money
+        self.assertEqual(trading.owners(self.pid)["DEM01"], "auto")
+        self.assertEqual(scanner.invested_by_scan(self.pid)[1], 1)       # and his stocks do not count against Auto-buy
+
+    def test_he_never_buys_a_stock_already_held(self):
+        trading.place_order(self.pid, "DEM17", "BUY", 10, "MANUAL", "")
+        self.verdicts["*"] = "BUY"
+        self.on()
+        asad.run(self.pid, force=True)
+        self.assertNotIn("DEM17", [s for s, _ in self.src() if _ == "ASAD"])
+        self.assertEqual(trading.owners(self.pid)["DEM17"], "manual")
+
+    def test_he_sells_only_his_own_stocks_when_his_rule_says_sell(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "")
+        trading.place_order(self.pid, "DEM02", "BUY", 100, "AUTOPILOT", "AUTO-BUY score 70")
+        self.verdicts["*"] = "BUY"
+        self.on(maxn=1)
+        mine = asad.run(self.pid, force=True)["bought"][0]["symbol"]
+        self.verdicts["*"] = "SELL"
+        res = asad.run(self.pid, force=True)
+        self.assertEqual([x["symbol"] for x in res["sold"]], [mine])
+        held = {h["symbol"] for h in trading.portfolio(self.pid)["holdings"]}
+        self.assertEqual(held, {"DEM01", "DEM02"})                       # the manual and Auto-buy stocks were left alone
+        self.assertIn((mine, "ASAD"), self.src("SELL"))
+
+    def test_he_keeps_a_stock_while_his_rule_says_hold(self):
+        self.verdicts["*"] = "BUY"
+        self.on(maxn=1)
+        asad.run(self.pid, force=True)
+        self.verdicts["*"] = "HOLD"
+        res = asad.run(self.pid, force=True)
+        self.assertEqual(res["sold"], [])
+        self.assertEqual(len(trading.portfolio(self.pid)["holdings"]), 1)
+
+    def test_a_stock_bought_back_later_by_another_manager_belongs_to_that_manager(self):
+        self.verdicts["*"] = "BUY"
+        self.on(maxn=1)
+        sym = asad.run(self.pid, force=True)["bought"][0]["symbol"]
+        n = trading.portfolio(self.pid)["holdings"][0]["shares"]
+        trading.place_order(self.pid, sym, "SELL", n, "ASAD", "x")
+        trading.place_order(self.pid, sym, "BUY", 10, "AUTOPILOT", "AUTO-BUY score 70")
+        self.assertEqual(trading.owners(self.pid)[sym], "auto")
+
+    def test_the_two_budgets_must_fit_in_the_profile(self):
+        scanner.set_cfg(self.pid, {"budget": 700_000, "on": True})
+        with self.assertRaises(trading.OrderError) as cm:
+            asad.set_cfg(self.pid, {"on": True, "budget": 400_000})
+        self.assertIn("together are more than", str(cm.exception))
+        self.on(budget=300_000)                                          # 700k + 300k fits exactly
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(self.pid, {"budget": 800_000})               # and Auto-buy cannot grow into Asad's share
+        self.assertEqual(scanner.get_cfg(self.pid)["budget"], 700_000)
+
+    def test_a_profile_without_asad_keeps_the_old_rules(self):
+        scanner.set_cfg(self.pid, {"budget": 5_000_000, "on": True})      # more than the profile is worth: allowed as before
+        self.assertEqual(scanner.get_cfg(self.pid)["budget"], 5_000_000)
+
+    def test_a_paused_profile_and_a_closed_market_block_him(self):
+        self.verdicts["*"] = "BUY"
+        self.on()
+        trading.update_profile(self.pid, {"paused": 1})
+        self.assertIn("paused", " ".join(asad.run(self.pid, force=True)["notes"]).lower())
+        trading.update_profile(self.pid, {"paused": 0, "market_hours_only": 1})
+        orig = market.is_open
+        market.is_open = lambda now=None: False
+        self.addCleanup(setattr, market, "is_open", orig)
+        self.assertIn("Market closed", asad.run(self.pid)["notes"])
+        self.assertEqual(self.src(), [])
+
+    def test_an_unavailable_engine_is_reported_not_crashed(self):
+        self.on()
+        self.ok = False
+        res = asad.run(self.pid, force=True)
+        self.assertTrue(any("not available" in n for n in res["notes"]))
+
+    def test_the_autopilot_cycle_runs_asad_and_auto_buy_side_by_side(self):
+        self.verdicts["*"] = "BUY"
+        scanner.set_cfg(self.pid, {"budget": 300_000, "on": True})
+        self.on(budget=300_000, maxn=2)
+        res = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertTrue(any("ASAD" in a for a in res["actions"]), res["actions"])
+        self.assertIsNotNone(db.get_kv(f"scan_last:{self.pid}"))                 # the scanner ran in the same cycle
+        self.assertIn("ASAD", {s for _, s in self.src()})
+        ev = db.row("SELECT message FROM events WHERE profile_id=? AND kind='agent' ORDER BY id DESC LIMIT 1", (self.pid,))
+        self.assertIn("Asad", ev["message"])
+
+    def test_the_cycle_keeps_working_if_asad_breaks(self):
+        self.on()
+        orig = asad.run
+        asad.run = lambda pid, force=False: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.addCleanup(setattr, asad, "run", orig)
+        res = autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertTrue(any("Asad failed" in n for n in res["notes"]))
+
+    def test_a_second_run_at_the_same_time_is_refused_so_nothing_is_bought_twice(self):
+        self.verdicts["*"] = "BUY"
+        self.on()
+        lk = asad._locks.setdefault(self.pid, __import__("threading").Lock())
+        lk.acquire()
+        try:
+            self.assertIn("already working", asad.run(self.pid, force=True)["notes"][0])
+        finally:
+            lk.release()
+        self.assertEqual(self.src(), [])
+
+    def test_the_split_summary_counts_each_manager(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "")
+        trading.place_order(self.pid, "DEM02", "BUY", 100, "AUTOPILOT", "AUTO-BUY score 70")
+        self.verdicts["*"] = "BUY"
+        scanner.set_cfg(self.pid, {"budget": 200_000, "on": True})
+        self.on(budget=300_000, maxn=1)
+        asad.run(self.pid, force=True)
+        m = asad.managers(self.pid)
+        self.assertEqual((m["manual"]["count"], m["auto"]["count"], m["asad"]["count"]), (1, 1, 1))
+        self.assertAlmostEqual(m["unassigned"], m["equity"] - 500_000, places=0)
+        self.assertTrue(m["asad"]["on"] and m["auto"]["on"])
+
+    def test_endpoints(self):
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/asad/%d" % self.pid).status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as sess:
+            h = {"X-CSRF": sess["csrf"]}
+        d = c.get("/api/asad/%d" % self.pid).get_json()
+        self.assertEqual((d["config"]["on"], d["available"], d["positions"]), (False, True, 0))
+        self.assertEqual(c.post("/api/asad/%d" % self.pid, json={"on": True}, headers=h).status_code, 400)       # no budget yet
+        self.assertEqual(c.post("/api/asad/%d/run" % self.pid, json={}, headers=h).status_code, 400)             # he is off
+        r = c.post("/api/asad/%d" % self.pid, json={"on": True, "budget": 250000, "max_positions": 4}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["managers"]["asad"]["budget"], 250000)
+        self.assertEqual(c.post("/api/asad/9999", json={"budget": 1}, headers=h).status_code, 400)
+        pf = c.get("/api/portfolio/%d" % self.pid).get_json()
+        self.assertIn("managers", pf)
+        self.assertEqual(c.post("/api/asad/%d" % self.pid, json={"on": False}, headers=h).status_code, 200)
+
+    def test_the_pages_say_who_manages_each_stock(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ("Asad invests for me", "Let Asad invest", "asBudget", "btnAsSave", "btnAsRun", "splitAsad", "splitBuy",
+                       "function ownTag", "mgrStrip", "<option>ASAD</option>", "Asad (agent)", "Money for Asad (PKR)"):
+            self.assertIn(needle, html)
+        self.assertNotIn("Run agent</button>", html)
 
 
 if __name__ == "__main__":
