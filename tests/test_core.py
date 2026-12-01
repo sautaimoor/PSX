@@ -13,7 +13,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -3299,6 +3299,291 @@ class TestSettingsPageStructure(unittest.TestCase):
             self.assertIn(v, self.html)
         self.assertIn("My whole portfolio", self.html)
         self.assertIn("My invested stocks", self.html)
+
+
+class TestTopStocks(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        self.pid = trading.create_profile("Top", 1_000_000)
+
+    def syms(self, kind, pid=None):
+        return [i["symbol"] for i in topstocks.top(kind, pid)["items"]]
+
+    def test_best_setups_are_ranked_by_the_auto_buy_score_and_capped_at_ten(self):
+        items = topstocks.top("setups")["items"]
+        self.assertEqual(len(items), 10)
+        scores = [i["score"] for i in items]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertEqual([i["rank"] for i in items], list(range(1, 11)))
+        for k in ("symbol", "name", "price", "change_pct", "volume", "verdict", "risk", "risk_label", "risk_why", "held"):
+            self.assertIn(k, items[0])
+
+    def test_a_sell_signal_never_makes_the_list(self):
+        best = self.syms("setups")[0]
+        sig = signals.best(best)
+        with db.tx() as c:
+            c.execute("UPDATE signals SET verdict='STRONG SELL' WHERE symbol=?", (best,))
+        topstocks._cache.clear()
+        self.assertNotIn(best, self.syms("setups"))
+
+    def test_most_traded_gainers_and_losers(self):
+        with db.tx() as c:
+            c.execute("UPDATE companies SET volume=1000, change_pct=0.1")
+            c.execute("UPDATE companies SET volume=9999999, change_pct=7.5 WHERE symbol='DEM05'")
+            c.execute("UPDATE companies SET change_pct=-6.0 WHERE symbol='DEM06'")
+        self.assertEqual(self.syms("traded")[0], "DEM05")
+        self.assertEqual(self.syms("gainers")[0], "DEM05")
+        self.assertEqual(self.syms("losers")[0], "DEM06")
+        self.assertNotIn("DEM06", self.syms("gainers"))                    # a faller is not a gainer
+        self.assertTrue(all(i["change_pct"] < 0 for i in topstocks.top("losers")["items"]))
+
+    def test_stocks_the_profile_holds_are_marked(self):
+        first = self.syms("traded")[0]
+        trading.place_order(self.pid, first, "BUY", 10, "MANUAL", "")
+        by = {i["symbol"]: i for i in topstocks.top("traded", self.pid)["items"]}
+        self.assertTrue(by[first]["held"])
+        self.assertEqual(sum(1 for i in by.values() if i["held"]), 1)
+        self.assertFalse(any(i["held"] for i in topstocks.top("traded")["items"]))        # no profile: nothing marked
+
+    def test_an_islamic_only_profile_gets_islamic_stocks_only(self):
+        pid = trading.create_profile("Halal", 1_000_000, shariah_only=True)
+        for kind in ("setups", "traded"):
+            ids = self.syms(kind, pid)
+            self.assertTrue(ids)
+            marks = ",".join("?" * len(ids))
+            kinds = {r["shariah"] for r in db.rows(f"SELECT shariah FROM companies WHERE symbol IN ({marks})", tuple(ids))}
+            self.assertEqual(kinds, {"Islamic"}, kind)
+        self.assertTrue(topstocks.top("setups", pid)["shariah_only"])
+        self.assertFalse(topstocks.top("setups", self.pid)["shariah_only"])             # the cache must not leak between the two
+
+    def test_unknown_list_is_refused_and_the_endpoint_needs_a_login(self):
+        with self.assertRaises(ValueError):
+            topstocks.top("bogus")
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/stocks/top").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        d = c.get(f"/api/stocks/top?kind=gainers&profile_id={self.pid}").get_json()
+        self.assertEqual((d["kind"], [k["id"] for k in d["kinds"]]), ("gainers", ["setups", "traded", "gainers", "losers"]))
+        self.assertEqual(c.get("/api/stocks/top?kind=bogus").status_code, 400)
+        self.assertEqual(c.get("/api/stocks/top?profile_id=999").status_code, 400)
+
+    def test_an_empty_market_gives_an_empty_list_not_an_error(self):
+        with db.tx() as c:
+            c.execute("DELETE FROM companies")
+        topstocks._cache.clear()
+        for kind in topstocks.KINDS:
+            self.assertEqual(topstocks.top(kind, self.pid)["items"], [])
+
+    def test_the_stock_page_has_both_lists(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ("Top 10 stocks", "My stocks", 'id="topTable"', 'id="myTable"', 'id="topKinds"', "window.pickStock="):
+            self.assertTrue(needle in html, "missing from the page: " + needle)
+
+
+class TestDigest(Base):
+    """One WhatsApp message at day start and one at day end, for every profile."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.a = trading.create_profile("Ali", 1_000_000)
+        self.b = trading.create_profile("Sara", 500_000)
+        self.sent = []
+        self.down = False
+        orig = (waha.send_text, waha.configured, digest._refresh)
+
+        def fake(text, only=None):
+            if self.down:
+                raise waha.WahaError("WAHA is down")
+            self.sent.append(text)
+        waha.send_text, waha.configured, digest._refresh = fake, (lambda: True), (lambda: None)
+        self.addCleanup(lambda: (setattr(waha, "send_text", orig[0]), setattr(waha, "configured", orig[1]), setattr(digest, "_refresh", orig[2])))
+
+    def at(self, hh, mm, day=1):        # 2026-12-01 is a Tuesday
+        from datetime import datetime
+        from psx_app import config as cfg
+        return datetime(2026, 12, day, hh, mm, tzinfo=cfg.TZ)
+
+    def test_settings_default_to_on_at_0930_and_1530(self):
+        self.assertEqual((db.get_setting("digest_start_on"), db.get_setting("digest_end_on")), (True, True))
+        self.assertEqual((db.get_setting("digest_start_time"), db.get_setting("digest_end_time")), ("09:30", "15:30"))
+
+    def test_nothing_goes_out_before_the_start_time(self):
+        digest.maybe_send(self.at(9, 29))
+        self.assertEqual(self.sent, [])
+
+    def test_the_start_message_is_one_message_with_every_profile(self):
+        trading.place_order(self.a, "DEM01", "BUY", 100, "MANUAL", "")
+        digest.maybe_send(self.at(9, 30))
+        self.assertEqual(len(self.sent), 1)
+        t = self.sent[0]
+        for needle in ("PSX day start", "*Ali*", "*Sara*", "Cash: PKR", "In stocks: PKR", "Total: PKR", "*All profiles*", "Not investment advice"):
+            self.assertIn(needle, t)
+        self.assertIn("1 position)", t)
+        self.assertIn("0 positions)", t)
+        self.assertNotIn("Today:", t)                          # the day result belongs to the end message
+
+    def test_the_numbers_add_up(self):
+        trading.place_order(self.a, "DEM01", "BUY", 100, "MANUAL", "")
+        snap = {s["name"]: s for s in digest.snapshot()}
+        a = snap["Ali"]
+        self.assertAlmostEqual(a["cash"] + a["in_stocks"], a["equity"], places=1)
+        self.assertGreater(a["in_stocks"], 0)
+        self.assertEqual(snap["Sara"]["in_stocks"], 0)
+
+    def test_each_message_goes_out_once_a_day(self):
+        for m in (30, 31, 45):
+            digest.maybe_send(self.at(9, m))
+        self.assertEqual(len(self.sent), 1)
+        digest.maybe_send(self.at(15, 30))
+        digest.maybe_send(self.at(15, 40))
+        self.assertEqual(len(self.sent), 2)
+        digest.maybe_send(self.at(9, 30, day=2))               # next day sends again
+        self.assertEqual(len(self.sent), 3)
+
+    def test_the_end_message_shows_the_day_result_and_ignores_deposits(self):
+        digest.maybe_send(self.at(9, 30))
+        base = {s["name"]: s["equity"] for s in digest.snapshot()}
+        from psx_app import ledger
+        ledger.deposit(self.a, 100_000)                        # new money is not profit
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=price_p*2")  # the market doubles
+        digest.maybe_send(self.at(15, 30))
+        end = self.sent[-1]
+        self.assertIn("PSX day end", end)
+        self.assertIn("Today: PKR", end)
+        self.assertIn("Overall: PKR", end)
+        self.assertIn("Trades today:", end)
+        self.assertIn("Today: PKR 0 (0.00%)", end)            # no holdings, so no market gain; the 100,000 deposit is not counted
+
+    def test_a_market_gain_during_the_day_shows_as_profit(self):
+        trading.place_order(self.a, "DEM01", "BUY", 1000, "MANUAL", "")
+        digest.maybe_send(self.at(9, 30))
+        before = trading.portfolio(self.a)["scorecard"]["market_value"]
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=price_p+100 WHERE symbol='DEM01'")      # +PKR 1 a share
+        digest.maybe_send(self.at(15, 30))
+        gain = trading.portfolio(self.a)["scorecard"]["market_value"] - before
+        self.assertAlmostEqual(gain, 1000.0, places=1)
+        self.assertIn("Today: PKR +1,000", self.sent[-1])
+
+    def test_the_end_message_still_works_when_the_start_snapshot_is_missing(self):
+        digest.maybe_send(self.at(15, 31))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("not available (no start-of-day snapshot)", self.sent[0])
+
+    def test_a_snapshot_is_kept_even_when_the_start_message_is_off(self):
+        db.set_setting("digest_start_on", False)
+        digest.maybe_send(self.at(9, 30))
+        self.assertEqual(self.sent, [])
+        digest.maybe_send(self.at(15, 30))
+        self.assertIn("Today: PKR", self.sent[0])
+        self.assertNotIn("not available", self.sent[0])
+
+    def test_switched_off_messages_are_not_sent(self):
+        db.set_setting("digest_start_on", False)
+        db.set_setting("digest_end_on", False)
+        digest.maybe_send(self.at(9, 30))
+        digest.maybe_send(self.at(15, 30))
+        self.assertEqual(self.sent, [])
+
+    def test_weekends_and_holidays_are_skipped(self):
+        digest.maybe_send(self.at(9, 30, day=5))               # Saturday
+        digest.maybe_send(self.at(15, 30, day=6))              # Sunday
+        db.set_setting("holidays", ["2026-12-01"])
+        digest.maybe_send(self.at(9, 30))
+        self.assertEqual(self.sent, [])
+        self.assertFalse(digest.is_trading_day(self.at(10, 0)))
+
+    def test_the_times_can_be_changed(self):
+        db.set_setting("digest_start_time", "10:00")
+        digest.maybe_send(self.at(9, 45))
+        self.assertEqual(self.sent, [])
+        digest.maybe_send(self.at(10, 0))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_failed_send_is_retried_after_five_minutes_and_not_marked_sent(self):
+        self.down = True
+        digest.maybe_send(self.at(9, 30))
+        digest.maybe_send(self.at(9, 32))                      # too soon to retry
+        self.assertIsNone(db.get_kv("digest_sent_start"))
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM events WHERE kind='alert' AND message LIKE 'Day-start%'")["n"], 1)
+        self.down = False
+        digest.maybe_send(self.at(9, 36))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(db.get_kv("digest_sent_start"), "2026-12-01")
+
+    def test_a_retry_keeps_the_first_snapshot_of_the_day(self):
+        self.down = True
+        digest.maybe_send(self.at(9, 30))
+        first = db.get_kv("digest_baseline")["at"]
+        self.down = False
+        digest.maybe_send(self.at(9, 40))
+        self.assertEqual(db.get_kv("digest_baseline")["at"], first)
+        digest.maybe_send(self.at(15, 30))
+        self.assertNotIn("since", self.sent[-1])
+
+    def test_a_late_start_is_still_sent_and_the_end_message_says_what_the_day_number_covers(self):
+        digest.maybe_send(self.at(11, 0))
+        self.assertEqual(len(self.sent), 1)
+        digest.maybe_send(self.at(15, 30))
+        self.assertIn("Today since 11:00: PKR", self.sent[-1])
+
+    def test_the_start_message_is_dropped_once_the_end_time_has_passed(self):
+        self.assertFalse(digest.due("start", self.at(15, 31)))
+        digest.maybe_send(self.at(15, 31))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("PSX day end", self.sent[0])
+
+    def test_the_end_message_is_not_sent_the_next_morning(self):
+        self.assertFalse(digest.due("end", self.at(18, 31)))
+        self.assertTrue(digest.due("end", self.at(18, 29)))
+
+    def test_nothing_happens_when_whatsapp_is_not_set_up(self):
+        waha.configured = lambda: False
+        digest.maybe_send(self.at(9, 30))
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(db.get_kv("digest_sent_start"))
+
+    def test_the_test_send_does_not_count_as_the_days_message(self):
+        digest.send_test("start")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("(Test send)", self.sent[0])
+        self.assertIsNone(db.get_kv("digest_sent_start"))
+        digest.maybe_send(self.at(9, 30))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_the_scheduler_calls_the_digest(self):
+        import inspect
+        self.assertIn("digest.maybe_send()", inspect.getsource(scheduler.tick))
+
+    def test_endpoints_need_a_login_and_check_the_time_format(self):
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/digest").status_code, 401)
+        self.assertEqual(c.post("/api/digest/send", json={"kind": "end"}).status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as sess:
+            h = {"X-CSRF": sess["csrf"]}
+        d = c.get("/api/digest?kind=end").get_json()
+        self.assertIn("PSX day end", d["preview"])
+        self.assertEqual(self.sent, [])                         # a preview sends nothing
+        self.assertEqual(c.get("/api/digest?kind=bogus").status_code, 400)
+        self.assertEqual(c.post("/api/digest/send", json={"kind": "start"}, headers=h).status_code, 200)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(c.post("/api/settings", json={"digest_start_time": "9:30pm"}, headers=h).status_code, 400)
+        self.assertEqual(c.post("/api/settings", json={"digest_start_time": "25:00"}, headers=h).status_code, 400)
+        self.assertEqual(c.post("/api/settings", json={"digest_start_time": "09:45", "digest_end_on": False}, headers=h).status_code, 200)
+        self.assertEqual((db.get_setting("digest_start_time"), db.get_setting("digest_end_on")), ("09:45", False))
+
+    def test_the_page_has_the_controls(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ("dgStartOn", "dgEndOn", "dgStartT", "dgEndT", "btnDgSave", "btnDgPrevS", "btnDgSendE", "Day start &amp; day end message"):
+            self.assertIn(needle, html)
 
 
 if __name__ == "__main__":

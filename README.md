@@ -131,6 +131,19 @@ existed are rebuilt automatically from the trade history on first start.
 ## Mobile app
 The dashboard's **Mobile API** tab lists every endpoint with examples, creates tokens (view only, or view and trade) and downloads an OpenAPI file. See also MOBILE_API.md. Covers profiles, dashboard, holdings, trades, ledger, stock search, order preview, BUY/SELL orders (trade token, retry-safe with a client_id) and notifications.
 
+## Day start and day end message
+
+Autopilot Settings > Notifications > **Day start & day end message**. Two switches (both on by default), each with its own time (09:30 and 15:30).
+
+- **One message for all profiles**, sent to every switched-on WhatsApp recipient. Per profile: cash, money in stocks (with the number of positions) and the total. The last block adds the totals for all profiles.
+- **Day end** adds, per profile: today's result in PKR and %, trades made today (buys, sells, realized profit) and the overall result since the profile started.
+- Today's result compares the value at the start snapshot with the value now. Cash you add or take out during the day is not counted as profit or loss.
+- Sent on **trading days only**: the weekday must have market hours and the date must not be in the holidays list (Settings > market hours).
+- Each message goes out **once a day**. If the app was off at the exact time it is sent when the app is back (day start until the end time, day end for 3 hours). A failed send is not marked as sent: it retries every 5 minutes and shows an alert on the Timeline.
+- A snapshot is saved at the start time even when the day-start message is switched off, so the day-end message can still show today's result. If the start was missed by more than 30 minutes the day-end message says "Today since HH:MM", or "not available" when there is no snapshot.
+- **Preview** buttons show the text without sending. **Send now (test)** sends a real message marked "(Test send)" and does not count as the day's message.
+- Prices are refreshed just before each message is built. Simulated money only, not investment advice.
+
 ## WhatsApp recipients
 Autopilot Settings > Notifications > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
 messages, off = kept in the list but skipped), a **Test** button that messages only that recipient, and **Remove**.
@@ -164,6 +177,13 @@ past prices, not a forecast.
 
 The menu is split into sub-tabs, each with a "How this works" block (what it does, how to set it up, good to know):
 **Autopilot** (sell limits, check interval, range guide), **Auto-buy**, **Agents**, **Notifications** (WhatsApp through WAHA, and a pointer to the Mobile API page), **Risk & costs**, and **Data health**.
+
+## Stock Detail: top 10 and my stocks
+
+The Stock Detail tab opens with two lists, then the full page for whichever stock you pick (click a row, or press **Details**; **Buy** opens the buy window).
+
+- **Top 10 stocks**, with four rankings: **Best set-ups** (the default: the same 0-100 score auto-buy uses, with SELL-signal stocks left out), **Most traded**, **Top gainers** and **Top losers** (the last three use the latest PSX session). Each row shows price, change, volume, risk tier, verdict and, for set-ups, the score. A "you own" tag marks stocks you already hold in the selected profile. A profile set to Islamic-only sees Islamic stocks only. The set-ups list is cached for 5 minutes.
+- **My stocks**: everything you have bought in the selected profile, largest first, with shares, average cost, price, value, profit or loss, risk tier and verdict.
 
 ## Portfolio: holdings by risk
 

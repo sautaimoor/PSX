@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -292,6 +292,24 @@ def create_app():
         n = waha.send_text("PSX Advisor: WAHA connection test OK.")
         return {"sent": True}
 
+    # ---------- day start / day end summary ----------
+    @app.get("/api/digest")
+    @api
+    def digest_info():
+        k = request.args.get("kind", "start")
+        if k not in ("start", "end"):
+            raise ValueError("kind must be start or end")
+        return {"status": digest.status(), "preview": digest.preview(k)}
+
+    @app.post("/api/digest/send")
+    @api
+    def digest_send():
+        k = body().get("kind", "start")
+        if k not in ("start", "end"):
+            raise ValueError("kind must be start or end")
+        digest.send_test(k)
+        return {"sent": True}
+
     # ---------- auto-buy scanner ----------
     @app.get("/api/scan/<int:pid>")
     @api
@@ -560,6 +578,9 @@ def create_app():
                 v = waha.normalize_number(v)
             if k == "waha_group_id" and v:
                 v = waha.check_group_id(v)
+            if k in ("digest_start_time", "digest_end_time"):
+                if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(v or "")):
+                    raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
             if k == "waha_url" and v and not re.match(r"^https?://", v):
                 raise ValueError("WAHA URL must start with http:// or https://")
             if k in config.DEFAULT_SETTINGS:
@@ -579,6 +600,14 @@ def create_app():
                 "investing_last_ok": db.get_kv("investing_last_ok"), "market_open": market.is_open(),
                 "demo": config.demo_mode(),
                 "companies": db.row("SELECT COUNT(*) n FROM companies")["n"]}
+
+    @app.get("/api/stocks/top")
+    @api
+    def stocks_top():
+        pid = request.args.get("profile_id", type=int)
+        if pid:
+            trading.get_profile(pid)
+        return topstocks.top(request.args.get("kind", "setups"), pid)
 
     @app.get("/api/stock/<symbol>")
     @api

@@ -123,6 +123,7 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
 .kt.SELL{background:#d1e9ff;color:#175cd3}.kt.BUY_FEE,.kt.SELL_FEE{background:#fef0c7;color:#b54708}.kt.RESET,.kt.ADJUST{background:#eef1f6;color:#475467}
 .chk-ok{color:#067647;font-weight:600}.chk-bad{color:#b42318;font-weight:600}
 
+tr.clk{cursor:pointer}tr.clk:hover td{background:#f5f9ff}tr.clk.sel td{background:#eaf2ff}
 /* settings sub-tabs and how-to blocks */
 .stabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
 .stabs button{border-radius:99px;padding:6px 15px;font-size:13px;color:#475467;background:#fff}
@@ -254,6 +255,11 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
   <section class="tab" id="t-stk">
     <div class="panel"><h3>Stock Detail <span class="small mut">price, performance, technical and fundamental on one page</span></h3>
       <div class="row"><input type="text" id="stkSym" list="symlist" placeholder="Symbol or company, e.g. DINT" autocomplete="off" style="text-transform:uppercase;width:280px"><button class="pri" id="btnStk">Show</button><button id="btnStkRef" title="Read the PSX page and Investing.com again instead of using the saved copy">Refresh data</button><span class="small mut" id="stkMsg"></span></div></div>
+    <div class="panel"><h3>Top 10 stocks <span class="small mut" id="topNote"></span></h3>
+      <div class="stabs" id="topKinds" style="margin-bottom:10px"></div>
+      <div class="wrap" style="margin:0"><table id="topTable"></table></div></div>
+    <div class="panel"><h3>My stocks <span class="small mut" id="myNote"></span></h3>
+      <div class="wrap" style="margin:0"><table id="myTable"></table></div></div>
     <div id="stkOut"></div>
   </section>
 
@@ -357,9 +363,22 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     </div>
     <div class="spane" id="s-notify">
       <details class="howto" open><summary>How this works</summary><div class="hcols">
-        <div class="hc"><h4>What it does</h4><p>Updates reach you in two ways: <b>WhatsApp</b> through WAHA (a small program on your PC that connects to WhatsApp), and the <b>mobile app</b>, which reads the same notifications from this server.</p></div>
+        <div class="hc"><h4>What it does</h4><p>A <b>day start</b> and <b>day end</b> summary of every profile goes out as one WhatsApp message (set below). Updates reach you in two ways: <b>WhatsApp</b> through WAHA (a small program on your PC that connects to WhatsApp), and the <b>mobile app</b>, which reads the same notifications from this server.</p></div>
         <div class="hc"><h4>How to set it up</h4><ol><li>Start WAHA and link your WhatsApp account in WAHA's own page by scanning its QR code.</li><li>Enter the <b>WAHA URL</b>, the <b>session name</b> (usually <i>default</i>) and the <b>API key</b> if you set one. Press <b>Save</b>.</li><li>Under <b>Who receives messages</b>, add a phone number with its country code, or a group by its invite link.</li><li>Press <b>Test all switched-on</b>. Every recipient that is switched on should get a message.</li><li>On the Autopilot tab, tick <b>WhatsApp each cycle</b> to get an update after every check.</li></ol></div>
         <div class="hc"><h4>Good to know</h4><ul><li>Only recipients that are switched on get messages. Switch one off to pause it.</li><li>A group works only if the WhatsApp account connected to WAHA is a member of it.</li><li>If WAHA stops answering, an alert appears at the top of the page.</li><li>Phone app notifications and the connection addresses are on the Mobile API page.</li></ul></div></div></details>
+      <div class="panel" id="digestPanel" style="margin-bottom:14px"><h3>Day start &amp; day end message</h3>
+        <div class="small mut">One WhatsApp message for <b>all profiles</b> goes to every switched-on recipient. It shows each profile's cash, money in stocks and total. The day-end message also shows how the day went and the overall result. Sent on trading days only (weekends and holidays are skipped).</div>
+        <div class="form" style="margin-top:8px">
+          <label class="chk"><input type="checkbox" id="dgStartOn"> Send at day start</label>
+          <label class="f">Day start time<input type="time" id="dgStartT" value="09:30"></label>
+          <label class="chk"><input type="checkbox" id="dgEndOn"> Send at day end</label>
+          <label class="f">Day end time<input type="time" id="dgEndT" value="15:30"></label>
+          <button class="pri" id="btnDgSave">Save</button>
+        </div>
+        <div class="small mut" id="dgStatus" style="margin-top:6px"></div>
+        <div class="form" style="margin-top:8px"><button id="btnDgPrevS">Preview day start</button><button id="btnDgPrevE">Preview day end</button><button id="btnDgSendS" title="Sends a real message now, marked as a test. It does not count as the day's message.">Send day start now (test)</button><button id="btnDgSendE" title="Sends a real message now, marked as a test. It does not count as the day's message.">Send day end now (test)</button></div>
+        <pre class="js" id="dgPrev" style="display:none;white-space:pre-wrap;word-break:normal"></pre>
+      </div>
       <div class="grid2">
       <div class="panel"><h3>WAHA (WhatsApp)</h3>
         <div class="form">
@@ -496,7 +515,7 @@ const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles()};
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()};
 
 // ---------- profiles / scorecard ----------
 async function loadProfiles(){
@@ -506,7 +525,7 @@ async function loadProfiles(){
   S.pid=S.profiles.find(p=>p.id==keep)?keep:(S.profiles[0]?.id||null);sel.value=S.pid||'';
   renderProfiles();await loadScore();
 }
-$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true)};
+$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true);if($('t-stk').classList.contains('on'))loadStockLists()};
 async function loadScore(){
   if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Mock Purchasing</a> and create one (name + starting cash) to see these figures.';return}
   const pf=S.pf=await api('/api/portfolio/'+S.pid),c=pf.scorecard;
@@ -583,7 +602,7 @@ function calcCost(){const c=S.opp.companies.find(x=>x.symbol===buySym),q=+$('bmQ
   $('bmCost').textContent=`Estimated cost PKR ${fmt(q*c.price*(1+fee))} (incl. ~${fmt(q*c.price*fee)} fees)`}
 $('bmQty').oninput=calcCost;$('bmCancel').onclick=()=>$('buyModal').classList.remove('on');
 $('bmOk').onclick=async()=>{const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:buySym,side:'BUY',shares:+$('bmQty').value}));
-  if(r){$('buyModal').classList.remove('on');toast(`Bought ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio()}};
+  if(r){$('buyModal').classList.remove('on');toast(`Bought ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio();if($('t-stk').classList.contains('on'))loadStockLists()}};
 
 // ---------- portfolio ----------
 const RK={high:['High risk','Large daily price swings: can gain fast and fall fast.'],mid:['Mid risk','Moderate daily price swings.'],
@@ -626,7 +645,7 @@ $('btnSendWA').onclick=()=>S.pid&&act(()=>api('/api/whatsapp/send',{profile_id:S
 async function loadAuto(){
   const [st,se]=await Promise.all([api('/api/settings'),api('/api/status')]);
   S.settings=st.settings;const s=st.settings;
-  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();
+  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();loadDigest();
   $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
   const p=S.profiles.find(x=>x.id==S.pid);$('apName').textContent=p?'- '+p.name:'';
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
@@ -641,6 +660,19 @@ async function loadAuto(){
     `Investing.com: ${se.investing_blocked_until?`<b class="neg">blocked until ${se.investing_blocked_until.slice(11,16)} (${esc(se.investing_block_reason)}) - using computed fallback</b>`:(se.investing_last_ok?'last OK '+se.investing_last_ok.slice(0,16).replace('T',' '):'not contacted yet')}`,
     se.demo?'<b class="neg">DEMO MODE - synthetic data</b>':''].filter(Boolean).map(x=>`<div style="margin:3px 0">${x}</div>`).join('');
 }
+
+// ---------- day start / day end message ----------
+async function loadDigest(){
+  const se=(await api('/api/settings')).settings;
+  $('dgStartOn').checked=!!se.digest_start_on;$('dgEndOn').checked=!!se.digest_end_on;$('dgStartT').value=se.digest_start_time||'09:30';$('dgEndT').value=se.digest_end_time||'15:30';
+  const d=(await api('/api/digest?kind=start')).status;
+  $('dgStatus').innerHTML=`Today: ${d.trading_day?'a trading day':'not a trading day, nothing is sent'} | Day start ${d.start_sent_today?'<b class="pos">sent</b>':'not sent yet'} | Day end ${d.end_sent_today?'<b class="pos">sent</b>':'not sent yet'}${d.whatsapp_ready?'':' | <b class="neg">WhatsApp is not set up (add the WAHA URL and switch on a recipient)</b>'}`;
+}
+$('btnDgSave').onclick=()=>act(()=>api('/api/settings',{digest_start_on:$('dgStartOn').checked,digest_end_on:$('dgEndOn').checked,digest_start_time:$('dgStartT').value,digest_end_time:$('dgEndT').value}),'Saved').then(loadDigest);
+async function dgPrev(k){const r=await act(()=>api('/api/digest?kind='+k));if(r){$('dgPrev').style.display='block';$('dgPrev').textContent=r.preview}}
+$('btnDgPrevS').onclick=()=>dgPrev('start');$('btnDgPrevE').onclick=()=>dgPrev('end');
+$('btnDgSendS').onclick=()=>act(()=>api('/api/digest/send',{kind:'start'}),'Test day-start message sent');
+$('btnDgSendE').onclick=()=>act(()=>api('/api/digest/send',{kind:'end'}),'Test day-end message sent');
 $('btnApSave').onclick=async()=>{if(!S.pid)return;await act(()=>api(`/api/profiles/${S.pid}/update`,{autopilot_on:$('apOn').checked?1:0,interval_min:+$('apInt').value,
   max_profit_pct:+$('apMaxP').value,max_loss_pct:+$('apMaxL').value,max_alloc_pct:+$('apAlloc').value,market_hours_only:$('apHours').checked?1:0,
   whatsapp_on:$('apWA').checked?1:0,manage_manual:$('apManage').checked?1:0,keep_if_strong:$('apKeep').checked?1:0,trail_pct:+$('apTrail').value||3}),'Saved');await loadProfiles();loadAuto()};
@@ -878,6 +910,36 @@ function stkDraw(r){
     <div class="small mut" style="margin-top:6px">${esc(f.note||'')} PSX page read ${esc(String(f.fetched||'').slice(0,16).replace('T',' '))}.</div>`:`<div class="mut">${esc(f.note||'Fundamentals are not available.')}</div>`}</div>`;
   h+='</div><div class="small mut" style="margin:6px 2px">Simulated money only. Not investment advice.</div>';
   $('stkOut').innerHTML=h}
+
+// ---------- Stock Detail: top 10 and my stocks ----------
+S.topKind='setups';
+window.pickStock=s=>{$('stkSym').value=s;loadStock(false).then(()=>{const o=$('stkOut');if(o&&o.firstElementChild)o.scrollIntoView({behavior:'smooth',block:'start'})});
+  document.querySelectorAll('#topTable tr[data-s],#myTable tr[data-s]').forEach(r=>r.classList.toggle('sel',r.dataset.s===s))};
+function stkBtns(s){return `<button class="sm pri" onclick="event.stopPropagation();pickStock('${s}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${s}')">Buy</button>`}
+async function loadTop(){
+  $('topTable').innerHTML='<tr><td class="l mut">Loading...</td></tr>';
+  let r;try{r=await api('/api/stocks/top?kind='+S.topKind+(S.pid?'&profile_id='+S.pid:''))}catch(e){$('topTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
+  $('topKinds').innerHTML=r.kinds.map(k=>`<button data-k="${k.id}" class="${k.id===r.kind?'on':''}">${k.label}</button>`).join('');
+  $('topNote').textContent=r.about+(r.shariah_only?' (Islamic stocks only, as set for this profile.)':'');
+  const sc=r.kind==='setups';
+  $('topTable').innerHTML=`<tr><th>#</th><th class="l">Stock</th><th>Price (PKR)</th><th>Chg %</th><th>Volume</th><th class="l">Risk</th><th>Verdict</th>${sc?'<th>Score</th>':''}<th></th></tr>`+
+    (r.items.length?r.items.map(c=>`<tr class="clk" data-s="${c.symbol}" onclick="pickStock('${c.symbol}')"><td>${c.rank}</td>
+      <td class="l"><b>${c.symbol}</b>${c.held?' <span class="tag A" title="You hold this stock in the selected profile">you own</span>':''}<div class="mut small">${esc(c.name||'')}</div></td>
+      <td>${fmt(c.price)}</td><td>${c.change_pct==null?'-':pl(c.change_pct)+'%'}</td><td>${c.volume==null?'-':fmt(c.volume,0)}</td>
+      <td class="l"><span class="rk ${c.risk}" title="${esc(c.risk_why)}">${esc(c.risk_label)}</span></td><td>${verdict(c.verdict,c.signal_source)}</td>${sc?`<td><b>${fmt(c.score,1)}</b></td>`:''}<td>${stkBtns(c.symbol)}</td></tr>`).join('')
+     :`<tr><td colspan="9" class="l mut">Nothing to list yet. ${S.opp&&S.opp.companies&&S.opp.companies.length?'No stock matches this list right now.':'Refresh the market data first (Opportunities tab).'}</td></tr>`)}
+async function loadMine(){
+  if(!S.pid){$('myNote').textContent='';$('myTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';return}
+  let pf;try{pf=await api('/api/portfolio/'+S.pid)}catch(e){$('myTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
+  const hs=[...pf.holdings].sort((a,b)=>b.value-a.value);
+  $('myNote').textContent=hs.length?`${hs.length} stock${hs.length>1?'s':''} bought in this profile, largest first. Click a row to see its full detail.`:'';
+  $('myTable').innerHTML=hs.length?`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th class="l">Risk</th><th>Verdict</th><th></th></tr>`+
+    hs.map(h=>`<tr class="clk" data-s="${h.symbol}" onclick="pickStock('${h.symbol}')"><td class="l"><b>${h.symbol}</b><div class="mut small">${esc(h.name||'')}</div></td>
+      <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
+      <td class="l"><span class="rk ${h.risk}" title="${esc(h.risk_why)}">${esc(h.risk_label)}</span></td><td>${verdict(h.verdict,h.signal_source)}</td><td>${stkBtns(h.symbol)}</td></tr>`).join('')
+    :'<tr><td class="l mut">You have not bought any stock in this profile yet. Pick one from the top 10 above, or from Opportunities.</td></tr>'}
+function loadStockLists(){loadTop();loadMine()}
+$('topKinds').onclick=e=>{const k=e.target.dataset.k;if(k){S.topKind=k;loadTop()}};
 $('btnStk').onclick=()=>loadStock(false);$('btnStkRef').onclick=()=>loadStock(true);$('stkSym').onkeydown=e=>{if(e.key==='Enter')loadStock(false)};
 
 // ---------- agents ----------

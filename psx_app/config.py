@@ -73,5 +73,10 @@ DEFAULT_SETTINGS = {
         "5": [], "6": [],
     },
     "holidays": [],             # ["2026-12-25", ...]
+    # one WhatsApp message to every switched-on recipient when the trading day starts and when it ends
+    "digest_start_on": True,
+    "digest_end_on": True,
+    "digest_start_time": "09:30",
+    "digest_end_time": "15:30",
     "url_overrides": {},        # edited from the URL Manager page
 }

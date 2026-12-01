@@ -66,6 +66,11 @@ def tick():
             watch.review_due()
         except Exception:
             log.exception("agent watch")
+        try:
+            from . import digest
+            digest.maybe_send()
+        except Exception:
+            log.exception("day summary")
         for pid in autopilot.due_reviews():
             try:
                 autopilot.run_review(pid)
