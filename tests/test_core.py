@@ -13,7 +13,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -2959,6 +2959,346 @@ class TestTemplateCssClashes(Base):
         self.assertEqual(len(re.findall(r"(?<![\w-])\.sw\{", html)), 1, "`.sw` (toggle switch) must have a single definition")
         self.assertIn('class="stp ', html)
         self.assertNotIn('<span class="sw ${', html)
+
+
+class TestRiskTiers(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Risk", 1_000_000)
+
+    def set_stock(self, sym, vol, bars=60, kse30=0, div20=0):
+        with db.tx() as c:
+            c.execute("UPDATE companies SET volatility=?, bars=?, in_kse30=?, in_psxdiv20=? WHERE symbol=?", (vol, bars, kse30, div20, sym))
+
+    def pf(self):
+        return risk.annotate(trading.portfolio(self.pid), 20)
+
+    def test_every_holding_gets_a_tier_with_a_reason(self):
+        low, high = db.get_setting("low_vol"), db.get_setting("high_vol")
+        self.set_stock("DEM01", high + 1)                              # swings a lot
+        self.set_stock("DEM02", low - 0.5, kse30=1)                    # calm, large member
+        self.set_stock("DEM03", low - 0.5)                             # calm, but not in KSE-30 / PSX Dividend 20
+        self.set_stock("DEM04", (low + high) / 2)
+        self.set_stock("DEM05", None, bars=8)                          # too little history
+        for sym in ("DEM01", "DEM02", "DEM03", "DEM04", "DEM05"):
+            trading.place_order(self.pid, sym, "BUY", 10, "MANUAL", "")
+        by = {h["symbol"]: h for h in self.pf()["holdings"]}
+        self.assertEqual({k: v["risk"] for k, v in by.items()},
+                         {"DEM01": "high", "DEM02": "low", "DEM03": "mid", "DEM04": "mid", "DEM05": "unrated"})
+        self.assertIn("high risk starts at", by["DEM01"]["risk_why"])
+        self.assertIn("not in the KSE-30", by["DEM03"]["risk_why"])
+        self.assertIn("8 days", by["DEM05"]["risk_why"])
+        self.assertEqual(by["DEM05"]["vol_pct"], None)
+
+    def test_the_list_is_grouped_riskiest_first_and_the_mix_adds_up(self):
+        self.set_stock("DEM01", 9.0)
+        self.set_stock("DEM02", 0.5, kse30=1)
+        trading.place_order(self.pid, "DEM02", "BUY", 10, "MANUAL", "")
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "")
+        pf = self.pf()
+        self.assertEqual([h["risk"] for h in pf["holdings"]], ["high", "low"])
+        mix = pf["risk_mix"]
+        self.assertEqual((mix["high"]["count"], mix["low"]["count"], mix["mid"]["count"], mix["unrated"]["count"]), (1, 1, 0, 0))
+        self.assertAlmostEqual(sum(m["pct"] for m in mix.values()), 100.0, delta=0.2)
+
+    def test_new_thresholds_apply_at_once(self):
+        self.set_stock("DEM01", 2.0)
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "")
+        self.assertEqual(self.pf()["holdings"][0]["risk"], "mid")
+        db.set_setting("high_vol", 1.8)
+        self.assertEqual(self.pf()["holdings"][0]["risk"], "high")
+
+    def test_position_size_is_separate_from_the_tier(self):
+        self.set_stock("DEM01", 0.5, kse30=1)
+        trading.place_order(self.pid, "DEM01", "BUY", 2000, "MANUAL", "")
+        h = self.pf()["holdings"][0]
+        self.assertEqual(h["risk"], "low")
+        self.assertGreater(h["weight_pct"], 20)
+        self.assertTrue(h["over_limit"])
+
+    def test_holding_not_in_the_market_list_is_not_rated(self):
+        tier, why = risk.explain(None, 1.5, 2.5)
+        self.assertEqual(tier, "unrated")
+        self.assertIn("not in the market list", why)
+
+    def test_portfolio_endpoint_returns_the_risk_fields(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "")
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        d = c.get(f"/api/portfolio/{self.pid}").get_json()
+        h = d["holdings"][0]
+        for k in ("risk", "risk_label", "risk_why", "vol_pct", "weight_pct", "over_limit", "history_days"):
+            self.assertIn(k, h)
+        self.assertEqual(set(d["risk_mix"]), {"high", "mid", "low", "unrated"})
+        self.assertEqual(d["agent_watch"]["mode"], "off")
+
+
+class TestHealthAlerts(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Alerts", 1_000_000)
+
+    def live(self):
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+
+    def ids(self, pid=None):
+        return {a["id"]: a for a in health.alerts(pid)}
+
+    def test_no_problems_means_an_empty_list(self):
+        self.assertEqual(health.alerts(self.pid), [])
+
+    def test_a_failure_is_recorded_counted_and_cleared_by_the_next_success(self):
+        health.fail("psx_quotes", "boom")
+        health.fail("psx_quotes", "boom again")
+        a = self.ids()["rec:psx_quotes"]
+        self.assertEqual(a["level"], "error")
+        self.assertIn("boom again", a["detail"])
+        self.assertIn("2 times in a row", a["detail"])
+        for k in ("title", "impact", "action", "since"):
+            self.assertTrue(a[k], k)
+        health.ok("psx_quotes")
+        self.assertNotIn("rec:psx_quotes", self.ids())
+
+    def test_old_failures_that_nothing_retried_expire(self):
+        health.fail("waha", "gone")
+        r = db.get_kv("health:waha")
+        r["fail_at"] = util.iso(util.now_pkt() - timedelta(hours=health.EXPIRE_HOURS + 1))
+        db.set_kv("health:waha", r)
+        self.assertNotIn("rec:waha", self.ids())
+
+    def test_failed_fetches_report_themselves(self):
+        self.live()
+        orig = psx_source.fetch_market_watch
+        self.addCleanup(setattr, psx_source, "fetch_market_watch", orig)
+        os.environ["PSX_DEMO"] = "1"
+        # the quote refresh fails when PSX returns nothing
+        orig_flags = universe._fetch_flags
+        universe._fetch_flags = lambda: ({}, False, ["PSX down"])
+        self.addCleanup(setattr, universe, "_fetch_flags", orig_flags)
+        with self.assertRaises(psx_source.PSXError):
+            universe.refresh_quotes()
+        self.assertIn("rec:psx_quotes", self.ids())
+        universe._fetch_flags = orig_flags
+        universe.refresh_quotes()                                          # a later success clears it
+        self.assertNotIn("rec:psx_quotes", self.ids())
+
+    def test_investing_limit_is_explained_with_what_it_affects(self):
+        self.live()
+        investing._set_blocked(30, "HTTP 429 rate limit")
+        a = self.ids()["investing_blocked"]
+        self.assertEqual(a["level"], "warn")
+        self.assertIn("Auto-buy is paused", a["impact"])
+        self.assertIn("HTTP 429", a["detail"])
+
+    def test_holdings_without_a_price_or_an_investing_page_are_named(self):
+        self.live()
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "")
+        trading.place_order(self.pid, "DEM02", "BUY", 10, "MANUAL", "")
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=NULL WHERE symbol='DEM01'")
+        db.set_kv("map_miss:DEM02", util.iso())
+        ids = self.ids(self.pid)
+        self.assertIn("DEM01", ids["holding_price"]["title"])
+        self.assertEqual(ids["holding_price"]["level"], "error")
+        self.assertIn("DEM02", ids["holding_mapping"]["title"])
+        self.assertEqual(ids["holding_mapping"]["tab"], "url")
+        self.assertNotIn("holding_price", self.ids())                      # portfolio problems need a profile
+
+    def test_a_failed_scan_and_a_failed_cycle_show_up(self):
+        db.set_kv(f"scan_last:{self.pid}", {"ts": util.iso(), "bought": [], "considered": [], "notes": ["Scan failed: timeout"]})
+        health.fail(f"autopilot:{self.pid}", "database is locked")
+        ids = self.ids(self.pid)
+        self.assertIn("timeout", ids["scan_failed"]["detail"])
+        self.assertIn("database is locked", ids["autopilot_failed"]["detail"])
+        health.ok(f"autopilot:{self.pid}")
+        self.assertNotIn("autopilot_failed", self.ids(self.pid))
+
+    def test_errors_are_listed_before_warnings(self):
+        health.fail("waha", "x")
+        health.fail("psx_quotes", "y")
+        self.assertEqual([a["level"] for a in health.alerts()], ["error", "warn"])
+
+    def test_alert_endpoints(self):
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/alerts").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        health.fail("waha", "no route")
+        d = c.get(f"/api/alerts?profile_id={self.pid}").get_json()
+        self.assertEqual([a["id"] for a in d["alerts"]], ["rec:waha"])
+        self.assertEqual(c.get("/api/alerts?profile_id=999").status_code, 400)
+        r = c.post("/api/alerts/retry", json={"profile_id": self.pid}, headers={"X-CSRF": csrf}).get_json()
+        self.assertIn("prices", r["tried"])
+        self.assertEqual(c.post("/api/alerts/retry", json={}).status_code, 403)
+
+    def test_waha_failures_are_recorded_by_the_sender(self):
+        db.set_setting("waha_url", "http://127.0.0.1:9")                  # nothing listens here
+        waha.add_recipient("923001234567", "Me")
+        with self.assertRaises(waha.WahaError):
+            waha.send_text("hello")
+        self.assertIn("rec:waha", self.ids())
+
+
+@unittest.skipUnless(agents.get("pybroker").available()[0], "PyBroker is not installed on this Python")
+class TestAgentWatch(Base):
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Watch", 1_000_000)
+        for sym in ("DEM01", "DEM02", "DEM03"):
+            trading.place_order(self.pid, sym, "BUY", 10, "MANUAL", "")
+        self.calls = []
+        self.verdicts = {}
+        outer = self
+
+        class Fake(agents.base.Agent):
+            id, name, description, strategies, limits = "pybroker", "Test agent", "", [{"id": "auto", "label": "Auto", "about": ""}], ""
+
+            def evaluate(self, symbol, strategy="auto", stop_loss_pct=5.0, force=False, **kw):
+                outer.calls.append(symbol)
+                v = outer.verdicts.get(symbol, "HOLD")
+                if v == "ERR":
+                    raise agents.AgentError("Not enough history")
+                return {"agent": "pybroker", "symbol": symbol, "verdict": v, "meaning": "m", "score": 60.0, "rating": "Good",
+                        "strategy": "auto", "strategy_label": "Rule", "reasons": ["r1", "r2"], "asof": util.iso()}
+        orig = agents.REGISTRY["pybroker"]
+        agents.REGISTRY["pybroker"] = Fake()
+        self.addCleanup(agents.REGISTRY.__setitem__, "pybroker", orig)
+
+    def review(self):
+        from psx_app.agents import watch
+        watch._review(self.pid, False)
+        return watch
+
+    def test_off_by_default_and_nothing_is_watched(self):
+        from psx_app.agents import watch
+        self.assertEqual(watch.get_config(self.pid)["mode"], "off")
+        self.assertEqual(watch.scope(self.pid), [])
+        with self.assertRaises(ValueError):
+            watch.start(self.pid)
+
+    def test_whole_portfolio_covers_every_holding_including_later_buys(self):
+        from psx_app.agents import watch
+        watch.set_config(self.pid, {"mode": "portfolio"})
+        self.assertEqual(watch.scope(self.pid), ["DEM01", "DEM02", "DEM03"])
+        trading.place_order(self.pid, "DEM04", "BUY", 10, "MANUAL", "")
+        self.assertIn("DEM04", watch.scope(self.pid))
+
+    def test_selected_stocks_only_and_only_while_held(self):
+        from psx_app.agents import watch
+        watch.set_config(self.pid, {"mode": "selected", "symbols": ["dem02", "DEM05"]})
+        self.assertEqual(watch.scope(self.pid), ["DEM02"])                 # DEM05 is chosen but not held
+        self.review()
+        self.assertEqual(self.calls, ["DEM02"])
+
+    def test_choosing_selected_without_a_stock_is_refused(self):
+        from psx_app.agents import watch
+        for bad in ({"mode": "selected"}, {"mode": "everything"}, {"mode": "portfolio", "agent": "nope"}, {"mode": "portfolio", "stop_loss_pct": 99},
+                    {"mode": "selected", "symbols": ["../x"]}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                watch.set_config(self.pid, bad)
+        self.assertEqual(watch.get_config(self.pid)["mode"], "off")        # nothing half-saved
+
+    def test_a_concern_is_logged_once_and_a_failure_does_not_stop_the_rest(self):
+        from psx_app.agents import watch
+        watch.set_config(self.pid, {"mode": "portfolio"})
+        self.verdicts = {"DEM01": "SELL", "DEM02": "ERR", "DEM03": "BUY"}
+        self.review()
+        items = watch.results(self.pid)["items"]
+        self.assertEqual((items["DEM01"]["stance"], items["DEM02"]["stance"], items["DEM03"]["stance"]), ("concern", "unknown", "supports"))
+        self.assertEqual(items["DEM02"]["error"], "Not enough history")
+        flagged = [e for e in db.rows("SELECT message FROM events WHERE profile_id=?", (self.pid,)) if "needs your attention" in e["message"]]
+        self.assertEqual(len(flagged), 1)
+        self.review()                                                       # same answer again: no second warning
+        flagged = [e for e in db.rows("SELECT message FROM events WHERE profile_id=?", (self.pid,)) if "needs your attention" in e["message"]]
+        self.assertEqual(len(flagged), 1)
+        ids = {a["id"] for a in health.alerts(self.pid)}
+        self.assertIn("agent_errors", ids)
+
+    def test_the_agent_never_trades(self):
+        from psx_app.agents import watch
+        watch.set_config(self.pid, {"mode": "portfolio"})
+        before = trading.portfolio(self.pid)["holdings"]
+        self.verdicts = {"DEM01": "SELL", "DEM02": "SELL", "DEM03": "SELL"}
+        self.review()
+        self.assertEqual([(h["symbol"], h["shares"]) for h in trading.portfolio(self.pid)["holdings"]], [(h["symbol"], h["shares"]) for h in before])
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM trades WHERE profile_id=? AND side='SELL'", (self.pid,))["n"], 0)
+
+    def test_a_missing_agent_raises_an_alert_while_the_watch_is_on(self):
+        from psx_app.agents import watch
+        watch.set_config(self.pid, {"mode": "portfolio"})
+        agents.REGISTRY["pybroker"].available = lambda: (False, "not installed")
+        self.assertIn("agent_missing", {a["id"] for a in health.alerts(self.pid)})
+        watch.set_config(self.pid, {"mode": "off"})
+        self.assertNotIn("agent_missing", {a["id"] for a in health.alerts(self.pid)})
+
+    def test_endpoints_and_the_overview_for_the_page(self):
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        h = {"X-CSRF": csrf}
+        r = c.post(f"/api/agents/watch/{self.pid}", json={"mode": "selected", "symbols": ["DEM01"]}, headers=h)
+        self.assertEqual(r.get_json()["config"]["symbols"], ["DEM01"])
+        self.assertEqual(c.post(f"/api/agents/watch/{self.pid}", json={"mode": "selected", "symbols": []}, headers=h).status_code, 400)
+        self.review()
+        o = c.get(f"/api/agents/watch/{self.pid}").get_json()
+        self.assertEqual(o["scope_count"], 1)
+        rows = {x["symbol"]: x for x in o["holdings"]}
+        self.assertTrue(rows["DEM01"]["watched"] and not rows["DEM02"]["watched"])
+        self.assertEqual(rows["DEM01"]["result"]["stance"], "supports")
+        self.assertIsNone(rows["DEM02"]["result"])
+        self.assertIn(rows["DEM01"]["risk"], ("high", "mid", "low", "unrated"))
+        light = c.get(f"/api/portfolio/{self.pid}").get_json()["agent_watch"]
+        self.assertEqual((light["mode"], light["scope"], list(light["items"])), ("selected", ["DEM01"], ["DEM01"]))
+
+
+class TestSettingsPageStructure(unittest.TestCase):
+    """The settings page is plain HTML plus a script. Catch a renamed id or a lost sub-tab without a browser."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pathlib import Path
+        cls.html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+
+    def test_the_menu_says_autopilot_settings(self):
+        self.assertIn('data-t="auto">Autopilot Settings</button>', self.html)
+        self.assertNotIn("Autopilot &amp; WAHA", self.html)
+
+    def test_every_sub_tab_has_a_pane_and_a_how_to_block(self):
+        import re
+        tabs = re.findall(r'<button data-s="(\w+)"', self.html)
+        self.assertEqual(tabs, ["ap", "buy", "agents", "notify", "risk", "health"])
+        for t in tabs:
+            i = self.html.index(f'id="s-{t}"')
+            nxt = self.html.find('class="spane', i + 10)
+            block = self.html[i: nxt if nxt > 0 else len(self.html)]
+            self.assertIn("How this works", block, t)
+            for part in ("What it does", "How to set it up", "Good to know"):
+                self.assertIn(part, block, f"{t}: {part}")
+
+    def test_every_element_the_script_looks_up_exists(self):
+        import re
+        defined = set(re.findall(r'\bid="([\w-]+)"', self.html)) | set(re.findall(r"\bid=\\?['\"]([\w-]+)", self.html))
+        used = set(re.findall(r"\$\('([\w-]+)'\)", self.html))
+        self.assertEqual(sorted(used - defined), [])
+
+    def test_ids_are_not_defined_twice(self):
+        import re
+        import collections
+        html_part = self.html.split("<script>")[0]
+        dup = [k for k, v in collections.Counter(re.findall(r'\bid="([\w-]+)"', html_part)).items() if v > 1]
+        self.assertEqual(dup, [])
+
+    def test_the_agent_page_offers_both_scopes(self):
+        for v in ('value="off"', 'value="portfolio"', 'value="selected"'):
+            self.assertIn(v, self.html)
+        self.assertIn("My whole portfolio", self.html)
+        self.assertIn("My invested stocks", self.html)
 
 
 if __name__ == "__main__":

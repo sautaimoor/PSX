@@ -2,7 +2,7 @@
 import logging
 import threading
 from apscheduler.schedulers.background import BackgroundScheduler
-from . import db, universe, autopilot, market, config
+from . import db, universe, autopilot, market, config, health
 from .util import iso
 from .util import age_minutes
 
@@ -31,8 +31,10 @@ def _dispatch_cycle(pid):
     def work():
         try:
             autopilot.run_cycle(pid)
-        except Exception:
+            health.ok(f"autopilot:{pid}")
+        except Exception as e:
             log.exception("autopilot cycle failed for profile %s", pid)
+            health.fail(f"autopilot:{pid}", str(e) or type(e).__name__)
         finally:
             with _cycling_lock:
                 _cycling.discard(pid)
@@ -59,6 +61,11 @@ def tick():
             db.set_kv("last_macro_at", iso())
         for pid in autopilot.due_profiles():      # each profile runs in its own thread, so a slow scan only delays itself
             _dispatch_cycle(pid)
+        try:
+            from .agents import watch
+            watch.review_due()
+        except Exception:
+            log.exception("agent watch")
         for pid in autopilot.due_reviews():
             try:
                 autopilot.run_review(pid)

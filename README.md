@@ -102,7 +102,7 @@ index companies** retries the automatic matching. Filter "Held / watched and not
 Last checked on 2026-11-27 from a normal browser: all default URLs return data. The old `/market-watch` page no
 longer exists on PSX, so the app now uses `/screener` for the whole-market list.
 
-## Auto-buy (Autopilot & WAHA Settings > Auto-buy)
+## Auto-buy (Autopilot Settings > Auto-buy)
 Set a spending limit (PKR), the maximum number of stocks, the risk level you accept and a minimum score. Turn it on and
 the autopilot scans every discovered stock each cycle, checks the best 12 candidates on Investing.com, and buys those
 with a fresh STRONG BUY and a high enough score, spread across the stocks and never above the limit or your "max
@@ -132,7 +132,7 @@ existed are rebuilt automatically from the trade history on first start.
 The dashboard's **Mobile API** tab lists every endpoint with examples, creates tokens (view only, or view and trade) and downloads an OpenAPI file. See also MOBILE_API.md. Covers profiles, dashboard, holdings, trades, ledger, stock search, order preview, BUY/SELL orders (trade token, retry-safe with a client_id) and notifications.
 
 ## WhatsApp recipients
-Autopilot & WAHA Settings > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
+Autopilot Settings > Notifications > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
 messages, off = kept in the list but skipped), a **Test** button that messages only that recipient, and **Remove**.
 Add a number (03001234567 or 923001234567) or a group (paste its invite link and press Find group, or pick it from the
 groups your WAHA account is in). Each profile with "WhatsApp each cycle" on sends its own message, so with two such
@@ -159,6 +159,20 @@ days of normal movement for that stock. Two buttons fill the boxes with the 52-w
 reference points (press Save to apply). The picture updates as you edit the numbers. These are reference points from
 past prices, not a forecast.
 
+
+## Autopilot Settings
+
+The menu is split into sub-tabs, each with a "How this works" block (what it does, how to set it up, good to know):
+**Autopilot** (sell limits, check interval, range guide), **Auto-buy**, **Agents**, **Notifications** (WhatsApp through WAHA, and a pointer to the Mobile API page), **Risk & costs**, and **Data health**.
+
+## Portfolio: holdings by risk
+
+Portfolio Monitor groups what you hold into **High risk**, **Mid risk**, **Low risk** and **Not rated yet**, riskiest first, with a bar showing how the invested value splits between them. The tier comes from how much the stock's price swings from day to day (the thresholds are in Autopilot Settings > Risk & costs, default 1.5% and 2.5%), and a low-risk stock must also be in the KSE-30 or PSX Dividend 20. Under each stock you see its daily swing, its share of the whole portfolio, and an "over limit" tag when it is bigger than your Max allocation per stock. A stock with fewer than about 21 days of history is Not rated yet. The tier describes the stock, not the size of the position.
+
+## Data problems alert box
+
+When the app cannot get data it shows an alert box at the top of every page, and the same list under Autopilot Settings > Data health. Each alert says what happened, what it affects and what to do, and **Retry now** tries the failed fetches again. It covers: live prices or the daily market refresh from PSX failing or going stale, Investing.com unreachable or limiting requests (and that auto-buy is paused because of it), PSX daily price files that could not be downloaded, holdings with no live price or no Investing.com page, a failed auto-buy scan or autopilot cycle, a WhatsApp (WAHA) message that was not accepted, and the agent being unavailable or unable to check a stock. A failure is shown until the next fetch of that kind works; a failure that nothing has retried for 24 hours is dropped.
+
 ## Agents (optional extra analysts)
 
 An agent gives an opinion about one stock. It never places an order. Agents are off until you ask for them.
@@ -167,7 +181,8 @@ An agent gives an opinion about one stock. It never places an order. Agents are 
 
 - **Install** (needs Python 3.11 or newer; it is a large download): `bat\install_agents.bat`, or `control.bat` option G. Restart the app afterwards.
 - **Already running on an older Python?** Install Python 3.11 or newer next to it, then run `bat\rebuild_venv.bat` (or `control.bat` option V). It stops the app, moves the old `.venv` aside as `.venv_old`, builds a new one with the newest Python 3.11+ it finds, installs the app packages and PyBroker, and puts the old environment back if anything fails. To force one Python, pass its path (`bat\rebuild_venv.bat "C:\Path\To\python.exe"`) or put the path on the first line of `bat\python.txt`. Python 3.15 was tested with every package this app and PyBroker need.
-- **Try it:** Autopilot & WAHA tab, Agents panel. Pick a stock and press Run agent.
+- **Watch my stocks:** Autopilot Settings > Agents. Choose **My whole portfolio** (every stock you hold now and any you buy later) or **Only stocks I choose** (tick them in the list of everything you hold, each shown with its risk tier), then press **Save & review now**. Each watched stock gets Supports, Neutral or Concern, with the reasons behind a "Why?" link, and the answer also shows in the Agent column of the Portfolio. The agent re-checks about twice a day and when you buy a new stock it is watching. A Concern (the rule would sell) is written to the Timeline and the alert box. It is advice only: the agent never sells or buys.
+- **Try it on any stock:** the same page, "Ask the agent about any stock".
 - **Use it before auto-buy:** Auto-buy panel, "Extra check before buying". A stock is bought only when Investing.com says STRONG BUY and the agent also agrees (BUY, or HOLD, with a score at or above your minimum). If the agent cannot answer, the stock is skipped, never bought.
 
 Limits: the app stores daily closes only, so open/high/low are treated as the close. Past results do not predict the future. The score is a plain formula on the track record, not a forecast. With fewer than 120 stored days the agent refuses to answer.
@@ -181,7 +196,7 @@ PSX and Investing.com often use different codes for the same company (DINT on PS
 - `psx_app/symbol_catalog.json` is the curated list that ships with the app. Add a line per company: `"DINT": {"slug": "din-textile", "ticker": "DNTX", "name": "Din Textile Mills Ltd"}`.
 - `data/symbol_catalog.json` is filled in by the app on this computer: every page you set by hand, and every page confirmed against the company name, with the Investing.com code. It survives a database reset.
 - Order of lookup for a stock: the page already set, then the catalog, then matching by name and price, then a guess from the company name (checked on the first fetch, dropped if the page does not exist or belongs to another company).
-- Autopilot & WAHA > URL Manager > "Investing.com page for each stock" has **Export catalog** and **Import catalog**, so a list can be moved to another computer or edited in bulk.
+- URL Manager > "Investing.com page for each stock" has **Export catalog** and **Import catalog**, so a list can be moved to another computer or edited in bulk.
 - A stock with no Investing.com page at all is remembered for a day: it is logged once, and the auto-buy scan no longer gives it a shortlist place.
 
 ## Stock Detail page

@@ -2,7 +2,7 @@
 import logging
 import threading
 import time
-from . import config, db, psx_source, xmlstore, history, urls, indicators as ind, classify, signals
+from . import config, db, psx_source, xmlstore, history, urls, indicators as ind, classify, signals, health
 from .util import to_p, iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.universe")
@@ -83,6 +83,7 @@ def refresh_universe(force_history=False):
         rows, kmiall_loaded, errors = _fetch_flags()
         if not rows:
             _set_status(running=False, message="PSX unreachable: " + "; ".join(errors)[:300], ok=False)
+            health.fail("psx_discovery", "PSX unreachable: " + "; ".join(errors)[:250])
             db.log_event(0, "alert", "Could not reach PSX to refresh market data", {"children": [{"t": e, "k": "warn"} for e in errors[:3]]})
             raise psx_source.PSXError("No companies discovered: " + "; ".join(errors)[:300])
         now_s, today = iso(), now_pkt().date().isoformat()
@@ -117,6 +118,11 @@ def refresh_universe(force_history=False):
                     errors=errors[:6], kmiall_loaded=bool(kmiall_loaded),
                     message=f"{len(syms)} companies, {hist_fail} with under 30 days of history ({hs['bars_added']} bars added, {hs['adjusted']} corporate-action adjustments)")
         db.set_kv("last_universe_at", iso())
+        health.ok("psx_discovery")
+        if hs["errors"]:
+            health.fail("psx_history", f"{len(hs['errors'])} problem(s), for example: {hs['errors'][0]}")
+        else:
+            health.ok("psx_history")
         db.log_event(0, "system", f"Market data refreshed: {len(syms)} companies",
                      {"children": [{"t": f"{hs['bars_added']} new daily price bars downloaded from PSX", "k": "info"},
                                    {"t": f"{hist_fail} companies still have fewer than 30 days of history", "k": "warn" if hist_fail else "ok"}]
@@ -145,7 +151,9 @@ def refresh_quotes():
     """Cheap refresh: re-read index tables for prices, record provisional bars, recompute local signals."""
     rows, kmiall_loaded, errors = _fetch_flags()
     if not rows:
-        raise psx_source.PSXError("Quote refresh failed: " + "; ".join(errors)[:300])
+        msg = "Quote refresh failed: " + "; ".join(errors)[:300]
+        health.fail("psx_quotes", msg)
+        raise psx_source.PSXError(msg)
     now_s, today = iso(), now_pkt().date().isoformat()
     with db.tx() as c:
         for d in rows.values():
@@ -155,6 +163,7 @@ def refresh_quotes():
             xmlstore.upsert_bar(sym, today, d["price"], d.get("volume"))
         signals.compute_local(sym)
     db.set_kv("last_quotes_at", iso())
+    health.ok("psx_quotes")
     return {"count": len(rows), "errors": errors}
 
 

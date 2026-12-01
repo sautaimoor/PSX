@@ -8,7 +8,7 @@ from . import db, trading, market, scanner, universe, investing
 from .util import pkr, now_pkt, parse_iso, iso
 
 ACTOR = {"user": "you", "profile": "you", "autopilot": "autopilot", "scan": "autopilot", "alert": "system",
-         "whatsapp": "system", "system": "system"}
+         "whatsapp": "system", "system": "system", "agent": "system"}
 TRADE_ACTOR = {"MANUAL": "you", "AUTOPILOT": "autopilot", "GUARDRAIL": "guardrail"}
 
 

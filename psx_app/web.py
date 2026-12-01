@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -253,7 +253,10 @@ def create_app():
     @app.get("/api/portfolio/<int:pid>")
     @api
     def portfolio(pid):
-        return trading.portfolio(pid)
+        from .agents import watch
+        pf = risk.annotate(trading.portfolio(pid), trading.get_profile(pid)["max_alloc_pct"])
+        pf["agent_watch"] = watch.light(pid)
+        return pf
 
     @app.get("/api/trades/<int:pid>")
     @api
@@ -321,6 +324,61 @@ def create_app():
             raise ValueError(str(e))
         db.log_event(0, "user", f"Asked the {r['agent']} agent about {r['symbol']}: {r['verdict']} (score {r['score']:g})")
         return r
+
+    # ---------- agent watch: which of my stocks the agent looks after ----------
+    @app.get("/api/agents/watch/<int:pid>")
+    @api
+    def watch_get(pid):
+        from .agents import watch
+        pf = risk.annotate(trading.portfolio(pid), trading.get_profile(pid)["max_alloc_pct"])
+        return watch.overview(pid, pf["holdings"])
+
+    @app.post("/api/agents/watch/<int:pid>")
+    @api
+    def watch_set(pid):
+        from .agents import watch
+        trading.get_profile(pid)
+        return {"config": watch.set_config(pid, body())}
+
+    @app.post("/api/agents/watch/<int:pid>/run")
+    @api
+    def watch_run(pid):
+        from .agents import watch
+        trading.get_profile(pid)
+        return {"started": watch.start(pid, force=bool(body().get("force")))}
+
+    # ---------- data problems (the alert box) ----------
+    @app.get("/api/alerts")
+    @api
+    def alerts_get():
+        pid = request.args.get("profile_id", type=int)
+        if pid:
+            trading.get_profile(pid)
+        return {"alerts": health.alerts(pid), "checked": iso()}
+
+    @app.post("/api/alerts/retry")
+    @api
+    def alerts_retry():
+        """Try the failed fetches again right now, then return the fresh alert list."""
+        import threading
+        pid = body().get("profile_id")
+        tried = []
+        try:
+            universe.refresh_quotes()
+            tried.append("prices")
+        except Exception as e:
+            tried.append(f"prices failed: {str(e)[:120]}")
+        st = universe.status()
+        if (st.get("ok") is False or health._rec("psx_discovery").get("count")) and not st.get("running"):
+            threading.Thread(target=lambda: _safe(universe.refresh_universe), daemon=True).start()
+            tried.append("market refresh started in the background")
+        if any(a["id"] == "macro" for a in health.alerts(None)):
+            try:
+                universe.refresh_macro()
+                tried.append("indices")
+            except Exception as e:
+                tried.append(f"indices failed: {str(e)[:80]}")
+        return {"alerts": health.alerts(int(pid) if pid else None), "tried": tried, "checked": iso()}
 
     # ---------- range guide (day range, 52-week range) ----------
     @app.get("/api/ranges/<int:pid>")

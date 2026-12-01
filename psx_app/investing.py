@@ -10,7 +10,7 @@ import threading
 import time
 from datetime import timedelta
 from bs4 import BeautifulSoup
-from . import config, db, xmlstore, demo, urls, symbol_catalog
+from . import config, db, xmlstore, demo, urls, symbol_catalog, health
 from .util import iso, now_pkt, parse_iso, safe_symbol
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -76,6 +76,7 @@ def http_get(url):
                 import requests
                 r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=30)
         except Exception as e:
+            health.fail("investing", f"{url}: {e}")
             raise FetchError(f"{url}: {e}")
     if r.status_code == 429:
         _set_blocked(30, "HTTP 429 rate limit")
@@ -90,6 +91,7 @@ def http_get(url):
         _set_blocked(60, "Cloudflare challenge")
         raise Blocked("Cloudflare challenge page")
     db.set_kv("investing_last_ok", iso())
+    health.ok("investing")
     return text
 
 

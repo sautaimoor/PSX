@@ -1,7 +1,7 @@
 """WhatsApp notifications through a self-hosted WAHA server (POST /api/sendText)."""
 import re
 import requests
-from . import db, trading, signals, xmlstore
+from . import db, trading, signals, xmlstore, health
 from .util import iso, now_pkt
 
 
@@ -155,9 +155,12 @@ def _call(method, path, **kw):
     try:
         r = requests.request(method, url, headers=headers, timeout=25, **kw)
     except requests.RequestException as e:
+        health.fail("waha", f"Could not reach WAHA at {s['waha_url']}: {e}")
         raise WahaError(f"Could not reach WAHA at {s['waha_url']}: {e}")
     if r.status_code >= 300:
+        health.fail("waha", f"WAHA returned HTTP {r.status_code}: {r.text[:120]}")
         raise WahaError(f"WAHA returned HTTP {r.status_code}: {r.text[:200]}")
+    health.ok("waha")
     try:
         return r.json()
     except ValueError:
@@ -247,6 +250,7 @@ def send_text(text, only=None):
                 r = requests.post(url, json={"session": s["waha_session"] or "default", "chatId": chat_id, "text": ch},
                                   headers=headers, timeout=20)
             except requests.RequestException as e:
+                health.fail("waha", f"Could not reach WAHA at {s['waha_url']}: {e}")
                 raise WahaError(f"Could not reach WAHA at {s['waha_url']}: {e}")
             if r.status_code >= 300:
                 rec = names.get(chat_id) or {}
@@ -254,7 +258,9 @@ def send_text(text, only=None):
                 errors.append(f"{where}: HTTP {r.status_code} {r.text[:150]}")
                 break
     if errors:
+        health.fail("waha", "WAHA could not deliver to " + "; ".join(errors))
         raise WahaError("WAHA could not deliver to " + "; ".join(errors))
+    health.ok("waha")
     return len(chunks)
 
 

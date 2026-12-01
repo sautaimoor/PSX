@@ -122,6 +122,51 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
 .kt.FUNDING,.kt.DEPOSIT{background:#d1fadf;color:#05603a}.kt.WITHDRAWAL{background:#fee4e2;color:#b42318}.kt.BUY{background:#ebe9fe;color:#5925dc}
 .kt.SELL{background:#d1e9ff;color:#175cd3}.kt.BUY_FEE,.kt.SELL_FEE{background:#fef0c7;color:#b54708}.kt.RESET,.kt.ADJUST{background:#eef1f6;color:#475467}
 .chk-ok{color:#067647;font-weight:600}.chk-bad{color:#b42318;font-weight:600}
+
+/* settings sub-tabs and how-to blocks */
+.stabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.stabs button{border-radius:99px;padding:6px 15px;font-size:13px;color:#475467;background:#fff}
+.stabs button.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.spane{display:none}.spane.on{display:block}
+.howto{background:#f5f9ff;border:1px solid #d6e4ff;border-radius:12px;padding:10px 16px;margin-bottom:14px}
+.howto summary{cursor:pointer;font-weight:650;color:#1849a9}
+.hcols{display:grid;grid-template-columns:1.1fr 1.5fr 1.2fr;gap:18px;margin-top:10px}
+@media(max-width:1000px){.hcols{grid-template-columns:1fr}}
+.hc h4{margin:0 0 5px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#475467}
+.hc p,.hc li{font-size:13px;line-height:1.5;margin:0 0 4px}.hc ol,.hc ul{margin:0;padding-left:18px}
+/* agent choices */
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:10px}
+.choice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;background:#fff}
+.choice:has(input:checked){border-color:var(--blue);background:#f5f9ff}
+.choice b{display:block;font-size:14px}.choice small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+.choice input{margin-top:3px}
+.ag-v.nt{background:#eef1f6;color:#475467}
+tr.agwhy td{white-space:normal;background:#fafbfd;font-size:12px;line-height:1.5}
+/* risk groups */
+.rmix{margin:6px 0 12px}
+.rbar{display:flex;height:12px;border-radius:99px;overflow:hidden;background:#eef1f6}
+.rbar span{display:block;height:100%}
+.rleg{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.rk{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:600;padding:4px 11px;border-radius:99px}
+.rk.high,.rbar .high{background:#fee4e2;color:#b42318}.rk.mid,.rbar .mid{background:#fef0c7;color:#b54708}
+.rk.low,.rbar .low{background:#dcfae6;color:#067647}.rk.unrated,.rbar .unrated{background:#eef1f6;color:#475467}
+.rbar .high{background:#f04438}.rbar .mid{background:#f79009}.rbar .low{background:#12b76a}.rbar .unrated{background:#98a2b3}
+tr.grp td{text-align:left;background:#f9fafb;border-left:4px solid #98a2b3;padding:9px 12px}
+tr.grp.high td{border-left-color:#f04438;background:#fff6f5}tr.grp.mid td{border-left-color:#f79009;background:#fffaf0}
+tr.grp.low td{border-left-color:#12b76a;background:#f4fbf7}
+tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white-space:normal}
+.hsub{font-size:11.5px;color:var(--mut);white-space:normal;margin-top:1px}
+.tag.over{background:#fee4e2;color:#b42318}
+/* alert box */
+.alertbox{border:1px solid #fedf89;background:#fffcf5;border-radius:12px;padding:10px 14px;margin:0 0 14px}
+.alertbox.err{border-color:#fda29b;background:#fffbfa}
+.alertbox .ah{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.alertbox .ah b{font-size:14px}.alertbox .ah .sp{flex:1}
+.al{display:flex;gap:10px;padding:9px 0;border-top:1px solid #f2e4bd}.alertbox.err .al{border-color:#f7d4d0}
+.al:first-of-type{margin-top:8px}
+.al i{flex:none;width:10px;height:10px;border-radius:50%;margin-top:5px;background:#f79009}.al.error i{background:#f04438}
+.al .at{font-weight:650;font-size:13.5px}.al .ad{font-size:12.5px;color:#475467;margin-top:2px;line-height:1.45}
+.al .ad b{color:#344054}.al .ab{flex:none;align-self:center}
 </style></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -129,6 +174,7 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
   <select id="profileSel"></select><a href="/logout" class="small mut">Sign out</a>
 </header>
 <main>
+  <div id="alertBox" class="alertbox" style="display:none" role="alert"></div>
   <div class="cards">
     <div class="card"><div class="l">Total Invested</div><div class="v" id="sInvested">-</div><div class="s" id="sInvestedS"></div></div>
     <div class="card"><div class="l">Available Mock Cash</div><div class="v" id="sCash">-</div><div class="s" id="sCashS"></div></div>
@@ -138,7 +184,7 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
   <div class="sub" id="scoreSub"></div>
   <nav id="tabs">
     <button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
-    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="auto">Autopilot &amp; WAHA Settings</button><button data-t="mob">Mobile API</button><button data-t="url">URL Manager</button>
+    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="auto">Autopilot Settings</button><button data-t="mob">Mobile API</button><button data-t="url">URL Manager</button>
   </nav>
 
   <section class="tab on" id="t-opp">
@@ -184,7 +230,7 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
   </section>
 
   <section class="tab" id="t-port">
-    <h2>Holdings</h2><div class="wrap"><table id="holdTable"></table></div>
+    <h2>Holdings by risk</h2><div id="riskMix"></div><div class="wrap"><table id="holdTable"></table></div>
     <div class="row"><h2 style="margin:0">Trade history</h2>
       <label class="chk"><input type="checkbox" id="allEpochs"> include before last reset</label>
       <select id="srcFilter"><option value="">All sources</option><option>MANUAL</option><option>AUTOPILOT</option><option>GUARDRAIL</option></select>
@@ -225,7 +271,15 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
   </section>
 
   <section class="tab" id="t-auto">
-    <div class="grid2">
+    <div class="stabs" id="autoTabs">
+      <button data-s="ap" class="on">Autopilot</button><button data-s="buy">Auto-buy</button><button data-s="agents">Agents</button><button data-s="notify">Notifications</button><button data-s="risk">Risk &amp; costs</button><button data-s="health">Data health</button>
+    </div>
+    <div class="spane on" id="s-ap">
+      <details class="howto" open><summary>How this works</summary><div class="hcols">
+        <div class="hc"><h4>What it does</h4><p>The autopilot looks at your open positions on a timer and sells by <b>your rules</b>: a maximum profit, a maximum loss, and a STRONG SELL signal. It does not buy anything here; buying is set up in <b>Auto-buy</b>.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Pick your profile in the box at the top of the page.</li><li>Choose how often it should check.</li><li>Set <b>Max profit %</b> and <b>Max loss %</b>. These are the sell limits for every position.</li><li>Set <b>Max allocation per stock %</b>, the most of your portfolio one stock may take.</li><li>Tick <b>Autopilot on</b> and press <b>Save</b>.</li><li>Use the <b>Range guide</b> below to see a stock's day and 52-week range before you choose limits.</li><li>Press <b>Run a cycle now</b> to try it once and read the result on the Timeline.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>The order of authority is guardrails, then autopilot signals, then manual orders.</li><li>Stocks you bought by hand are left alone unless you tick <b>Autopilot may sell my manual buys</b>.</li><li>A paused profile runs nothing automatic. Manual orders still work.</li><li>Everything here uses simulated money.</li></ul></div></div></details>
+      <div class="grid2">
       <div class="panel"><h3>Autopilot &amp; guardrails <span class="mut small" id="apName"></span></h3>
         <div class="form">
           <label class="chk"><input type="checkbox" id="apOn"> Autopilot on</label>
@@ -246,6 +300,14 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
         <div class="small mut" id="apInfo" style="margin-top:8px"></div>
         <div class="small mut" style="margin-top:6px">Order of authority: guardrails &rarr; autopilot signals &rarr; manual. Paused profiles don't run automated actions; manual orders still work. Autopilot only <b>buys</b> on a fresh Investing.com STRONG BUY; locally computed verdicts can only trigger sells.</div>
       </div>
+      </div>
+    </div>
+    <div class="spane" id="s-buy">
+      <details class="howto" open><summary>How this works</summary><div class="hcols">
+        <div class="hc"><h4>What it does</h4><p>The scanner ranks the stocks it has found and buys the best set-ups inside the spending limit you give it. It buys <b>only</b> when Investing.com shows a fresh STRONG BUY, and the ranking favours stocks whose indicators agree.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Enter a <b>Spending limit</b> in PKR: the most the scanner may have invested at once.</li><li>Set <b>Max stocks</b> and the <b>Risk allowed</b> (what Safe, Medium and High mean is explained in Risk &amp; costs).</li><li>Raise <b>Minimum score</b> if you want fewer, stronger picks.</li><li>Optional: choose an <b>Extra check before buying</b>. An agent must agree before the scanner buys. You can set agents up in the Agents tab.</li><li>Tick <b>Auto-buy on</b> (and <b>Auto-sell on</b> if you want the autopilot to sell) and press <b>Save</b>.</li><li>Press <b>Scan &amp; buy now</b> to run it straight away. <b>Hand everything over</b> turns on buying and selling in one click.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>It is a rule-based ranking, not a prediction, and it cannot promise a profit.</li><li>If Investing.com is limiting requests, buying pauses by itself and an alert appears at the top of the page.</li><li>The table under the buttons shows what the last scan looked at and why each stock was or was not bought.</li></ul></div></div></details>
+      <div class="grid2">
       <div class="panel"><h3>Auto-buy: let the app pick stocks <span class="small mut" id="scName"></span></h3>
         <div class="small mut">Set a spending limit. The scanner checks every discovered stock, ranks them, and buys the best set-ups within that limit. <b>Auto-sell</b> lets the autopilot sell on your max profit / max loss rules and on STRONG SELL; with it off the autopilot only alerts you and never sells. <b>Hand everything over</b> turns on both and also lets the autopilot manage positions you bought by hand. It only buys stocks with a fresh Investing.com STRONG BUY. Ranking favours broad moving-average agreement, a healthy RSI, positive MACD and momentum, and room to move. It is a rule-based ranking, not a prediction, and cannot promise profit. Simulated money only.</div>
         <div class="form" style="margin-top:8px">
@@ -262,6 +324,43 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
         <div class="small" id="scInfo" style="margin-top:8px"></div>
         <div class="wrap" style="margin:8px 0 0"><table id="scTable"></table></div>
       </div>
+      </div>
+    </div>
+    <div class="spane" id="s-agents">
+      <details class="howto" open><summary>How this works</summary><div class="hcols">
+        <div class="hc"><h4>What it does</h4><p>An agent is an optional extra analyst. The PyBroker agent tests simple trading rules on a stock's own price history and tells you whether a rule has worked on it. It gives <b>advice only</b> and never places an order.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>If the status says <i>not installed</i>, close the app, run <b>control.bat</b> and choose <b>G</b> (it needs Python 3.11 or newer; <b>V</b> upgrades the environment), then start the app again.</li><li>Choose who the agent should watch: <b>my whole portfolio</b>, or <b>only the stocks I choose</b> from the list of everything you hold.</li><li>Press <b>Save &amp; review now</b>. A review takes a short while for each stock and runs in the background.</li><li>Read the answer next to each stock: <b>Supports</b>, <b>Neutral</b> or <b>Concern</b>. Press <i>Why?</i> to see the reasons.</li><li>Optional: use the same agent as the extra check before buying, in the Auto-buy tab.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>A <b>Concern</b> is shown in the Timeline and in the alert box at the top. Nothing is sold for you.</li><li>The agent re-checks your stocks by itself about twice a day, and again when you buy a new stock it is watching.</li><li>A rule that worked in the past may not work next month. Treat the answer as one opinion among several.</li><li>A stock with too little price history cannot be checked, and the list says so.</li></ul></div></div></details>
+      <div class="panel" id="agentPanel"><h3>Who should the agent watch? <span class="mut small" id="agName"></span></h3>
+        <div id="agStatus" class="small"></div>
+        <div class="choices" id="agModeBox">
+          <label class="choice"><input type="radio" name="agMode" value="off"><span><b>Nobody</b><small>The agent stays off.</small></span></label>
+          <label class="choice"><input type="radio" name="agMode" value="portfolio"><span><b>My whole portfolio</b><small>Every stock I hold now, and any I buy later.</small></span></label>
+          <label class="choice"><input type="radio" name="agMode" value="selected"><span><b>Only stocks I choose</b><small>Tick them in the list of my invested stocks below.</small></span></label>
+        </div>
+        <div class="form" style="margin-top:12px">
+          <label class="f">Agent<select id="agSel"></select></label>
+          <label class="f">Rule to test<select id="agStrat"></select></label>
+          <label class="f">Stop loss % in the test<input type="number" id="agStop" value="5" min="0.5" max="50" step="0.5"></label>
+        </div>
+        <div class="row" style="margin:12px 0 4px"><h3 style="margin:0">My invested stocks</h3><span class="small mut" id="agScope"></span>
+          <span style="flex:1"></span><button class="sm" id="agAll">Tick all</button><button class="sm" id="agNone">Tick none</button></div>
+        <div class="wrap" style="margin:0 0 10px"><table id="agTable"></table></div>
+        <div class="row"><button class="pri" id="btnAgSave">Save</button><button id="btnAgRun" title="Save, then ask the agent about every watched stock now">Save &amp; review now</button><span class="small mut" id="agRunState"></span></div>
+      </div>
+      <div class="panel"><h3>Ask the agent about any stock</h3>
+        <div class="small mut">Try the agent on any stock, held or not, with the agent and rule chosen above. It does not change what is watched.</div>
+        <div class="form" style="margin-top:8px"><label class="f">Stock<input type="text" id="agSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label>
+          <button class="pri" id="btnAg">Run agent</button></div>
+        <div id="agOut" class="small" style="margin-top:8px"></div>
+      </div>
+    </div>
+    <div class="spane" id="s-notify">
+      <details class="howto" open><summary>How this works</summary><div class="hcols">
+        <div class="hc"><h4>What it does</h4><p>Updates reach you in two ways: <b>WhatsApp</b> through WAHA (a small program on your PC that connects to WhatsApp), and the <b>mobile app</b>, which reads the same notifications from this server.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Start WAHA and link your WhatsApp account in WAHA's own page by scanning its QR code.</li><li>Enter the <b>WAHA URL</b>, the <b>session name</b> (usually <i>default</i>) and the <b>API key</b> if you set one. Press <b>Save</b>.</li><li>Under <b>Who receives messages</b>, add a phone number with its country code, or a group by its invite link.</li><li>Press <b>Test all switched-on</b>. Every recipient that is switched on should get a message.</li><li>On the Autopilot tab, tick <b>WhatsApp each cycle</b> to get an update after every check.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>Only recipients that are switched on get messages. Switch one off to pause it.</li><li>A group works only if the WhatsApp account connected to WAHA is a member of it.</li><li>If WAHA stops answering, an alert appears at the top of the page.</li><li>Phone app notifications and the connection addresses are on the Mobile API page.</li></ul></div></div></details>
+      <div class="grid2">
       <div class="panel"><h3>WAHA (WhatsApp)</h3>
         <div class="form">
           <label class="f">WAHA URL<input type="text" id="wUrl" placeholder="http://localhost:3000"></label>
@@ -278,28 +377,24 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
           <button class="pri" id="btnWrAdd">Add number</button>
         </div>
         <div class="form" style="margin-top:6px">
-          <label class="f" style="min-width:300px">Add a group by invite link<input type="text" id="gLink" placeholder="https://chat.whatsapp.com/..."></label>
+          <label class="f" style="grid-column:1/-1">Add a group by invite link<input type="text" id="gLink" placeholder="https://chat.whatsapp.com/..."></label>
           <button class="pri" id="btnGFind">Find group</button><button id="btnGList">Pick from my groups</button>
         </div>
         <div class="small mut" style="margin-top:4px">The WhatsApp account connected to WAHA must be a member of the group. A link alone cannot send messages; the app needs the group's id, which it finds for you.</div>
         <div id="gResult" class="small" style="margin-top:8px"></div>
         <div class="small mut" style="margin-top:8px">Long-term review message every <span id="revDays">180</span> days is sent automatically for profiles with WhatsApp on.</div>
       </div>
-      <div class="panel" id="agentPanel"><h3>Agents <span class="small mut">optional extra analysts</span></h3>
-        <div class="small mut">An agent gives an opinion about one stock and never places an order. Try one here, or pick it as the extra check in the Auto-buy panel.</div>
-        <div id="agStatus" class="small" style="margin-top:6px"></div>
-        <div class="form" style="margin-top:8px">
-          <label class="f">Agent<select id="agSel"></select></label>
-          <label class="f">Stock<input type="text" id="agSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label>
-          <label class="f">Rule to test<select id="agStrat"></select></label>
-          <label class="f">Stop loss % in the test<input type="number" id="agStop" value="5" min="0.5" max="50" step="0.5"></label>
-          <button class="pri" id="btnAg">Run agent</button>
-        </div>
-        <div id="agOut" class="small" style="margin-top:8px"></div>
-      </div>
       <div class="panel"><h3>Mobile app access</h3>
         <div class="small">Tokens, the address your phone app connects to, and every endpoint (profile, dashboard, buy and sell, notifications) are on the <a href="#" onclick="document.querySelector('[data-t=mob]').click();return false">Mobile API</a> page.</div>
       </div>
+      </div>
+    </div>
+    <div class="spane" id="s-risk">
+      <details class="howto" open><summary>How this works</summary><div class="hcols">
+        <div class="hc"><h4>What it does</h4><p>Every stock gets a risk tier from how much its price swings from day to day. The same tiers are used by Auto-buy (<b>Risk allowed</b>) and by the <b>Portfolio</b> page, which groups your holdings into high, mid and low risk.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li><b>Low volatility below</b>: stocks that swing less than this (% a day) and are in the KSE-30 or PSX Dividend 20 count as <b>low risk</b>.</li><li><b>High risk from</b>: stocks that swing this much or more count as <b>high risk</b>. Everything in between is <b>mid risk</b>.</li><li>Set the commission and the re-buy cooldown that the simulation should use, and choose the <b>Universe</b>: index members only, or the whole market watch list.</li><li>Press <b>Save</b>.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>The Portfolio page uses new thresholds at once. Auto-buy picks them up at the next daily market refresh.</li><li>A stock with fewer than about 21 days of price history is shown as <b>Not rated yet</b>.</li><li>The tier describes the stock. How big a position is shows separately, as its share of your portfolio.</li></ul></div></div></details>
+      <div class="grid2">
       <div class="panel"><h3>Risk tiers &amp; trading costs</h3>
         <div class="form">
           <label class="f">Low volatility below (% daily)<input type="number" id="sLow" step="0.1"></label>
@@ -309,9 +404,19 @@ pre.js{background:#101828;color:#e4e7ec;border-radius:8px;padding:10px 12px;font
           <label class="f">Universe<select id="sUni"><option value="indices">Index constituents</option><option value="all">Whole market watch</option></select></label>
           <button class="pri" id="btnSSave">Save</button>
         </div></div>
-      <div class="panel"><h3>Data health</h3><div id="health" class="small"></div></div>
+      </div>
     </div>
-    <div class="panel small">Wrong or missing Investing.com page for a stock? Fix it in the <a href="#" onclick="document.querySelector('[data-t=url]').click();return false">URL Manager</a>.</div>
+    <div class="spane" id="s-health">
+      <details class="howto" open><summary>How this works</summary><div class="hcols">
+        <div class="hc"><h4>What it does</h4><p>This page shows whether the app can reach its data sources: PSX for prices and history, Investing.com for signals, and WAHA for messages. Anything that is not working appears in the alert box at the top of every page.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Read the list of current problems below. Each one says what happened, what it affects and what to do.</li><li>Press <b>Retry now</b> to try the failed fetches again straight away.</li><li>If a stock is missing its Investing.com page, fix it in the <b>URL Manager</b>.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>Most problems clear by themselves; the app retries every minute.</li><li>When Investing.com limits requests, buying pauses but selling continues using signals computed from PSX prices.</li><li>A problem disappears from the list as soon as the next fetch works.</li></ul></div></div></details>
+      <div class="panel"><h3>Current problems</h3><div id="healthAlerts"></div></div>
+      <div class="grid2">
+      <div class="panel"><h3>Data health</h3><div id="health" class="small"></div></div>
+      </div>
+      <div class="panel small">Wrong or missing Investing.com page for a stock? Fix it in the <a href="#" onclick="goTab('url');return false">URL Manager</a>.</div>
+    </div>
   </section>
 
   <section class="tab" id="t-mob">
@@ -481,14 +586,31 @@ $('bmOk').onclick=async()=>{const r=await act(()=>api('/api/orders',{profile_id:
   if(r){$('buyModal').classList.remove('on');toast(`Bought ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio()}};
 
 // ---------- portfolio ----------
-async function loadPortfolio(){
-  if(!S.pid){$('holdTable').innerHTML='';return}
-  await loadScore();const pf=S.pf;
-  $('holdTable').innerHTML=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th><th></th></tr>`+
-   (pf.holdings.map(h=>`<tr><td class="l"><b>${h.symbol}</b>${h.manual_lock?'<span class="tag M" title="Bought manually - autopilot will not sell on signals">manual</span>':'<span class="tag A">auto</span>'}<div class="mut small">${esc(h.name||'')}</div></td>
+const RK={high:['High risk','Large daily price swings: can gain fast and fall fast.'],mid:['Mid risk','Moderate daily price swings.'],
+  low:['Low risk','Small daily swings, and a large, dividend-paying index member.'],unrated:['Not rated yet','Too little price history to measure the swings.']};
+const AGL={supports:['Supports','up'],neutral:['Neutral','nt'],concern:['Concern','dn'],unknown:['Could not check','nt']};
+function agCell(aw,h){if(!aw||aw.mode==='off')return '';const it=(aw.items||{})[h.symbol];
+  if(!(aw.scope||[]).includes(h.symbol))return '<td class="mut small">not watched</td>';
+  if(!it)return '<td class="mut small">not reviewed yet</td>';const l=AGL[it.stance]||AGL.unknown;
+  return `<td class="l"><span class="ag-v ${l[1]}" style="font-size:12px;padding:2px 9px" title="${esc(it.error||it.meaning||'')}">${l[0]}</span></td>`}
+function holdRow(h,aw){const sw=h.vol_pct==null?'swing not measured':`swings ${fmt(h.vol_pct,1)}% a day`;
+  return `<tr><td class="l"><b>${h.symbol}</b>${h.manual_lock?'<span class="tag M" title="Bought manually - autopilot will not sell on signals">manual</span>':'<span class="tag A">auto</span>'}${h.over_limit?'<span class="tag over" title="Bigger than your Max allocation per stock">over limit</span>':''}<div class="mut small">${esc(h.name||'')}</div>
+   <div class="hsub" title="${esc(h.risk_why)}">${sw} &middot; ${fmt(h.weight_pct,1)}% of portfolio</div></td>
    <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
-   <td>${h.rsi==null?'-':fmt(h.rsi,1)}</td><td>${h.ma_buy??0} / ${h.ma_sell??0}</td><td>${verdict(h.verdict,h.signal_source)}</td>
-   <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button></td></tr>`).join('')||'<tr><td colspan=11 class="l mut">No open positions.</td></tr>');
+   <td>${h.rsi==null?'-':fmt(h.rsi,1)}</td><td>${h.ma_buy??0} / ${h.ma_sell??0}</td><td>${verdict(h.verdict,h.signal_source)}</td>${agCell(aw,h)}
+   <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button></td></tr>`}
+function renderHoldings(pf){
+  const aw=pf.agent_watch,mix=pf.risk_mix||{},hs=pf.holdings||[],cols=11+((aw&&aw.mode!=='off')?1:0);
+  const tiers=['high','mid','low','unrated'].filter(t=>mix[t]&&mix[t].count);
+  $('riskMix').innerHTML=hs.length?`<div class="rmix"><div class="rbar">${tiers.map(t=>`<span class="${t}" style="width:${mix[t].pct||(100/tiers.length)}%" title="${RK[t][0]}: ${mix[t].pct}% of holdings"></span>`).join('')}</div>
+    <div class="rleg">${tiers.map(t=>`<span class="rk ${t}">${RK[t][0]} &middot; ${mix[t].count} stock${mix[t].count>1?'s':''} &middot; ${fmt(mix[t].pct,1)}%</span>`).join('')}</div></div>`:'';
+  const head=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th>${cols>11?'<th class="l">Agent</th>':''}<th></th></tr>`;
+  let body='';
+  tiers.forEach(t=>{body+=`<tr class="grp ${t}"><td colspan="${cols}"><b>${RK[t][0]}</b><span class="gd">${mix[t].count} stock${mix[t].count>1?'s':''} &middot; PKR ${fmt(mix[t].value)} &middot; ${fmt(mix[t].pct,1)}% of holdings &middot; ${RK[t][1]}</span></td></tr>`+hs.filter(h=>h.risk===t).map(h=>holdRow(h,aw)).join('')});
+  $('holdTable').innerHTML=head+(body||`<tr><td colspan="${cols}" class="l mut">No open positions.</td></tr>`)}
+async function loadPortfolio(){
+  if(!S.pid){$('holdTable').innerHTML='';$('riskMix').innerHTML='';return}
+  await loadScore();const pf=S.pf;renderHoldings(pf);
   const t=await api(`/api/trades/${S.pid}?all=${$('allEpochs').checked?1:0}`),f=$('srcFilter').value;
   $('tradeTable').innerHTML=`<tr><th class="l">Time (PKT)</th><th class="l">Stock</th><th>Side</th><th>Shares</th><th>Price</th><th>Fee</th><th>Realized P/L</th><th class="l">Source</th><th class="l">Reason</th></tr>`+
    (t.trades.filter(x=>!f||x.source===f).map(x=>`<tr><td class="l">${x.ts.replace('T',' ').slice(0,16)}</td><td class="l"><b>${x.symbol}</b></td><td>${x.side}</td><td>${fmt(x.shares,0)}</td><td>${fmt(x.price)}</td><td>${fmt(x.fee)}</td>
@@ -510,7 +632,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadAgents().then(loadScan);
+  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});renderHealthPane();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
@@ -792,6 +914,77 @@ function agDraw(r){
   $('agAgain').onclick=e=>{e.preventDefault();agRun(true)}}
 $('btnAg').onclick=()=>agRun(false);$('agSym').onkeydown=e=>{if(e.key==='Enter')agRun(false)};
 
+
+// ---------- settings sub-tabs ----------
+function autoSub(t){S.autoSub=t;document.querySelectorAll('#autoTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===t));
+  document.querySelectorAll('.spane').forEach(p=>p.classList.toggle('on',p.id==='s-'+t));
+  if(t==='agents')loadAgentWatch();if(t==='health')renderHealthPane()}
+$('autoTabs').onclick=e=>{const t=e.target.dataset.s;if(t)autoSub(t)};
+window.goTab=t=>{const [main,sub]=String(t).split(':');const b=document.querySelector('#tabs [data-t='+main+']');if(b)b.click();if(sub)autoSub(sub);window.scrollTo({top:0,behavior:'smooth'})};
+
+// ---------- agent watch (which of my stocks the agent looks after) ----------
+S.awSel=new Set();
+const agMode=()=>{const x=document.querySelector('input[name=agMode]:checked');return x?x.value:'off'};
+async function loadAgentWatch(controls=true){
+  if(!S.pid){$('agTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';return}
+  const r=await api('/api/agents/watch/'+S.pid);S.aw=r;
+  if(controls){const c=r.config;S.awSel=new Set(c.symbols||[]);document.querySelectorAll('input[name=agMode]').forEach(x=>x.checked=x.value===c.mode);
+    if(r.agents.some(a=>a.id===c.agent)){$('agSel').value=c.agent;agPick()}
+    if([...$('agStrat').options].some(o=>o.value===c.strategy))$('agStrat').value=c.strategy;$('agStop').value=c.stop_loss_pct;
+    const p=S.profiles.find(x=>x.id==S.pid);$('agName').textContent=p?'- '+p.name:''}
+  drawAgentTable();clearTimeout(S._awT);if(r.state&&r.state.running)S._awT=setTimeout(()=>loadAgentWatch(false),3000)}
+function drawAgentTable(){
+  const r=S.aw;if(!r)return;const mode=agMode(),hs=r.holdings||[];
+  const rows=hs.map(h=>{const on=mode==='portfolio'||(mode==='selected'&&S.awSel.has(h.symbol)),res=h.result;
+    let cell='<span class="mut small">-</span>';
+    if(mode!=='off'&&on){if(!res)cell='<span class="mut small">not reviewed yet</span>';
+      else if(res.error)cell=`<span class="ag-v nt" style="font-size:12px;padding:2px 9px">Could not check</span> <span class="mut small" style="white-space:normal">${esc(res.error)}</span>`;
+      else{const l=AGL[res.stance]||AGL.unknown;cell=`<span class="ag-v ${l[1]}" style="font-size:12px;padding:2px 9px">${l[0]}</span> <span class="mut small">${esc(res.verdict)} &middot; score ${res.score}</span> <a href="#" data-why="${h.symbol}" class="small">Why?</a>`}}
+    const why=res&&!res.error?`<tr class="agwhy" id="why-${h.symbol}" style="display:none"><td colspan="6" class="l"><b>${esc(res.strategy_label)}</b>: ${esc(res.meaning)}.<br>${(res.reasons||[]).map(x=>'&bull; '+esc(x)).join('<br>')}<div class="mut" style="margin-top:4px">${esc((res.asof||'').slice(0,16).replace('T',' '))}</div></td></tr>`:'';
+    return `<tr><td class="l"><input type="checkbox" data-sym="${h.symbol}" ${on?'checked':''} ${mode==='selected'?'':'disabled'}></td>
+      <td class="l"><b>${h.symbol}</b><div class="mut small">${esc(h.name||'')}</div></td><td class="l"><span class="rk ${h.risk}">${esc(h.risk_label)}</span></td><td>${fmt(h.value)}</td><td>${fmt(h.weight_pct,1)}%</td><td class="l">${cell}</td></tr>${why}`}).join('');
+  $('agTable').innerHTML='<tr><th class="l">Watch</th><th class="l">Stock</th><th class="l">Risk</th><th>Value (PKR)</th><th>Share</th><th class="l">What the agent says</th></tr>'+(rows||'<tr><td colspan="6" class="l mut">You do not hold any stock yet. Buy something first, or choose the whole portfolio so the agent picks up what you buy later.</td></tr>');
+  const n=mode==='portfolio'?hs.length:mode==='selected'?hs.filter(h=>S.awSel.has(h.symbol)).length:0;
+  $('agScope').textContent=mode==='off'?'The agent is off.':mode==='portfolio'?`Watching all ${n} stock${n===1?'':'s'} you hold.`:`Watching ${n} of ${hs.length} stock${hs.length===1?'':'s'}.`;
+  const st=r.state||{};$('agRunState').textContent=st.running?`Reviewing... ${st.done||0} of ${st.total||'?'}`:(r.last_review?'Last review '+r.last_review.slice(0,16).replace('T',' '):'')
+  $('agAll').disabled=$('agNone').disabled=mode!=='selected';
+  $('agTable').querySelectorAll('input[data-sym]').forEach(c=>c.onchange=()=>{c.checked?S.awSel.add(c.dataset.sym):S.awSel.delete(c.dataset.sym);drawAgentTable()});
+  $('agTable').querySelectorAll('a[data-why]').forEach(a=>a.onclick=e=>{e.preventDefault();const w=$('why-'+a.dataset.why);w.style.display=w.style.display==='none'?'':'none'})}
+document.querySelectorAll('input[name=agMode]').forEach(x=>x.onchange=drawAgentTable);
+$('agAll').onclick=()=>{(S.aw.holdings||[]).forEach(h=>S.awSel.add(h.symbol));drawAgentTable()};
+$('agNone').onclick=()=>{S.awSel.clear();drawAgentTable()};
+async function agSave(thenRun){if(!S.pid)return;
+  const body={mode:agMode(),agent:$('agSel').value,strategy:$('agStrat').value,stop_loss_pct:+$('agStop').value||5,symbols:[...S.awSel]};
+  const r=await act(()=>api('/api/agents/watch/'+S.pid,body),thenRun?null:'Saved');if(!r)return;
+  if(thenRun&&body.mode!=='off'){const x=await act(()=>api('/api/agents/watch/'+S.pid+'/run',{force:true}));if(x)toast(x.started?'Review started. Results appear in the list as they finish.':'A review is already running.')}
+  else if(thenRun)toast('The agent is off, so there is nothing to review.');
+  await loadAgentWatch();loadAlerts()}
+$('btnAgSave').onclick=()=>agSave(false);$('btnAgRun').onclick=()=>agSave(true);
+
+// ---------- alert box: data problems ----------
+S.alerts=[];S.alertOpen=null;
+const alWhen=t=>t?(t.slice(0,10)===new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'})?t.slice(11,16):t.slice(5,16).replace('T',' ')):'';
+function alertItem(a){return `<div class="al ${a.level}"><i></i><div style="flex:1;min-width:0"><div class="at">${esc(a.title)}${a.since?` <span class="mut small" style="font-weight:400">since ${alWhen(a.since)}</span>`:''}</div>
+  ${a.detail?`<div class="ad">${esc(a.detail)}</div>`:''}<div class="ad"><b>What it affects:</b> ${esc(a.impact)}</div><div class="ad"><b>What to do:</b> ${esc(a.action)}</div></div>
+  ${a.tab?`<button class="sm ab" onclick="goTab('${a.tab}')">Open</button>`:''}</div>`}
+function renderAlerts(list){
+  S.alerts=list||[];const box=$('alertBox');
+  if(!S.alerts.length){box.style.display='none';box.innerHTML='';box.className='alertbox'}
+  else{const err=S.alerts.filter(a=>a.level==='error').length,warn=S.alerts.length-err,open=S.alertOpen===null?true:S.alertOpen;
+    box.style.display='';box.className='alertbox'+(err?' err':'');
+    box.innerHTML=`<div class="ah"><span style="font-size:18px">&#9888;</span><b>${S.alerts.length} data problem${S.alerts.length>1?'s':''}</b>
+      <span class="small mut">${err?err+' need'+(err>1?'':'s')+' attention':''}${err&&warn?', ':''}${warn?warn+' warning'+(warn>1?'s':''):''}</span><span class="sp"></span>
+      <button class="sm" id="alRetry">Retry now</button><button class="sm" id="alToggle">${open?'Hide details':'Show details'}</button></div>
+      ${open?S.alerts.map(alertItem).join(''):`<div class="small" style="margin-top:6px">${S.alerts.map(a=>esc(a.title)).join(' &middot; ')}</div>`}`;
+    $('alToggle').onclick=()=>{S.alertOpen=!open;renderAlerts(S.alerts)};$('alRetry').onclick=alRetry}
+  renderHealthPane()}
+function renderHealthPane(){const el=$('healthAlerts');if(!el)return;
+  el.innerHTML=S.alerts.length?S.alerts.map(alertItem).join('')+'<div style="margin-top:8px"><button class="sm" onclick="alRetry()">Retry now</button></div>':'<div class="chk-ok">Everything the app needs is reachable. No data problems.</div>'}
+async function loadAlerts(){try{const r=await api('/api/alerts'+(S.pid?'?profile_id='+S.pid:''));renderAlerts(r.alerts)}catch(e){}}
+window.alRetry=async()=>{const b=$('alRetry');if(b){b.disabled=true;b.textContent='Trying...'}
+  const r=await act(()=>api('/api/alerts/retry',{profile_id:S.pid||null}));if(b)b.disabled=false;
+  if(r){renderAlerts(r.alerts);toast('Tried again: '+(r.tried||[]).join('; '),r.alerts.length>0&&r.alerts.some(a=>a.level==='error'))}else loadAlerts()};
+
 // ---------- URL manager ----------
 window.goMap=s=>{document.querySelector('[data-t=url]').click();$('mapQ').value=s;$('mapF').value='all';loadMap()};
 async function loadUrls(){
@@ -843,7 +1036,7 @@ async function chips(){try{const s=await api('/api/status');
   $('chipMarket').textContent=s.market_open?'Market open':'Market closed';$('chipMarket').className='chip '+(s.market_open?'ok':'');
   const u=s.universe||{};$('chipData').textContent=u.running?'Discovering…':(s.companies+' companies');$('chipData').className='chip '+(u.running?'warn':s.companies?'ok':'bad');
   $('chipInv').textContent=s.investing_blocked_until?'Investing.com blocked - fallback':'Investing.com ok';$('chipInv').className='chip '+(s.investing_blocked_until?'warn':'');
-  if(s.demo)$('chipData').textContent+=' (DEMO)'}catch(e){}}
+  if(s.demo)$('chipData').textContent+=' (DEMO)'}catch(e){}loadAlerts()}
 (async()=>{await loadProfiles();await loadOpp();chips();
   try{S.settings=(await api('/api/settings')).settings}catch(e){}
   setInterval(()=>{chips();if(!document.hidden){loadOpp();loadScore()}},60000);
