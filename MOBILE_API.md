@@ -41,6 +41,7 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
 | `/profiles/{id}/day-range?owner=` | Per holding: PSX circuit limits for today, the day's low and high, where the price sits, and whether the profit target and loss limit can trigger today |
 | `/profiles/{id}/trades?limit=50` | Newest first: id, ts, symbol, side, shares, price, fee, realized, source (MANUAL / AUTOPILOT / GUARDRAIL / ASAD), reason |
 | `/profiles/{id}/realized?date=2026-12-02` | Profit actually locked in by sales that day (default today, Pakistan time) after every charge: `net_realized`, `before_charges`, `charges_on_sold`, per-sale rows with buy/sell charges, and `charge_items` (what was paid, by kind). Charges follow the PSX Schedule of Charges plus your broker commission and sales tax |
+| `/profiles/{id}/performance?period=week` | One point per period (`day` last 30, `week` last 26, `month` last 24): `invested`, `market_value`, `cash`, `equity` (total value of the money), `capital` (money put in), `growth`, `change`, `realized_profit` and `realized_loss` (profit and loss taken by selling, after charges), `unrealized_*` (still open), `positions` held at the period's close and `sold_stocks`. |
 | `/profiles/{id}/ledger?filter=all\|trades\|fees\|cash&limit=100&before={id}` | Money ledger lines with running balance; `next_before` for the next page |
 | `/notifications?profile_id={id}&after={cursor}&limit=30` | Alert feed (below) |
 
@@ -102,3 +103,5 @@ How the app learns about new alerts:
 - A view-only token gives read access to all profiles; a trade token can also place orders on all profiles. Create one per device
   and revoke lost phones at once. Prefer view-only unless the app needs to trade.
 - Data is simulated money, but holdings and strategy are still private.
+
+**Exporting the list.** The Mobile API tab has an "All endpoints" table with buttons for CSV (opens in Excel), Markdown, JSON, a plain list (`METHOD url` per line), and the OpenAPI file for Postman or Swagger. The same exports are at `/api/mobile/endpoints.csv`, `.md`, `.json` and `.txt` (add `?base=http://192.168.10.4:8501` to choose the address) when you are signed in to the web page.

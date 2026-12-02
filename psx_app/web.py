@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import charges, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import charges, performance, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -292,6 +292,11 @@ def create_app():
     def realized(pid):
         return trading.realized_report(pid, request.args.get("date") or None)
 
+    @app.get("/api/performance/<int:pid>")
+    @api
+    def performance_(pid):
+        return performance.series(pid, request.args.get("period") or "day")
+
     @app.get("/api/trades/<int:pid>")
     @api
     def trades(pid):
@@ -484,6 +489,17 @@ def create_app():
     @api
     def mobile_catalog():
         return {"base_path": mobile.BASE_PATH, "version": mobile.API_VERSION, "endpoints": mobile.CATALOG, "orders_per_minute": mobile.ORDERS_PER_MINUTE}
+
+    @app.get("/api/mobile/endpoints.<fmt>")
+    def mobile_endpoints(fmt):
+        base = (request.args.get("base") or request.host_url).strip()
+        try:
+            if not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", base):
+                raise ValueError("base must look like http://192.168.10.4:8501")
+            text, mime, name = mobile.export_endpoints(fmt, base)
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        return Response(text, mimetype=mime, headers={"Content-Disposition": "{}; filename={}".format("inline" if request.args.get("view") else "attachment", name)})
 
     @app.get("/api/mobile/openapi.json")
     def mobile_openapi():

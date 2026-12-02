@@ -14,7 +14,7 @@ import re
 import secrets
 import time
 from flask import jsonify, request
-from . import charges, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
+from . import charges, performance, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
 from . import indicators as ind
 from .util import iso, pkr, parse_iso, now_pkt, safe_symbol
 
@@ -422,6 +422,18 @@ CATALOG = [
                                "sell_charge_items": [{"label": "Broker commission", "amount": 337.35}], "reason": "Mobile app: My phone"}],
                    "schedule": {"as_of": "December 18, 2024", "url": "https://www.psx.com.pk/psx/themes/psx/uploads/Schedule-of-Charges-Updated-as-on-December-18-2024.pdf"},
                    "note": "Net = what you received after the sell charges minus what the shares cost, buy charges included."}),
+    dict(id="performance", group="Dashboard", method="GET", path="/profiles/{id}/performance", scope="read", title="Performance by day, week or month",
+         desc="One point per period (the last 30 days, 26 weeks or 24 months): how much was invested in stocks, what those stocks were worth, cash, the total value of the money, "
+              "profit and loss taken by selling, and the unrealized profit and loss of what was still held. Balances are the period's last close; realized profit and loss are added up over the period.",
+         params=[_P, {"name": "period", "in": "query", "required": False, "desc": "day, week or month (default day)", "example": "week"}],
+         response={"profile_id": 1, "profile": "Main", "period": "week", "since": "2026-11-02", "as_of": "2026-12-02",
+                   "periods": [{"key": "2026-11-30", "label": "Wk 30 Nov", "start": "2026-11-30", "end": "2026-12-02", "invested": 220000.0, "market_value": 231500.0, "cash": 280000.0,
+                                "equity": 511500.0, "capital": 500000.0, "growth": 11500.0, "growth_pct": 2.3, "change": 4200.0, "unrealized_profit": 12000.0, "unrealized_loss": 500.0,
+                                "unrealized_net": 11500.0, "realized_profit": 3100.0, "realized_loss": 0.0, "realized_net": 3100.0, "bought": 0.0, "sold": 45000.0, "fees": 160.0,
+                                "positions": [{"symbol": "EFERT", "shares": 1000, "invested": 220000.0, "value": 231500.0, "pl": 11500.0, "pl_pct": 5.23}],
+                                "sold_stocks": [{"symbol": "HUBC", "realized": 3100.0}]}],
+                   "now": {"equity": 511500.0, "cash": 280000.0, "invested": 220000.0, "market_value": 231500.0, "growth": 11500.0, "growth_pct": 2.3},
+                   "note": "Rebuilt from your trades and cash ledger using daily closing prices."}),
     dict(id="ledger", group="Dashboard", method="GET", path="/profiles/{id}/ledger", scope="read", title="Money ledger",
          desc="Every cash movement with a running balance. Page backwards with before=next_before.",
          params=[_P, {"name": "filter", "in": "query", "required": False, "desc": "all | trades | fees | cash", "example": "all"},
@@ -566,6 +578,55 @@ def openapi(server_url="http://localhost:8501"):
             "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}}, "paths": paths}
 
 
+EXPORT_FORMATS = {"csv": "text/csv", "md": "text/markdown", "json": "application/json", "txt": "text/plain"}
+
+
+def endpoint_rows(base_url="http://localhost:8501"):
+    """Every endpoint as a flat row, for copying into a spreadsheet, a document or a client project."""
+    root = base_url.rstrip("/") + BASE_PATH
+    rows = []
+    for e in CATALOG:
+        q = [("{}{}".format(p["name"], "" if p["required"] else "?")) for p in e["params"] if p["in"] == "query"]
+        rows.append({
+            "group": e["group"], "id": e["id"], "method": e["method"], "path": e["path"], "url": root + e["path"],
+            "title": e["title"], "token": "trade" if e["scope"] == "trade" else "view only or trade",
+            "query": ",".join(q), "body": ",".join(("{}{}".format(b["name"], "" if b["required"] else "?")) for b in (e.get("body") or [])),
+            "description": e["desc"]})
+    rows.append({"group": "Tools", "id": "openapi", "method": "GET", "path": "/openapi.json", "url": root + "/openapi.json",
+                 "title": "OpenAPI description of every endpoint", "token": "view only or trade", "query": "", "body": "",
+                 "description": "The same list as an OpenAPI 3 file for Postman, Swagger, Insomnia or code generators."})
+    return rows
+
+
+def export_endpoints(fmt="csv", base_url="http://localhost:8501"):
+    """The endpoint list as csv, md, json or txt. Returns (text, mimetype, file_name)."""
+    if fmt not in EXPORT_FORMATS:
+        raise ValueError("format must be csv, md, json or txt")
+    rows = endpoint_rows(base_url)
+    cols = ["group", "method", "path", "url", "title", "token", "query", "body", "description"]
+    if fmt == "json":
+        text = json.dumps({"api_version": API_VERSION, "base_url": base_url.rstrip("/") + BASE_PATH, "endpoints": rows}, indent=1)
+    elif fmt == "txt":
+        text = "\n".join("{} {}".format(r["method"], r["url"]) for r in rows) + "\n"
+    elif fmt == "md":
+        def cell(v):
+            return str(v).replace("|", "\\|").replace("\n", " ")
+        lines = ["| Method | Path | What it does | Token | Query | Body |", "|---|---|---|---|---|---|"]
+        for r in rows:
+            lines.append("| {} | `{}` | {} | {} | {} | {} |".format(r["method"], r["path"], cell(r["title"]), r["token"], cell(r["query"]), cell(r["body"])))
+        text = "# PSX mobile API endpoints\n\nBase URL: `{}`\n\n".format(base_url.rstrip("/") + BASE_PATH) + "\n".join(lines) + "\n"
+    else:
+        import csv
+        import io
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(cols)
+        for r in rows:
+            w.writerow([r[c] for c in cols])
+        text = "\ufeff" + buf.getvalue()                                            # BOM so Excel reads the text correctly
+    return text, EXPORT_FORMATS[fmt], "psx_mobile_api_endpoints." + fmt
+
+
 # ---------------- routes ----------------
 def register(app):
     def deny(msg, code):
@@ -627,6 +688,7 @@ def register(app):
     add("/profiles/<int:pid>/day-range", lambda pid: day_range(pid, request.args.get("owner")), "m_day_range")
     add("/profiles/<int:pid>/trades", lambda pid: {"trades": trades(pid, lim())}, "m_trades")
     add("/profiles/<int:pid>/realized", lambda pid: trading.realized_report(pid, request.args.get("date") or None), "m_realized")
+    add("/profiles/<int:pid>/performance", lambda pid: performance.series(pid, request.args.get("period") or "day"), "m_performance")
     add("/profiles/<int:pid>/ledger", lambda pid: ledger.entries(pid, request.args.get("filter") or "all", lim(100, 500), request.args.get("before") or None), "m_ledger")
     add("/stocks", lambda: stocks(request.args.get("q"), lim(20, 100), off()), "m_stocks")
     add("/stocks/<symbol>", lambda symbol: stock(symbol), "m_stock")

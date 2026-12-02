@@ -1,17 +1,18 @@
 import json
 import os
+import re
 import threading
 import time
 import shutil
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import timedelta, date as _date
 
 _TMP = tempfile.mkdtemp(prefix="psxtest_")
 os.environ.setdefault("PSX_HOME", _TMP)
 os.environ["PSX_DEMO"] = "1"
 
-from psx_app import charges, config, db, util  # noqa: E402
+from psx_app import charges, config, db, util, performance  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
 from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders  # noqa: E402
 from tests import fixtures  # noqa: E402
@@ -4647,6 +4648,213 @@ class TestCharges(Base):
     def test_the_dashboard_shows_the_card_and_the_charge_settings(self):
         html = self.c.get("/").get_data(as_text=True)
         for needle in ("Realized Profit Today", 'id="rtBox"', 'id="sTax"', 'id="sMinSh"', 'id="sOth"', "/api/realized/", "Schedule of Charges"):
+            self.assertIn(needle, html)
+
+
+class TestPerformance(Base):
+    """Daily, weekly and monthly chart data rebuilt from trades, the cash ledger and closing prices."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Perf", 1_000_000)
+        self.sym = "DEM01"
+        self.px = db.row("SELECT price_p FROM companies WHERE symbol=?", (self.sym,))["price_p"]
+        self.today = util.now_pkt().date()
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.c.post("/login", data={"password": "secret123"})
+
+    def day(self, back):                       # a weekday `back` trading days ago
+        d = self.today
+        while back:
+            d -= timedelta(days=1)
+            if d.weekday() < 5:
+                back -= 1
+        return d
+
+    def bars(self, closes):                    # {date: close in rupees}
+        from psx_app import xmlstore
+        xmlstore.save_history(self.sym, [{"d": d.isoformat(), "c": c, "v": 1000, "provisional": False} for d, c in sorted(closes.items())], "test")
+
+    def backdate(self, trade_id, d):
+        ts = d.isoformat() + "T11:00:00+05:00"
+        with db.tx() as c:
+            c.execute("UPDATE trades SET ts=? WHERE id=?", (ts, trade_id))
+            c.execute("UPDATE ledger SET ts=? WHERE trade_id=?", (ts, trade_id))
+
+    def history(self):
+        """Buy 100 two trading days ago at 100, sell 40 yesterday at 110, closes: 100, 105, 110, then today's live price."""
+        d2, d1 = self.day(2), self.day(1)
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=10000 WHERE symbol=?", (self.sym,))
+        b = trading.place_order(self.pid, self.sym, "BUY", 100)
+        self.backdate(b["id"], d2)
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=11000 WHERE symbol=?", (self.sym,))
+        s = trading.place_order(self.pid, self.sym, "SELL", 40)
+        self.backdate(s["id"], d1)
+        self.bars({d2: 100.0, d1: 110.0, self.day(0): 112.0})
+        return b, s
+
+    def test_today_matches_the_scorecard_exactly(self):
+        trading.place_order(self.pid, self.sym, "BUY", 100)
+        sc = trading.portfolio(self.pid)["scorecard"]
+        for per in ("day", "week", "month"):
+            r = performance.series(self.pid, per)
+            last = r["periods"][-1]
+            self.assertAlmostEqual(last["equity"], sc["equity"], places=2, msg=per)
+            self.assertAlmostEqual(last["invested"], sc["total_invested"], places=2)
+            self.assertAlmostEqual(last["cash"], sc["available_cash"], places=2)
+            self.assertAlmostEqual(last["market_value"], sc["market_value"], places=2)
+            self.assertAlmostEqual(last["growth"], sc["overall_pl"], places=2)
+            self.assertAlmostEqual(last["unrealized_net"], sc["net_unrealized"], places=2)
+
+    def test_each_day_shows_what_was_held_and_what_it_was_worth(self):
+        b, s = self.history()
+        r = performance.series(self.pid, "day")
+        by = {p["key"]: p for p in r["periods"]}
+        d2, d1, d0 = self.day(2).isoformat(), self.day(1).isoformat(), self.day(0).isoformat()
+        row = db.row("SELECT * FROM trades WHERE id=?", (b["id"],))
+        cost = 100 * row["price_p"] + row["fee_p"]
+        self.assertAlmostEqual(by[d2]["invested"], util.pkr(cost), places=2)
+        self.assertAlmostEqual(by[d2]["market_value"], 100 * 100.0, places=2)               # closed at 100
+        self.assertEqual(by[d2]["realized_profit"], 0)
+        self.assertEqual([x["symbol"] for x in by[d2]["positions"]], [self.sym])
+        self.assertAlmostEqual(by[d1]["market_value"], 60 * 110.0, places=2)                # 60 left, closed at 110
+        srow = db.row("SELECT * FROM trades WHERE id=?", (s["id"],))
+        self.assertAlmostEqual(by[d1]["realized_profit"], util.pkr(srow["realized_p"]), places=2)
+        self.assertEqual(by[d1]["realized_loss"], 0)
+        self.assertEqual(by[d1]["sold_stocks"][0]["symbol"], self.sym)
+        self.assertAlmostEqual(by[d1]["invested"], util.pkr(cost - int(round(cost * 40 / 100))), places=2)
+        self.assertAlmostEqual(by[d0]["realized_profit"], 0, places=2)                      # nothing sold today
+        self.assertAlmostEqual(by[d0]["equity"], trading.portfolio(self.pid)["scorecard"]["equity"], places=2)
+        for p in r["periods"]:
+            self.assertAlmostEqual(p["equity"], p["cash"] + p["market_value"], places=2)
+            self.assertAlmostEqual(p["growth"], p["equity"] - p["capital"], places=2)
+
+    def test_weeks_and_months_add_up_the_same_profit_and_loss(self):
+        self.history()
+        total = sum(t["realized_p"] for t in db.rows("SELECT * FROM trades WHERE side='SELL'"))
+        for per in ("day", "week", "month"):
+            r = performance.series(self.pid, per)
+            net = sum(p["realized_net"] for p in r["periods"])
+            self.assertAlmostEqual(net, util.pkr(total), places=2, msg=per)
+            self.assertAlmostEqual(sum(p["realized_profit"] for p in r["periods"]) - sum(p["realized_loss"] for p in r["periods"]), net, places=2)
+            self.assertEqual(r["periods"][-1]["end"], self.today.isoformat())
+        wk = performance.series(self.pid, "week")["periods"]
+        self.assertTrue(all(_date.fromisoformat(p["key"]).weekday() == 0 for p in wk))
+        mo = performance.series(self.pid, "month")["periods"]
+        self.assertEqual(mo[-1]["key"], self.today.isoformat()[:7])
+
+    def test_a_losing_sale_is_shown_as_loss_and_a_deposit_moves_the_capital(self):
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=10000 WHERE symbol=?", (self.sym,))
+        b = trading.place_order(self.pid, self.sym, "BUY", 100)
+        self.backdate(b["id"], self.day(2))
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=9000 WHERE symbol=?", (self.sym,))
+        s = trading.place_order(self.pid, self.sym, "SELL", 100)
+        self.backdate(s["id"], self.day(1))
+        ledger.deposit(self.pid, 50_000)
+        self.bars({self.day(2): 100.0, self.day(1): 90.0, self.day(0): 90.0})
+        r = performance.series(self.pid, "day")
+        by = {p["key"]: p for p in r["periods"]}
+        self.assertGreater(by[self.day(1).isoformat()]["realized_loss"], 1000)
+        self.assertEqual(by[self.day(1).isoformat()]["realized_profit"], 0)
+        self.assertEqual(by[self.day(1).isoformat()]["invested"], 0)                       # everything sold
+        self.assertAlmostEqual(by[self.day(2).isoformat()]["capital"], 1_000_000, places=2)   # the deposit came later
+        self.assertAlmostEqual(by[self.day(0).isoformat()]["capital"], 1_050_000, places=2)
+        self.assertAlmostEqual(by[self.day(0).isoformat()]["growth"], trading.portfolio(self.pid)["scorecard"]["overall_pl"], places=2)
+
+    def test_a_reset_starts_the_chart_again(self):
+        trading.place_order(self.pid, self.sym, "BUY", 10)
+        trading.reset_profile(self.pid)
+        r = performance.series(self.pid, "day")
+        self.assertEqual(r["periods"][-1]["invested"], 0)
+        self.assertAlmostEqual(r["periods"][-1]["equity"], 1_000_000, places=2)
+        self.assertEqual(sum(p["realized_net"] for p in r["periods"]), 0)
+
+    def test_api_on_web_and_mobile_and_the_page(self):
+        self.history()
+        want = performance.series(self.pid, "week")
+        self.assertEqual(self.c.get(f"/api/performance/{self.pid}?period=week").get_json(), want)
+        self.assertEqual(self.c.get(f"/api/performance/{self.pid}?period=year").status_code, 400)
+        tok = {"Authorization": "Bearer " + mobile.create_token("View")["token"]}
+        r = self.c.get(f"/api/m/v1/profiles/{self.pid}/performance?period=month", headers=tok)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["period"], "month")
+        self.assertEqual(self.c.get(f"/api/m/v1/profiles/{self.pid}/performance").status_code, 401)
+        self.assertEqual(self.c.get(f"/api/m/v1/profiles/{self.pid}/performance", headers=tok).get_json()["period"], "day")
+        html = self.c.get("/").get_data(as_text=True)
+        for needle in ('data-t="perf"', 'id="pfChart"', 'id="pfSeg"', "/api/performance/", 'data-p="week"', 'data-p="month"'):
+            self.assertIn(needle, html)
+
+
+class TestMobileEndpointExport(Base):
+    """The Mobile API page can export the whole endpoint list as CSV, Markdown, JSON or a plain list."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.c.post("/login", data={"password": "secret123"})
+
+    def test_rows_cover_every_catalog_endpoint_and_the_openapi_file(self):
+        rows = mobile.endpoint_rows("http://192.168.10.4:8501/")
+        self.assertEqual(len(rows), len(mobile.CATALOG) + 1)
+        self.assertEqual({r["id"] for r in rows}, {e["id"] for e in mobile.CATALOG} | {"openapi"})
+        one = next(r for r in rows if r["id"] == "performance")
+        self.assertEqual(one["url"], "http://192.168.10.4:8501/api/m/v1/profiles/{id}/performance")
+        self.assertEqual(one["query"], "period?")
+        self.assertEqual(next(r for r in rows if r["id"] == "order")["token"], "trade")
+        self.assertIn("client_id", next(r for r in rows if r["id"] == "order")["body"])
+
+    def test_every_route_that_is_really_registered_is_in_the_list(self):
+        listed = {(r["method"], re.sub(r"\{[a-z_]+\}", "<>", r["path"])) for r in mobile.endpoint_rows()}
+        real = set()
+        for rule in self.app.url_map.iter_rules():
+            if rule.rule.startswith(mobile.BASE_PATH):
+                for m in rule.methods - {"HEAD", "OPTIONS"}:
+                    real.add((m, re.sub(r"<[^>]+>", "<>", rule.rule[len(mobile.BASE_PATH):])))
+        self.assertEqual(real - listed, set(), "an endpoint exists that the exported list does not show")
+        self.assertEqual(listed - real, set(), "the list shows an endpoint that does not exist")
+
+    def test_downloads_in_each_format(self):
+        base = "http://192.168.10.4:8501"
+        csv_r = self.c.get("/api/mobile/endpoints.csv?base=" + base)
+        self.assertEqual(csv_r.status_code, 200)
+        self.assertIn("attachment", csv_r.headers["Content-Disposition"])
+        self.assertIn("psx_mobile_api_endpoints.csv", csv_r.headers["Content-Disposition"])
+        text = csv_r.get_data(as_text=True)
+        self.assertTrue(text.startswith("\ufeff"))
+        import csv as _csv, io as _io
+        recs = list(_csv.DictReader(_io.StringIO(text.lstrip("\ufeff"))))
+        self.assertEqual(len(recs), len(mobile.CATALOG) + 1)
+        self.assertTrue(all(r["url"].startswith(base + "/api/m/v1/") for r in recs))
+        self.assertEqual(recs[0]["method"], "GET")
+        md = self.c.get("/api/mobile/endpoints.md?base=" + base).get_data(as_text=True)
+        self.assertIn("| Method | Path |", md)
+        self.assertIn("`/profiles/{id}/performance`", md)
+        js = self.c.get("/api/mobile/endpoints.json?base=" + base).get_json()
+        self.assertEqual(len(js["endpoints"]), len(mobile.CATALOG) + 1)
+        self.assertEqual(js["base_url"], base + "/api/m/v1")
+        txt = self.c.get("/api/mobile/endpoints.txt?base=" + base).get_data(as_text=True).strip().split("\n")
+        self.assertEqual(len(txt), len(mobile.CATALOG) + 1)
+        self.assertIn("POST " + base + "/api/m/v1/profiles/{id}/orders", txt)
+        self.assertIn("inline", self.c.get("/api/mobile/endpoints.txt?view=1").headers["Content-Disposition"])
+
+    def test_bad_format_and_bad_base_are_refused_and_it_needs_a_login(self):
+        self.assertEqual(self.c.get("/api/mobile/endpoints.xml").status_code, 400)
+        self.assertEqual(self.c.get("/api/mobile/endpoints.csv?base=javascript:alert(1)").status_code, 400)
+        self.assertEqual(self.c.get("/api/mobile/endpoints.csv?base=http://a b").status_code, 400)
+        anon = self.app.test_client()
+        self.assertNotEqual(anon.get("/api/mobile/endpoints.csv").status_code, 200)
+
+    def test_the_page_has_the_list_and_the_buttons(self):
+        html = self.c.get("/").get_data(as_text=True)
+        for needle in ("All endpoints", 'id="mbAll"', 'id="mbExCsv"', 'id="mbExMd"', 'id="mbExJson"', 'id="mbExTxt"', 'id="mbExCopy"', "/api/mobile/endpoints."):
             self.assertIn(needle, html)
 
 

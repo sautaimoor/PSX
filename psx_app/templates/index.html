@@ -12,12 +12,13 @@ body.wide main{max-width:none;padding-left:24px;padding-right:24px}
 select,input,button,textarea{font:inherit}
 select,input[type=text],input[type=number],input[type=password],input[type=url]{padding:7px 9px;border:1px solid #cdd3de;border-radius:7px;background:#fff}
 button{padding:7px 12px;border:1px solid #cdd3de;border-radius:7px;background:#fff;cursor:pointer}
+a.btn{display:inline-block;padding:7px 12px;border:1px solid #cdd3de;border-radius:7px;background:#fff;color:inherit;text-decoration:none;font-size:13px}a.btn:hover{background:#f3f6fb}
 button.pri{background:var(--blue);border-color:var(--blue);color:#fff}button.dng{color:var(--red);border-color:#f1b8b2}
 button.sm{padding:3px 8px;font-size:12px}button:disabled{opacity:.5;cursor:default}
 .chip{font-size:12px;padding:3px 9px;border-radius:99px;background:#eef1f6;color:var(--mut)}
 .chip.ok{background:#dcfae6;color:var(--green)}.chip.warn{background:#fef0c7;color:var(--amb)}.chip.bad{background:#fee4e2;color:var(--red)}
 .cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:6px}@media(max-width:1000px){.cards{grid-template-columns:repeat(2,1fr)}}
-.rtbox{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 14px}.rtbox h4{margin:10px 0 4px;font-size:13px}.rtbox table{width:100%}.rtcard{cursor:pointer}.rtcard:hover{border-color:#98a2b3}
+.rtbox{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 14px}.rtbox h4{margin:10px 0 4px;font-size:13px}.rtbox table{width:100%}.rtcard{cursor:pointer}.pflegend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut);margin:8px 0 2px}.pflegend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}.pflegend i.dash{height:0;border-top:2px dashed #1d2433;border-radius:0;width:16px;vertical-align:3px}.pflegend i.dia{width:9px;height:9px;transform:rotate(45deg);background:#12b76a;border:1px solid #1d2433;border-radius:0}.pfcards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}@media(max-width:900px){.pfcards{grid-template-columns:repeat(2,1fr)}}.pfc{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:9px 11px}.pfc .l{font-size:12px;color:var(--mut)}.pfc .v{font-size:17px;font-weight:600;margin-top:2px}.pfc .s{font-size:11.5px;color:var(--mut);margin-top:2px}.rtcard:hover{border-color:#98a2b3}
 @media(max-width:800px){.cards{grid-template-columns:repeat(2,1fr)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .card .l{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.card .v{font-size:22px;font-weight:650;margin-top:4px}
@@ -203,7 +204,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
   <div class="sub" id="scoreSub"></div>
   <nav id="tabs">
     <button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
-    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="auto">Autopilot Settings</button><button data-t="mob">Mobile API</button><button data-t="url">URL Manager</button>
+    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="perf">Performance Chart</button><button data-t="auto">Autopilot Settings</button><button data-t="mob">Mobile API</button><button data-t="url">URL Manager</button>
   </nav>
 
   <section class="tab on" id="t-opp">
@@ -281,6 +282,14 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     <div class="panel"><h3>My stocks <span class="small mut" id="myNote"></span></h3>
       <div class="wrap" style="margin:0"><table id="myTable"></table></div></div>
     <div id="stkOut"></div>
+  </section>
+
+  <section class="tab" id="t-perf">
+    <div class="panel"><h3>Performance <span class="small mut" id="pfName"></span></h3>
+      <div class="small mut">How much of this profile's money is in stocks and in cash, how much profit and loss you have taken by selling, and what is still open. Pick day, week or month, then click a column for the details of that period.</div>
+      <div class="seg" id="pfSeg" style="max-width:360px"><button data-p="day" class="on">Daily</button><button data-p="week">Weekly</button><button data-p="month">Monthly</button></div>
+      <div id="pfChart"></div><div id="pfDetail"></div>
+    </div>
   </section>
 
   <section class="tab" id="t-ledg">
@@ -514,6 +523,13 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     </div>
     <div class="panel"><h3>Try an endpoint</h3>
       <div class="form"><label class="f" style="min-width:340px">Paste a token to try the read endpoints below<input type="password" id="mbTok" placeholder="psx_..." autocomplete="off"></label><span class="small mut">Kept only on this page, never saved. Orders cannot be sent from here.</span></div></div>
+    <div class="panel"><h3>All endpoints <span class="small mut" id="mbCount"></span></h3>
+      <div class="small mut">The full list in one place. Export it to a spreadsheet, a document or an API tool. The addresses use the one in the box at the top.</div>
+      <div class="form" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+        <a class="btn" id="mbExCsv" href="#">Download CSV (Excel)</a><a class="btn" id="mbExMd" href="#">Download Markdown</a><a class="btn" id="mbExJson" href="#">Download JSON</a><a class="btn" id="mbExTxt" href="#">Download plain list</a><a class="btn" href="/api/mobile/openapi.json">Download OpenAPI (Postman, Swagger)</a>
+        <button id="mbExCopy" style="width:auto;flex:none">Copy list</button></div>
+      <div class="wrap" style="margin:10px 0 0"><table id="mbAll"></table></div>
+    </div>
     <div id="mbEps"></div>
   </section>
 
@@ -576,7 +592,7 @@ const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()};
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()};
 
 // ---------- profiles / scorecard ----------
 async function loadProfiles(){
@@ -586,7 +602,7 @@ async function loadProfiles(){
   S.pid=S.profiles.find(p=>p.id==keep)?keep:(S.profiles[0]?.id||null);sel.value=S.pid||'';
   renderProfiles();await loadScore();
 }
-$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true);if($('t-stk').classList.contains('on'))loadStockLists()};
+$('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true);if($('t-perf').classList.contains('on'))loadPerf();if($('t-stk').classList.contains('on'))loadStockLists()};
 async function loadScore(){
   if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Mock Purchasing</a> and create one (name + starting cash) to see these figures.';return}
   const [pf0,rt]=await Promise.all([api('/api/portfolio/'+S.pid),api('/api/realized/'+S.pid).catch(()=>null)]);const pf=S.pf=pf0,c=pf.scorecard;S.rt=rt;renderRealized();
@@ -906,6 +922,11 @@ function mbDraw(){
   const host=new URL(base,location.href);const priv=/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host.hostname);
   $('mbWarn').innerHTML=host.protocol==='http:'&&!priv?'<span class="neg">Plain http on a public address: the token and your data can be read on the way. Use HTTPS or a VPN away from home.</span>':host.protocol==='http:'?'<span class="mut">Plain http is fine on your home network.</span>':'';
   const groups={};MB.cat.endpoints.forEach(e=>(groups[e.group]=groups[e.group]||[]).push(e));
+  const q64=encodeURIComponent(base);[['Csv','csv'],['Md','md'],['Json','json'],['Txt','txt']].forEach(([k,f])=>{$('mbEx'+k).href='/api/mobile/endpoints.'+f+'?base='+q64});
+  $('mbCount').textContent='('+(MB.cat.endpoints.length+1)+')';
+  $('mbAll').innerHTML='<tr><th class="l">Method</th><th class="l">Address</th><th class="l">What it does</th><th class="l">Token</th><th class="l">Needs</th></tr>'+MB.cat.endpoints.concat([{method:'GET',path:'/openapi.json',title:'OpenAPI description of every endpoint',scope:'read',params:[],id:'openapi'}]).map(e=>{
+    const need=e.params.filter(x=>x.in==='query').map(x=>x.name+(x.required?'':'?')).concat((e.body||[]).map(x=>x.name+(x.required?'':'?')));
+    return `<tr><td class="l"><span class="mth ${e.method}">${e.method}</span></td><td class="l"><code>${esc(MB.cat.base_path+e.path)}</code></td><td class="l">${esc(e.title)}</td><td class="l">${e.scope==='trade'?'trade':'view'}</td><td class="l small mut">${esc(need.join(', '))}</td></tr>`}).join('');
   const tok='$TOKEN';
   const curl=e=>{let path=e.path.replace('{id}','1').replace('{symbol}','EFERT');const q=e.params.filter(x=>x.in==='query'&&x.required).map(x=>x.name+'='+x.example).join('&');
     if(e.method==='GET')return `curl -H "Authorization: Bearer ${tok}" "${base}${path}${q?'?'+q:''}"`;
@@ -917,6 +938,7 @@ function mbDraw(){
     ${e.response?`<div class="small mut">Example response</div><pre class="js">${esc(JSON.stringify(e.response,null,2))}</pre>`:'<div class="small mut">The response is a JSON object; press Try it with a token to see it.</div>'}
     ${e.method==='GET'?`<div class="form"><button class="sm pri" style="width:auto;flex:none" onclick="mbTry('${e.id}',this)">Try it</button><span class="small mut">uses the example values above</span></div><pre class="js" id="try-${e.id}" style="display:none"></pre>`:''}</div></details>`).join('')).join('')}
 $('mbAddr').oninput=()=>{if(MB.cat)mbDraw()};
+$('mbExCopy').onclick=async()=>{try{const t=await (await fetch('/api/mobile/endpoints.txt?base='+encodeURIComponent(mbBase()))).text();await navigator.clipboard.writeText(t);toast('Endpoint list copied')}catch(e){toast('Could not copy. Use Download plain list instead.',true)}};
 $('mbCopyBase').onclick=async()=>{try{await navigator.clipboard.writeText(mbBase());toast('Base URL copied')}catch(e){toast(mbBase())}};
 window.mbTry=async(id,btn)=>{const e=MB.cat.endpoints.find(x=>x.id===id),tok=$('mbTok').value.trim();if(!tok)return toast('Paste a token in "Try an endpoint" first',true);
   let path=e.path.replace('{id}',(S.pid||1)).replace('{symbol}','EFERT');const q=e.params.filter(x=>x.in==='query'&&x.required).map(x=>x.name+'='+encodeURIComponent(x.example)).join('&');
@@ -1094,6 +1116,61 @@ async function loadMine(){
 function loadStockLists(){loadTop();loadMine()}
 $('topKinds').onclick=e=>{const k=e.target.dataset.k;if(k){S.topKind=k;loadTop()}};
 $('btnStk').onclick=()=>loadStock(false);$('btnStkRef').onclick=()=>loadStock(true);$('stkSym').onkeydown=e=>{if(e.key==='Enter')loadStock(false)};
+
+// ---------- performance chart (day / week / month) ----------
+const pfShort=v=>{const a=Math.abs(v);return (v<0?'-':'')+(a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e3?(a/1e3).toFixed(a>=1e5?0:1)+'k':a.toFixed(0))};
+async function loadPerf(){
+  if(!S.pid){$('pfChart').innerHTML='<div class="small mut">Create a profile first.</div>';$('pfDetail').innerHTML='';return}
+  const per=S.perfPeriod||'day';document.querySelectorAll('#pfSeg button').forEach(b=>b.classList.toggle('on',b.dataset.p===per));
+  let r;try{r=await api('/api/performance/'+S.pid+'?period='+per)}catch(e){$('pfChart').innerHTML='<div class="small neg">Could not load the chart</div>';return}
+  S.perf=r;S.perfSel=r.periods.length-1;drawPerf()}
+function drawPerf(){
+  const r=S.perf;if(!r)return;const P=r.periods,n=P.length,pr=S.profiles.find(x=>x.id==S.pid);
+  $('pfName').textContent=pr?'- '+pr.name:'';
+  if(!n){$('pfChart').innerHTML='<div class="small mut">No history yet. It appears after the first trade.</div>';$('pfDetail').innerHTML='';return}
+  const W=900,H1=240,H2=200,L=58,R=10,T=14,B=26,iw=W-L-R,bw=iw/n,bx=i=>L+bw*i+bw/2,cw=Math.max(3,Math.min(46,bw*0.62));
+  const maxA=(Math.max(...P.map(p=>Math.max(p.equity,p.capital,p.invested)))||1)*1.08,ya=v=>T+(H1-T-B)*(1-v/maxA);
+  const step=Math.max(1,Math.ceil(n/12));let a='';
+  for(let k=0;k<=4;k++){const v=maxA*k/4,y=ya(v);a+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="#e4e8ef"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="11" fill="#667085">${pfShort(v)}</text>`}
+  P.forEach((p,i)=>{
+    if(i===S.perfSel)a+=`<rect x="${bx(i)-bw/2}" y="${T}" width="${bw}" height="${H1-T-B}" fill="#eaf1fe"/>`;
+    const yc=ya(p.cash),ys=ya(p.cash+p.market_value);
+    a+=`<rect x="${bx(i)-cw/2}" y="${yc}" width="${cw}" height="${Math.max(0,ya(0)-yc)}" fill="#c3cad6"/><rect x="${bx(i)-cw/2}" y="${ys}" width="${cw}" height="${Math.max(0,yc-ys)}" fill="#1f6feb"/>`;
+    if(i%step===0||i===n-1)a+=`<text x="${bx(i)}" y="${H1-8}" text-anchor="middle" font-size="11" fill="#667085">${esc(p.label)}</text>`});
+  const line=(key,col,dash)=>`<polyline fill="none" stroke="${col}" stroke-width="2" ${dash?'stroke-dasharray="5 4"':''} points="${P.map((p,i)=>bx(i)+','+ya(p[key])).join(' ')}"/>`;
+  a+=line('capital','#1d2433',true)+line('invested','#b54708',false);
+  const svgA=`<svg viewBox="0 0 ${W} ${H1}" width="100%" role="img" aria-label="Where your money is">${a}${P.map((p,i)=>`<rect class="pfhit" data-i="${i}" x="${bx(i)-bw/2}" y="${T}" width="${bw}" height="${H1-T-B}" fill="transparent"><title>${esc(p.label)}: total PKR ${fmt(p.equity)} (stocks ${fmt(p.market_value)}, cash ${fmt(p.cash)}); invested ${fmt(p.invested)}</title></rect>`).join('')}</svg>`;
+  const mx=Math.max(1,...P.map(p=>Math.max(p.realized_profit,p.unrealized_net))),mn=Math.min(0,...P.map(p=>Math.min(-p.realized_loss,p.unrealized_net))),span=(mx-mn)*1.1||1,top=mx+span*0.04;
+  const yb=v=>T+(H2-T-B)*((top-v)/span),y0=yb(0);let b='';
+  for(let k=0;k<=4;k++){const v=top-span*k/4,y=yb(v);b+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="#eef1f6"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="11" fill="#667085">${pfShort(v)}</text>`}
+  b+=`<line x1="${L}" x2="${W-R}" y1="${y0}" y2="${y0}" stroke="#667085"/>`;
+  P.forEach((p,i)=>{
+    if(i===S.perfSel)b+=`<rect x="${bx(i)-bw/2}" y="${T}" width="${bw}" height="${H2-T-B}" fill="#eaf1fe"/>`;
+    const hw=cw/2-1;
+    b+=`<rect x="${bx(i)-cw/2}" y="${yb(p.realized_profit)}" width="${hw}" height="${Math.max(0,y0-yb(p.realized_profit))}" fill="#067647"/><rect x="${bx(i)+1}" y="${y0}" width="${hw}" height="${Math.max(0,yb(-p.realized_loss)-y0)}" fill="#b42318"/>`;
+    b+=`<path d="M${bx(i)} ${yb(p.unrealized_net)-5}l5 5l-5 5l-5 -5z" fill="${p.unrealized_net>=0?'#12b76a':'#f04438'}" stroke="#1d2433" stroke-width="1"/>`;
+    if(i%step===0||i===n-1)b+=`<text x="${bx(i)}" y="${H2-8}" text-anchor="middle" font-size="11" fill="#667085">${esc(p.label)}</text>`});
+  const svgB=`<svg viewBox="0 0 ${W} ${H2}" width="100%" role="img" aria-label="Profit and loss">${b}${P.map((p,i)=>`<rect class="pfhit" data-i="${i}" x="${bx(i)-bw/2}" y="${T}" width="${bw}" height="${H2-T-B}" fill="transparent"><title>${esc(p.label)}: profit taken ${fmt(p.realized_profit)}, loss taken ${fmt(p.realized_loss)}, still open ${fmt(p.unrealized_net)}</title></rect>`).join('')}</svg>`;
+  $('pfChart').innerHTML=`<div class="pflegend"><span><i style="background:#1f6feb"></i>Stocks (market value)</span><span><i style="background:#c3cad6"></i>Cash</span><span><i style="background:#b54708"></i>Invested (what you paid)</span><span><i class="dash"></i>Money put in</span></div>${svgA}
+    <h4 style="margin:12px 0 2px">Profit and loss</h4><div class="pflegend"><span><i style="background:#067647"></i>Profit taken (sold)</span><span><i style="background:#b42318"></i>Loss taken (sold)</span><span><i class="dia"></i>Profit or loss still open</span></div>${svgB}`;
+  document.querySelectorAll('#pfChart .pfhit').forEach(el=>{el.style.cursor='pointer';el.onclick=()=>{S.perfSel=+el.dataset.i;drawPerf()}});
+  const p=P[S.perfSel],w={day:'day',week:'week',month:'month'}[r.period];
+  const card=(l,v,cls,s)=>`<div class="pfc"><div class="l">${l}</div><div class="v ${cls||''}">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`;
+  const money=x=>'PKR '+fmt(x),sg=x=>(x>0?'+':x<0?'-':'')+'PKR '+fmt(Math.abs(x)),cl=x=>x>0?'pos':x<0?'neg':'';
+  $('pfDetail').innerHTML=`<h4 style="margin:12px 0 6px">${esc(p.label)} <span class="small mut">${esc(p.start)}${p.end!==p.start?' to '+esc(p.end):''} (end of the ${w})</span></h4>
+   <div class="pfcards">${card('Total value of your money',money(p.equity),'',`Cash ${fmt(p.cash)} + stocks ${fmt(p.market_value)}`)}
+   ${card('Invested in stocks',money(p.invested),'','What the shares you hold cost, charges included')}
+   ${card('Result since start',sg(p.growth),cl(p.growth),fmt(p.growth_pct)+'% on PKR '+fmt(p.capital)+' put in')}
+   ${card('Change in this '+w,sg(p.change),cl(p.change),'Gain or loss during this '+w)}
+   ${card('Profit taken',sg(p.realized_profit),cl(p.realized_profit),'From shares sold, after charges')}
+   ${card('Loss taken',p.realized_loss?'-PKR '+fmt(p.realized_loss):'PKR 0.00',p.realized_loss?'neg':'','From shares sold, after charges')}
+   ${card('Still open',sg(p.unrealized_net),cl(p.unrealized_net),`Winning ${p.unrealized_profit?'+'+fmt(p.unrealized_profit):'0.00'} / losing ${p.unrealized_loss?'-'+fmt(p.unrealized_loss):'0.00'}`)}
+   ${card('Bought / sold',fmt(p.bought,0)+' / '+fmt(p.sold,0),'','Charges paid PKR '+fmt(p.fees))}</div>
+   <h4 style="margin:12px 0 4px">What was held at the end of this ${w}</h4>
+   ${p.positions.length?`<div class="wrap"><table><tr><th class="l">Stock</th><th>Shares</th><th>Invested</th><th>Worth</th><th>Profit / loss</th><th>%</th></tr>${p.positions.map(x=>`<tr><td class="l"><b>${esc(x.symbol)}</b></td><td>${fmt(x.shares,0)}</td><td>${fmt(x.invested)}</td><td>${fmt(x.value)}</td><td>${pl(x.pl)}</td><td>${pl(x.pl_pct)}%</td></tr>`).join('')}</table></div>`:'<div class="small mut">No stocks held, all of the money was cash.</div>'}
+   ${p.sold_stocks.length?`<h4 style="margin:12px 0 4px">Sold in this ${w}</h4><div>${p.sold_stocks.map(x=>`<span class="pill"><b>${esc(x.symbol)}</b> ${pl(x.realized)}</span>`).join('')}</div>`:''}
+   <div class="small mut" style="margin-top:8px">${esc(r.note)}</div>`}
+$('pfSeg').onclick=e=>{const p=e.target.dataset.p;if(!p)return;S.perfPeriod=p;loadPerf()};
 
 // ---------- Asad: invests with his own budget ----------
 function drawSplit(id,m){
