@@ -44,6 +44,8 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
 | `/profiles/{id}/performance?period=week` | One point per period (`day` last 30, `week` last 26, `month` last 24): `invested`, `market_value`, `cash`, `equity` (total value of the money), `capital` (money put in), `growth`, `change`, `realized_profit` and `realized_loss` (profit and loss taken by selling, after charges), `unrealized_*` (still open), `positions` held at the period's close and `sold_stocks`. |
 | `/profiles/{id}/ledger?filter=all\|trades\|fees\|cash&limit=100&before={id}` | Money ledger lines with running balance; `next_before` for the next page |
 | `/notifications?profile_id={id}&after={cursor}&limit=30` | Alert feed (below) |
+| `/price-alerts` (GET, POST), `/price-alerts/{alert_id}` (DELETE) | Rise or fall alerts for this phone (below) |
+| `/uploads` (GET, POST), `/uploads/{name}` (GET, DELETE) | Media files from this phone, saved in Uploads/<mobile_id>/ (below) |
 
 ## Placing an order
 1. Find the stock with `/stocks?q=`.
@@ -75,7 +77,8 @@ Routine cycles with no trades are not included.
     GET /notifications            first run: returns the latest alerts and a "cursor"
     GET /notifications?after=123  later: only alerts newer than the cursor, oldest first
 
-Each item: `id, ts, profile_id, profile, level (trade | warning), title, body[], trades[]`.
+Each item: `id, ts, profile_id, profile, type, level (trade | warning | price), title, body[], trades[]`.
+`type` is what produced it (`autopilot`, `scan`, `alert`, `priceorder` or `pricealert`). A `pricealert` item also carries `symbol`, `price`, `direction` (`up` or `down`) and `alert_id`.
 Store the returned `cursor` and send it as `after` next time, so each alert is shown once.
 
 How the app learns about new alerts:
@@ -85,6 +88,44 @@ How the app learns about new alerts:
 - **True push** (instant): needs a push service such as Firebase Cloud Messaging with a Firebase project of your own.
   The server would send one push per new alert and the app would then fetch the details. Not built yet.
 - WhatsApp alerts through WAHA keep working in parallel.
+
+## Price alerts (rise or fall)
+A phone can ask to be told when a stock rises or falls. Alerts belong to the token, so each phone sees only its own, and any
+token (even view only) may set them.
+
+    POST   /price-alerts        {"client_id":"pa-0001","symbol":"EFERT","kind":"above","price":185}
+    POST   /price-alerts        {"client_id":"pa-0002","symbol":"EFERT","kind":"fall_pct","pct":5,"repeat":true}
+    GET    /price-alerts?status=active|triggered|cancelled|all
+    DELETE /price-alerts/{alert_id}
+
+`kind` is `above` (price rises to a level), `below` (falls to a level), `rise_pct` or `fall_pct` (moves by pct percent from the
+price when the alert was made). An alert fires once and is finished, unless `repeat` is true: a level alert then fires again only
+after the price has gone back across the level, and a percent alert measures from the price at which it last fired. The server
+checks every active alert after each quote refresh, only against a fresh quote (not older than 20 minutes), and writes a
+`pricealert` item into that phone's `/notifications` feed, so the app learns about it on its next poll. Optional `note` (up to
+120 characters) is shown in the notification. A level that is already passed is refused. At most 50 active alerts per phone.
+A retry with the same `client_id` returns the alert already made (`duplicate: true`). The alert is checked when prices refresh,
+not on every trade tick, so it is as fast as the price refresh plus your polling interval.
+
+## Uploads (pictures, video, audio)
+The server keeps uploaded media in the `Uploads` folder next to the site, one sub-folder per mobile ID:
+`Uploads/<mobile_id>/<date>-<time>_<random>_<name>.<ext>`.
+
+    POST   /uploads             multipart/form-data: file (required), mobile_id, note
+    GET    /uploads             this phone's files, folder, space used, limits
+    GET    /uploads/{name}      download one of this phone's files
+    DELETE /uploads/{name}      delete one of this phone's files
+
+    curl -X POST -H "Authorization: Bearer psx_..." -F "file=@photo.jpg" -F "mobile_id=pixel-8-asad" \
+      http://192.168.10.4:8501/api/m/v1/uploads
+
+`mobile_id` is a name the app picks for the phone (3-64 letters, digits, dot, dash, underscore; also accepted as the
+`X-Mobile-Id` header). The first upload ties it to the token: a later upload with a different ID is refused, and another token
+cannot use the same ID (a new token may take it over once the old one is revoked, for example after reinstalling the app). With
+no ID, `token-<token id>` is used. Accepted: jpg, png, gif, webp, heic, heif, avif, mp4, m4v, mov, 3gp, m4a, aac, webm, mkv, mp3,
+wav, ogg, opus, flac. The start of the file must match its extension. Limits: 25 MB a file, 500 MB and 5,000 files per phone.
+Sending identical bytes again keeps one copy and answers `duplicate: true`. File names are cleaned (no folders or odd
+characters) and a phone can only reach its own files. The Uploads folder is excluded from git.
 
 ## Example
 

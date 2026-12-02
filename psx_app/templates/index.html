@@ -530,6 +530,11 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
         <button id="mbExCopy" style="width:auto;flex:none">Copy list</button></div>
       <div class="wrap" style="margin:10px 0 0"><table id="mbAll"></table></div>
     </div>
+    <div class="panel"><h3>Phone activity: uploads and price alerts</h3>
+      <div class="small mut">Files that phones uploaded are kept on this computer in <code id="upFolder">Uploads</code>, one folder per mobile ID. Price alerts are set by each phone with its token and appear in that phone's notifications.</div>
+      <h4 style="margin:10px 0 4px">Uploaded files</h4><div class="wrap"><table id="upTable"></table></div><div id="upFiles"></div>
+      <h4 style="margin:12px 0 4px">Price alerts set by phones</h4><div class="wrap"><table id="paTable"></table></div>
+    </div>
     <div id="mbEps"></div>
   </section>
 
@@ -916,7 +921,16 @@ window.revokeTok=async id=>{if(!confirm('Revoke this token? The phone using it w
 async function loadMobile(){
   if(!$('mbAddr').value)$('mbAddr').value=location.origin;
   if(!MB.cat)MB.cat=await api('/api/mobile/catalog');
-  loadTokens();mbDraw()}
+  loadTokens();mbDraw();loadPhones()}
+async function loadPhones(){
+  try{const r=await api('/api/uploads');$('upFolder').textContent=r.folder;
+    $('upTable').innerHTML=r.devices.length?'<tr><th class="l">Mobile ID</th><th class="l">Token</th><th>Files</th><th>Size</th><th class="l">Last upload</th><th></th></tr>'+r.devices.map(d=>`<tr><td class="l"><b>${esc(d.mobile_id)}</b></td><td class="l">${esc(d.token||'')}${d.token_revoked?' <span class="mut">(revoked)</span>':''}</td><td>${d.files}</td><td>${d.bytes>=1048576?(d.bytes/1048576).toFixed(1)+' MB':Math.max(1,Math.round(d.bytes/1024))+' KB'}</td><td class="l">${esc((d.last_upload||'never').slice(0,16).replace('T',' '))}</td><td><button class="sm" data-up="${esc(d.mobile_id)}">Show files</button></td></tr>`).join(''):'<tr><td class="mut">No phone has uploaded anything yet.</td></tr>';
+    $('upTable').querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>showUploads(b.dataset.up))}catch(e){}
+  try{const r=await api('/api/price-alerts');
+    $('paTable').innerHTML=r.alerts.length?'<tr><th class="l">Alert</th><th class="l">Rule</th><th>Now</th><th class="l">State</th><th>Fired</th></tr>'+r.alerts.map(a=>`<tr><td class="l"><b>${esc(a.symbol)}</b> #${a.id}</td><td class="l">${esc(a.rule.replace('Tell me when '+a.symbol+' ',''))}${a.repeat?' (repeats)':''}</td><td>${a.current_price==null?'':fmt(a.current_price)}</td><td class="l">${esc(a.status)}${a.waiting_to_rearm?' (waiting to re-arm)':''}</td><td>${a.fires}${a.last_fired?' <span class="small mut">'+esc(a.last_fired.slice(0,16).replace('T',' '))+'</span>':''}</td></tr>`).join(''):'<tr><td class="mut">No price alerts yet.</td></tr>'}catch(e){}}
+async function showUploads(mid){
+  const r=await api('/api/uploads/'+encodeURIComponent(mid));
+  $('upFiles').innerHTML=`<h4 style="margin:10px 0 4px">${esc(mid)} <span class="small mut">${esc(r.folder)}</span></h4>`+(r.files.length?`<div class="wrap"><table><tr><th class="l">File</th><th class="l">Type</th><th>Size</th><th class="l">Uploaded</th><th class="l">Note</th></tr>${r.files.map(f=>`<tr><td class="l"><a href="/api/uploads/${encodeURIComponent(mid)}/${encodeURIComponent(f.name)}" target="_blank" rel="noopener">${esc(f.original_name||f.name)}</a></td><td class="l">${esc(f.type)}</td><td>${(f.size/1024).toFixed(0)} KB</td><td class="l">${esc(f.uploaded.slice(0,16).replace('T',' '))}</td><td class="l">${esc(f.note)}</td></tr>`).join('')}</table></div>`:'<div class="small mut">No files.</div>')}
 function mbDraw(){
   const base=mbBase();$('mbBase').textContent=base;
   const host=new URL(base,location.href);const priv=/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host.hostname);
@@ -929,7 +943,10 @@ function mbDraw(){
     return `<tr><td class="l"><span class="mth ${e.method}">${e.method}</span></td><td class="l"><code>${esc(MB.cat.base_path+e.path)}</code></td><td class="l">${esc(e.title)}</td><td class="l">${e.scope==='trade'?'trade':'view'}</td><td class="l small mut">${esc(need.join(', '))}</td></tr>`}).join('');
   const tok='$TOKEN';
   const curl=e=>{let path=e.path.replace('{id}','1').replace('{symbol}','EFERT');const q=e.params.filter(x=>x.in==='query'&&x.required).map(x=>x.name+'='+x.example).join('&');
+    path=path.replace('{alert_id}','7').replace('{name}','FILE_NAME').replace('{order_id}','3');
     if(e.method==='GET')return `curl -H "Authorization: Bearer ${tok}" "${base}${path}${q?'?'+q:''}"`;
+    if(e.method==='DELETE')return `curl -X DELETE -H "Authorization: Bearer ${tok}" "${base}${path}"`;
+    if(e.content_type==='multipart/form-data')return `curl -X POST -H "Authorization: Bearer ${tok}" \\\n`+e.body.map(x=>x.type==='file'?`  -F "${x.name}=@photo.jpg"`:`  -F "${x.name}=${x.example}"`).join(' \\\n')+` \\\n  "${base}${path}"`;
     const b={};e.body.forEach(x=>b[x.name]=x.example);return `curl -X POST -H "Authorization: Bearer ${tok}" -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(b)}' \\\n  "${base}${path}"`};
   const ptable=(rows,showIn)=>rows&&rows.length?`<table style="width:100%;font-size:12px"><tr><th class="l">Name</th>${showIn?'<th class="l">In</th>':''}<th class="l">Required</th><th class="l">What</th><th class="l">Example</th></tr>${rows.map(x=>`<tr><td class="l"><code>${esc(x.name)}</code></td>${showIn?`<td class="l">${esc(x.in)}</td>`:''}<td class="l">${x.required?'yes':'no'}</td><td class="l">${esc(x.desc)}</td><td class="l"><code>${esc(String(x.example))}</code></td></tr>`).join('')}</table>`:'<div class="small mut">No parameters.</div>';
   $('mbEps').innerHTML=Object.entries(groups).map(([g,list])=>`<h2>${esc(g)}</h2>`+list.map(e=>`<details class="ep" id="ep-${e.id}"><summary><span class="mth ${e.method}">${e.method}</span><code>${esc(e.path)}</code><span>${esc(e.title)}</span>${e.scope==='trade'?'<span class="tag unv">trade token</span>':'<span class="tag con">any token</span>'}</summary>

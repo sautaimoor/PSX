@@ -64,6 +64,11 @@ def tick():
             priceorders.run_checks()
         except Exception:
             log.exception("price orders")
+        try:
+            from . import pricealerts
+            pricealerts.run_checks()
+        except Exception:
+            log.exception("price alerts")
         for pid in autopilot.due_profiles():      # each profile runs in its own thread, so a slow scan only delays itself
             _dispatch_cycle(pid)
         try:

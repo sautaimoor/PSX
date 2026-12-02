@@ -13,3 +13,5 @@ __pycache__/
 *.log
 .deps_ok
 backups/
+# Media uploaded from phones
+Uploads/

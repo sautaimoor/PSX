@@ -54,6 +54,19 @@ CREATE TABLE IF NOT EXISTS price_orders(
   created TEXT, expires TEXT, note TEXT, trade_id INTEGER, filled_at TEXT, source TEXT, reason TEXT, client_id TEXT, epoch INTEGER DEFAULT 1);
 CREATE INDEX IF NOT EXISTS ix_po_p ON price_orders(profile_id, status);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_po_client ON price_orders(profile_id, client_id) WHERE client_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS price_alerts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, token_id INTEGER, client_id TEXT, profile_id INTEGER DEFAULT 0, symbol TEXT NOT NULL, kind TEXT NOT NULL,
+  target_p INTEGER, pct REAL, ref_p INTEGER, repeat INTEGER DEFAULT 0, armed INTEGER DEFAULT 1, status TEXT NOT NULL DEFAULT 'active',
+  note TEXT, created TEXT, fires INTEGER DEFAULT 0, last_fired TEXT, last_price_p INTEGER);
+CREATE INDEX IF NOT EXISTS ix_pa_status ON price_alerts(status, symbol);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_pa_client ON price_alerts(token_id, client_id) WHERE client_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS mobile_devices(
+  mobile_id TEXT PRIMARY KEY, token_id INTEGER UNIQUE, created TEXT, last_upload TEXT);
+CREATE TABLE IF NOT EXISTS mobile_files(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, mobile_id TEXT NOT NULL, name TEXT NOT NULL, original TEXT, size INTEGER, mime TEXT, sha256 TEXT, note TEXT,
+  uploaded TEXT, deleted INTEGER DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_mf_name ON mobile_files(mobile_id, name);
+CREATE INDEX IF NOT EXISTS ix_mf_hash ON mobile_files(mobile_id, sha256);
 CREATE TABLE IF NOT EXISTS api_orders(
   token_id INTEGER NOT NULL, client_id TEXT NOT NULL, profile_id INTEGER, payload TEXT, response TEXT, ts TEXT, PRIMARY KEY(token_id, client_id));
 """

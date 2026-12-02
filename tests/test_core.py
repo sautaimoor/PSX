@@ -2135,7 +2135,7 @@ class TestMobileTrading(Base):
             path = e["path"]
             for k, v in sub.items():
                 path = path.replace(k, v)
-            flask_rule = "/api/m/v1" + e["path"].replace("{id}", "<int:pid>").replace("{symbol}", "<symbol>").replace("{order_id}", "<int:order_id>")
+            flask_rule = "/api/m/v1" + e["path"].replace("{id}", "<int:pid>").replace("{symbol}", "<symbol>").replace("{order_id}", "<int:order_id>").replace("{alert_id}", "<int:alert_id>").replace("{name}", "<name>")
             self.assertIn(flask_rule, rules, e["id"])
             if e["method"] != "GET" or e["response"] is None:
                 continue
@@ -4856,6 +4856,297 @@ class TestMobileEndpointExport(Base):
         html = self.c.get("/").get_data(as_text=True)
         for needle in ("All endpoints", 'id="mbAll"', 'id="mbExCsv"', 'id="mbExMd"', 'id="mbExJson"', 'id="mbExTxt"', 'id="mbExCopy"', "/api/mobile/endpoints."):
             self.assertIn(needle, html)
+
+
+class TestPriceAlertsAndUploads(Base):
+    """Phone price alerts (rise or fall) and per-phone media uploads."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        from psx_app import pricealerts, uploads
+        self.pa, self.up = pricealerts, uploads
+        self.pid = trading.create_profile("Phone", 1_000_000)
+        self.sym = "DEM01"
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.t1 = mobile.create_token("Phone one", "read")
+        self.t2 = mobile.create_token("Phone two", "read")
+        self.px = 10000
+        self.quote(self.px)
+
+    def quote(self, price_p, minutes_old=0):
+        ts = (util.now_pkt() - timedelta(minutes=minutes_old)).isoformat()
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=?, quote_updated=? WHERE symbol=?", (price_p, ts, self.sym))
+
+    def h(self, tok):
+        return {"Authorization": "Bearer " + tok["token"]}
+
+    def make(self, tok, **kw):
+        body = {"client_id": "pa-" + os.urandom(4).hex(), "symbol": self.sym}
+        body.update(kw)
+        return self.c.post("/api/m/v1/price-alerts", json=body, headers=self.h(tok))
+
+    def feed(self, tok, after=0):
+        return self.c.get(f"/api/m/v1/notifications?after={after}", headers=self.h(tok)).get_json()
+
+    # ---- price alerts ----
+    def test_create_and_validate(self):
+        r = self.make(self.t1, kind="above", price=105.5, note="Take profit")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        a = r.get_json()["alert"]
+        self.assertEqual((a["kind"], a["price"], a["status"], a["current_price"], a["note"]), ("above", 105.5, "active", 100.0, "Take profit"))
+        self.assertFalse(r.get_json()["duplicate"])
+        self.assertEqual(self.make(self.t1, kind="below", price=95).status_code, 200)
+        self.assertEqual(self.make(self.t1, kind="rise_pct", pct=5).get_json()["alert"]["reference_price"], 100.0)
+        bad = [dict(kind="above", price=99), dict(kind="below", price=101), dict(kind="above"), dict(kind="above", price="x"), dict(kind="sideways", price=120),
+               dict(kind="rise_pct"), dict(kind="rise_pct", pct=0), dict(kind="rise_pct", pct=500), dict(kind="fall_pct", pct=100),
+               dict(kind="above", price=120, symbol="NOPE1"), dict(kind="above", price=120, symbol="bad symbol!"), dict(kind="above", price=120, profile_id=999),
+               dict(kind="above", price=120, client_id="short")]
+        for b in bad:
+            self.assertEqual(self.make(self.t1, **b).status_code, 400, b)
+        self.assertEqual(self.c.post("/api/m/v1/price-alerts", json={}).status_code, 401)
+
+    def test_a_retry_with_the_same_client_id_makes_no_second_alert(self):
+        r1 = self.make(self.t1, client_id="retry-me-001", kind="above", price=120)
+        r2 = self.make(self.t1, client_id="retry-me-001", kind="above", price=120)
+        self.assertTrue(r2.get_json()["duplicate"])
+        self.assertEqual(r1.get_json()["alert"]["id"], r2.get_json()["alert"]["id"])
+        self.assertEqual(len(self.pa.list_alerts(self.t1["id"], "all")), 1)
+        self.assertFalse(self.make(self.t2, client_id="retry-me-001", kind="above", price=120).get_json()["duplicate"])    # another phone
+
+    def test_limit_per_phone(self):
+        for i in range(self.pa.MAX_ACTIVE_PER_TOKEN):
+            self.assertEqual(self.make(self.t1, kind="above", price=101 + i).status_code, 200)
+        self.assertEqual(self.make(self.t1, kind="above", price=999).status_code, 400)
+        self.assertEqual(self.make(self.t2, kind="above", price=999).status_code, 200)
+
+    def test_rise_fires_once_and_only_the_owner_hears_about_it(self):
+        a = self.make(self.t1, kind="above", price=105, note="Sell some").get_json()["alert"]
+        self.assertEqual(self.pa.run_checks(), 0)                                    # price still 100
+        self.quote(10600)
+        self.assertEqual(self.pa.run_checks(), 1)
+        self.assertEqual(self.pa.run_checks(), 0)                                    # finished, never again
+        self.assertEqual(self.c.get("/api/m/v1/price-alerts", headers=self.h(self.t1)).get_json()["alerts"], [])
+        done = self.c.get("/api/m/v1/price-alerts?status=triggered", headers=self.h(self.t1)).get_json()["alerts"][0]
+        self.assertEqual((done["id"], done["status"], done["fires"], done["last_price"]), (a["id"], "triggered", 1, 106.0))
+        n = [x for x in self.feed(self.t1)["notifications"] if x["type"] == "pricealert"]
+        self.assertEqual(len(n), 1)
+        self.assertEqual((n[0]["symbol"], n[0]["price"], n[0]["direction"], n[0]["alert_id"], n[0]["level"]), (self.sym, 106.0, "up", a["id"], "price"))
+        self.assertIn("rose to PKR 106.00", n[0]["title"])
+        self.assertEqual(n[0]["body"], ["Sell some"])
+        self.assertEqual([x for x in self.feed(self.t2)["notifications"] if x["type"] == "pricealert"], [])
+        cur = self.feed(self.t1)["cursor"]
+        self.assertEqual(self.feed(self.t1, cur)["notifications"], [])               # the cursor means it shows only once
+
+    def test_fall_and_percent_alerts(self):
+        self.make(self.t1, kind="below", price=95)
+        self.make(self.t1, kind="fall_pct", pct=10)
+        self.make(self.t1, kind="rise_pct", pct=8)
+        self.quote(9400)                                                             # -6%: only the level alert
+        self.assertEqual(self.pa.run_checks(), 1)
+        self.quote(8900)                                                             # -11%
+        self.assertEqual(self.pa.run_checks(), 1)
+        self.quote(10800)                                                            # +8% from the original 100
+        self.assertEqual(self.pa.run_checks(), 1)
+        titles = [x["title"] for x in self.feed(self.t1)["notifications"] if x["type"] == "pricealert"]
+        self.assertEqual(len(titles), 3)
+        self.assertTrue(any("fell to PKR 94.00" in t for t in titles))
+        self.assertTrue(any("fell 11.0%" in t for t in titles))
+        self.assertTrue(any("rose 8.0%" in t for t in titles))
+
+    def test_an_old_quote_never_fires_and_a_cancelled_alert_never_fires(self):
+        a = self.make(self.t1, kind="above", price=105).get_json()["alert"]
+        self.quote(11000, minutes_old=self.pa.STALE_QUOTE_MIN + 5)
+        self.assertEqual(self.pa.run_checks(), 0)
+        r = self.c.delete(f"/api/m/v1/price-alerts/{a['id']}", headers=self.h(self.t2))          # not theirs
+        self.assertEqual(r.status_code, 400)
+        r = self.c.delete(f"/api/m/v1/price-alerts/{a['id']}", headers=self.h(self.t1))
+        self.assertEqual(r.get_json()["alert"]["status"], "cancelled")
+        self.quote(11000)
+        self.assertEqual(self.pa.run_checks(), 0)
+        self.assertEqual(self.c.delete(f"/api/m/v1/price-alerts/{a['id']}", headers=self.h(self.t1)).status_code, 200)    # cancelling again is harmless
+
+    def test_repeating_level_alert_waits_for_the_price_to_go_back(self):
+        self.make(self.t1, kind="above", price=105, repeat=True)
+        self.quote(10600)
+        self.assertEqual(self.pa.run_checks(), 1)
+        self.quote(10700)
+        self.assertEqual(self.pa.run_checks(), 0)                                    # still above: no second message
+        a = self.pa.list_alerts(self.t1["id"], "active")[0]
+        self.assertTrue(a["waiting_to_rearm"])
+        self.quote(10300)                                                            # back below the level
+        self.assertEqual(self.pa.run_checks(), 0)
+        self.assertFalse(self.pa.list_alerts(self.t1["id"], "active")[0]["waiting_to_rearm"])
+        self.quote(10550)
+        self.assertEqual(self.pa.run_checks(), 1)
+        self.assertEqual(self.pa.list_alerts(self.t1["id"], "active")[0]["fires"], 2)
+
+    def test_repeating_percent_alert_measures_from_the_last_price(self):
+        self.make(self.t1, kind="rise_pct", pct=5, repeat=True)
+        self.quote(10500)
+        self.assertEqual(self.pa.run_checks(), 1)
+        self.assertEqual(self.pa.list_alerts(self.t1["id"], "active")[0]["reference_price"], 105.0)
+        self.quote(10800)                                                            # only +2.9% from 105
+        self.assertEqual(self.pa.run_checks(), 0)
+        self.quote(11100)                                                            # +5.7% from 105
+        self.assertEqual(self.pa.run_checks(), 1)
+
+    def test_the_scheduler_tick_runs_the_alert_check(self):
+        self.make(self.t1, kind="above", price=105)
+        self.quote(10600)
+        from psx_app import scheduler
+        scheduler.tick()
+        self.assertEqual(len(self.pa.list_alerts(self.t1["id"], "triggered")), 1)
+
+    def test_web_page_lists_all_alerts(self):
+        self.make(self.t1, kind="above", price=105)
+        self.make(self.t2, kind="below", price=95)
+        self.c.post("/login", data={"password": "secret123"})
+        al = self.c.get("/api/price-alerts").get_json()["alerts"]
+        self.assertEqual(len(al), 2)
+
+    # ---- uploads ----
+    JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 200
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 100
+
+    def send(self, tok, data=None, name="IMG_1.jpg", **form):
+        from io import BytesIO
+        fields = dict(form)
+        if data is not None:
+            fields["file"] = (BytesIO(data), name)
+        return self.c.post("/api/m/v1/uploads", data=fields, headers=self.h(tok), content_type="multipart/form-data")
+
+    def test_the_uploads_folder_exists_and_a_file_lands_in_the_mobile_id_folder(self):
+        self.assertTrue(self.up.root().is_dir())
+        self.assertEqual(self.up.root().name, "Uploads")
+        r = self.send(self.t1, self.JPG, "My Photo (1).jpg", mobile_id="pixel-8-asad", note="chart")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        j = r.get_json()
+        self.assertEqual((j["mobile_id"], j["duplicate"], j["file"]["size"], j["file"]["type"], j["file"]["note"]), ("pixel-8-asad", False, len(self.JPG), "image/jpeg", "chart"))
+        self.assertTrue(j["file"]["name"].endswith("_My_Photo_1.jpg"), j["file"]["name"])
+        self.assertEqual(j["file"]["path"], "Uploads/pixel-8-asad/" + j["file"]["name"])
+        disk = self.up.root() / "pixel-8-asad" / j["file"]["name"]
+        self.assertEqual(disk.read_bytes(), self.JPG)
+        self.assertEqual([p.name for p in (self.up.root() / "pixel-8-asad").iterdir()], [j["file"]["name"]])           # no temp files left behind
+
+    def test_no_mobile_id_uses_the_token_id_and_each_phone_has_its_own_folder(self):
+        a = self.send(self.t1, self.JPG).get_json()
+        b = self.send(self.t2, self.PNG, "shot.png").get_json()
+        self.assertEqual(a["mobile_id"], f"token-{self.t1['id']}")
+        self.assertEqual(b["mobile_id"], f"token-{self.t2['id']}")
+        self.assertTrue((self.up.root() / a["mobile_id"] / a["file"]["name"]).is_file())
+        self.assertTrue((self.up.root() / b["mobile_id"] / b["file"]["name"]).is_file())
+        r = self.c.post("/api/m/v1/uploads", data={"file": (__import__("io").BytesIO(self.MP4), "clip.mp4")}, headers={**self.h(self.t1), "X-Mobile-Id": a["mobile_id"]},
+                        content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200, r.get_json())                              # the header works too, and matches
+
+    def test_a_mobile_id_belongs_to_one_token(self):
+        self.assertEqual(self.send(self.t1, self.JPG, mobile_id="my-phone").status_code, 200)
+        r = self.send(self.t1, self.PNG, "b.png", mobile_id="other-name")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("my-phone", r.get_json()["error"])
+        r = self.send(self.t2, self.PNG, "b.png", mobile_id="my-phone")
+        self.assertEqual(r.status_code, 409)
+        mobile.revoke_token(self.t1["id"])                                           # reinstalled app: new token may take the ID over
+        self.assertEqual(self.send(self.t2, self.PNG, "b.png", mobile_id="my-phone").status_code, 200)
+
+    def test_unsafe_ids_names_and_files_are_refused(self):
+        for mid in ("../evil", "a/b", "..", "ab", "x" * 65, ".hidden", "bad id", "a..b.", "ok\\x"):
+            self.assertEqual(self.send(self.t1, self.JPG, mobile_id=mid).status_code, 400, mid)
+        self.assertEqual(self.send(self.t1, b"MZ\x90" + b"\x00" * 50, "run.exe").status_code, 400)
+        self.assertEqual(self.send(self.t1, b"<html>", "page.html").status_code, 400)
+        self.assertEqual(self.send(self.t1, b"just text", "fake.jpg").status_code, 400)           # content does not match
+        self.assertEqual(self.send(self.t1, self.JPG, "noext").status_code, 400)
+        self.assertEqual(self.send(self.t1, b"", "empty.jpg").status_code, 400)
+        self.assertEqual(self.send(self.t1, None).status_code, 400)                              # no file field at all
+        r = self.send(self.t1, self.JPG, "../../../etc/evil.jpg")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("..", r.get_json()["file"]["name"])
+        self.assertTrue((self.up.root() / r.get_json()["mobile_id"] / r.get_json()["file"]["name"]).is_file())
+        self.assertEqual(self.c.post("/api/m/v1/uploads", data={}, content_type="multipart/form-data").status_code, 401)
+        self.assertEqual([p for p in self.up.root().rglob("*") if p.is_file() and p.name.startswith(".incoming")], [])
+
+    def test_size_quota_and_duplicates(self):
+        old = (self.up.MAX_FILE_BYTES, self.up.DEVICE_QUOTA_BYTES)
+        try:
+            self.up.MAX_FILE_BYTES = 300
+            r = self.send(self.t1, self.JPG + b"\x00" * 500)
+            self.assertEqual(r.status_code, 413)
+            self.up.MAX_FILE_BYTES = old[0]
+            self.up.DEVICE_QUOTA_BYTES = 450
+            self.assertEqual(self.send(self.t1, self.JPG).status_code, 200)
+            r = self.send(self.t1, self.PNG + b"\x01" * 300, "b.png")
+            self.assertEqual(r.status_code, 413)
+            d = self.send(self.t1, self.JPG, "again.jpg").get_json()                   # same bytes: kept once, even when the folder is full
+            self.assertTrue(d["duplicate"])
+        finally:
+            self.up.MAX_FILE_BYTES, self.up.DEVICE_QUOTA_BYTES = old
+        self.assertEqual(len(self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()["files"]), 1)
+
+    def test_list_download_delete_are_limited_to_your_own_phone(self):
+        up = self.send(self.t1, self.JPG, mobile_id="phone-a").get_json()["file"]
+        lst = self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()
+        self.assertEqual((lst["mobile_id"], lst["count"], lst["total_bytes"], lst["folder"]), ("phone-a", 1, len(self.JPG), "Uploads/phone-a"))
+        self.assertEqual(lst["files"][0]["name"], up["name"])
+        g = self.c.get("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t1))
+        self.assertEqual((g.status_code, g.data, g.mimetype), (200, self.JPG, "image/jpeg"))
+        self.assertEqual(g.headers["X-Content-Type-Options"], "nosniff")
+        other = self.c.get("/api/m/v1/uploads", headers=self.h(self.t2)).get_json()
+        self.assertEqual((other["count"], other["mobile_id"]), (0, None))
+        self.assertEqual(self.c.get("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t2)).status_code, 404)
+        self.assertEqual(self.c.delete("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t2)).status_code, 404)
+        for bad in ("..%2f..%2fetc%2fpasswd", ".hidden", "nope.jpg"):
+            self.assertEqual(self.c.get("/api/m/v1/uploads/" + bad, headers=self.h(self.t1)).status_code, 404, bad)
+        d = self.c.delete("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t1))
+        self.assertEqual(d.get_json()["deleted"], up["name"])
+        self.assertFalse((self.up.root() / "phone-a" / up["name"]).exists())
+        self.assertEqual(self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()["count"], 0)
+
+    def test_a_file_removed_by_hand_drops_out_of_the_list(self):
+        up = self.send(self.t1, self.JPG, mobile_id="phone-b").get_json()["file"]
+        (self.up.root() / "phone-b" / up["name"]).unlink()
+        self.assertEqual(self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()["count"], 0)
+        self.assertEqual(self.send(self.t1, self.JPG, "again.jpg").get_json()["duplicate"], False)      # the missing copy is not counted as a duplicate
+
+    def test_web_page_can_browse_and_open_the_uploads(self):
+        self.send(self.t1, self.JPG, mobile_id="phone-c", note="n")
+        self.assertNotEqual(self.c.get("/api/uploads").status_code, 200)               # signed out
+        self.c.post("/login", data={"password": "secret123"})
+        dev = self.c.get("/api/uploads").get_json()
+        self.assertEqual(dev["devices"][0]["mobile_id"], "phone-c")
+        self.assertEqual((dev["devices"][0]["files"], dev["devices"][0]["token"]), (1, "Phone one"))
+        files = self.c.get("/api/uploads/phone-c").get_json()["files"]
+        r = self.c.get("/api/uploads/phone-c/" + files[0]["name"])
+        self.assertEqual((r.status_code, r.data), (200, self.JPG))
+        self.assertEqual(self.c.get("/api/uploads/phone-c/nothing.jpg").status_code, 404)
+        self.assertEqual(self.c.get("/api/uploads/..").status_code in (400, 404), True)
+        html = self.c.get("/").get_data(as_text=True)
+        for needle in ("Phone activity", 'id="upTable"', 'id="paTable"', "/api/uploads"):
+            self.assertIn(needle, html)
+
+    def test_documented_in_the_catalog_and_openapi(self):
+        ids = {e["id"] for e in mobile.CATALOG}
+        self.assertTrue({"price_alert_list", "price_alert_create", "price_alert_cancel", "upload_create", "upload_list", "upload_get", "upload_delete"} <= ids)
+        spec = mobile.openapi()
+        up = spec["paths"]["/uploads"]["post"]["requestBody"]["content"]
+        self.assertIn("multipart/form-data", up)
+        self.assertEqual(up["multipart/form-data"]["schema"]["properties"]["file"]["format"], "binary")
+        ex = next(e for e in mobile.CATALOG if e["id"] == "price_alert_create")
+        with db.tx() as c:
+            c.execute("INSERT INTO companies(symbol,name,price_p,change_pct,shariah) VALUES(?,?,?,?,?)", ("EFERT", "Example Co", 18120, 0.5, "Islamic"))
+        r = self.c.post("/api/m/v1/price-alerts", json={b["name"]: b["example"] for b in ex["body"] if b["name"] != "profile_id"}, headers=self.h(self.t1))
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(set(r.get_json()), set(ex["response"]))
+        self.assertEqual(set(r.get_json()["alert"]), set(ex["response"]["alert"]))
+        lst = next(e for e in mobile.CATALOG if e["id"] == "upload_list")
+        j = self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()
+        self.assertEqual(set(j), set(lst["response"]))
+        j = self.send(self.t1, self.JPG).get_json()
+        cr = next(e for e in mobile.CATALOG if e["id"] == "upload_create")
+        self.assertEqual((set(j), set(j["file"])), (set(cr["response"]), set(cr["response"]["file"])))
 
 
 if __name__ == "__main__":

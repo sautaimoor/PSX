@@ -7,9 +7,9 @@ import re
 import secrets
 import time
 from functools import wraps
-from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
+from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import charges, performance, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -500,6 +500,31 @@ def create_app():
         except ValueError as e:
             return jsonify(error=str(e)), 400
         return Response(text, mimetype=mime, headers={"Content-Disposition": "{}; filename={}".format("inline" if request.args.get("view") else "attachment", name)})
+
+    @app.get("/api/uploads")
+    @api
+    def uploads_devices():
+        return uploads.devices()
+
+    @app.get("/api/uploads/<mobile_id>")
+    @api
+    def uploads_files(mobile_id):
+        return uploads.list_files(uploads.check_mobile_id(mobile_id), 200, 0)
+
+    @app.get("/api/uploads/<mobile_id>/<name>")
+    def uploads_file(mobile_id, name):
+        try:
+            p, f = uploads.file_path(uploads.check_mobile_id(mobile_id), name)
+        except uploads.UploadError as e:
+            return jsonify(error=str(e)), e.status
+        r = send_file(p, mimetype=f["mime"], conditional=True, download_name=f["original"] or f["name"])
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        return r
+
+    @app.get("/api/price-alerts")
+    @api
+    def price_alerts_all():
+        return {"alerts": pricealerts.list_alerts(None, request.args.get("status") or "all", 200)}
 
     @app.get("/api/mobile/openapi.json")
     def mobile_openapi():

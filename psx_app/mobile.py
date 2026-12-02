@@ -13,8 +13,9 @@ import json
 import re
 import secrets
 import time
-from flask import jsonify, request
-from . import charges, performance, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
+from flask import jsonify, request, send_file
+from werkzeug.wrappers import Response as _Response
+from . import charges, performance, pricealerts, uploads, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
 from . import indicators as ind
 from .util import iso, pkr, parse_iso, now_pkt, safe_symbol
 
@@ -302,7 +303,7 @@ def trades(pid, limit):
             for t in trading.trade_history(pid, all_epochs=True, limit=limit)]
 
 
-def notifications(pid=None, after=0, limit=30):
+def notifications(pid=None, after=0, limit=30, token_id=None):
     """Feed of things worth a phone alert: autopilot trades, alerts that need a decision, and system problems.
     `cursor` is the highest event id examined - send it back as `after` next time."""
     q, args = "SELECT * FROM events WHERE id>?", [after]
@@ -310,7 +311,7 @@ def notifications(pid=None, after=0, limit=30):
         q += " AND (profile_id=? OR profile_id=0)"
         args.append(pid)
     order = "ASC" if after else "DESC"
-    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder') ORDER BY id {order} LIMIT 400", args)
+    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder','pricealert') ORDER BY id {order} LIMIT 400", args)
     if not after:
         rows.reverse()
     names = {p["id"]: p["name"] for p in trading.list_profiles()}
@@ -327,6 +328,13 @@ def notifications(pid=None, after=0, limit=30):
                            "realized": pkr(t["realized_p"]) if t["side"] == "SELL" else None})
         warns = [c["t"] for c in det.get("children", []) if c.get("k") == "warn"]
         needs_you = "needs your attention" in (e["message"] or "")
+        if e["kind"] == "pricealert":
+            if det.get("token_id") not in (None, token_id):               # another phone's alert
+                continue
+            out.append({"id": e["id"], "ts": e["ts"], "profile_id": e["profile_id"] or None, "profile": names.get(e["profile_id"]), "type": "pricealert",
+                        "level": "price", "title": e["message"], "body": [x for x in (det.get("note"),) if x], "trades": [],
+                        "symbol": det.get("symbol"), "price": det.get("price"), "direction": det.get("direction"), "alert_id": det.get("alert_id")})
+            continue
         if e["kind"] == "alert":
             level, title, body = "warning", e["message"], warns or [c["t"] for c in det.get("children", [])][:3]
         elif tr:
@@ -344,7 +352,7 @@ def notifications(pid=None, after=0, limit=30):
             level, title, body = "warning", e["message"], warns[:3]
         else:
             continue
-        out.append({"id": e["id"], "ts": e["ts"], "profile_id": e["profile_id"] or None, "profile": names.get(e["profile_id"]),
+        out.append({"id": e["id"], "ts": e["ts"], "profile_id": e["profile_id"] or None, "profile": names.get(e["profile_id"]), "type": e["kind"],
                     "level": level, "title": title, "body": body[:6], "trades": tr})
     return {"notifications": out[-limit:] if after else out[-limit:], "cursor": cursor}
 
@@ -539,13 +547,69 @@ CATALOG = [
          desc="Cancels one waiting order. Needs a trade token (any type). An order already being filled or finished cannot be cancelled.",
          params=[_P, {"name": "order_id", "in": "path", "required": True, "desc": "Price order id from the list", "example": 3}],
          response={"order": {"id": 3, "symbol": "EFERT", "status": "cancelled"}}),
+    dict(id="price_alert_list", group="Price alerts", method="GET", path="/price-alerts", scope="read", title="My price alerts",
+         desc="The alerts this phone has set, newest first, with the current price of each stock. status is active (default), triggered, cancelled or all. Alerts belong to the token, so a phone sees only its own.",
+         params=[{"name": "status", "in": "query", "required": False, "desc": "active, triggered, cancelled or all (default active)", "example": "active"},
+                 {"name": "limit", "in": "query", "required": False, "desc": "1-500, default 100", "example": 100}],
+         response={"alerts": [{"id": 7, "symbol": "EFERT", "kind": "above", "price": 185.0, "pct": None, "reference_price": None, "repeat": False, "status": "active",
+                               "waiting_to_rearm": False, "profile_id": None, "note": "", "created": "2026-12-02T10:00:00+05:00", "fires": 0, "last_fired": None,
+                               "last_price": None, "current_price": 181.2, "rule": "Tell me when EFERT rises to PKR 185.00 or more"}]}),
+    dict(id="price_alert_create", group="Price alerts", method="POST", path="/price-alerts", scope="read", title="Set a price alert",
+         desc="Tell me when a stock rises or falls. kind above: the price rises to price or more. below: it falls to price or less. rise_pct and fall_pct: it moves by pct percent from the price now. "
+              "It fires once, then the alert is finished, unless repeat is true (a level alert then fires again only after the price has gone back across the level). The alert shows up in /notifications "
+              "(type pricealert) on your next poll, usually within a few minutes of the price change. Any token may set alerts, including a view-only one. At most 50 active alerts per phone. "
+              "Send a new client_id for each alert and reuse it only to retry the same one: the answer then has duplicate true and no second alert is made.",
+         params=[],
+         body=[{"name": "client_id", "required": True, "desc": "8-64 letters, digits, - or _. New for every alert", "example": "pa-2026-12-02-0001"},
+               {"name": "symbol", "required": True, "desc": "Stock symbol", "example": "EFERT"},
+               {"name": "kind", "required": True, "desc": "above, below, rise_pct or fall_pct", "example": "above"},
+               {"name": "price", "required": False, "desc": "Rupees. Required for above and below", "example": 185.0, "type": "number"},
+               {"name": "pct", "required": False, "desc": "Percent, 0.1 to 100. Required for rise_pct and fall_pct", "example": 5, "type": "number"},
+               {"name": "repeat", "required": False, "desc": "true to keep alerting (default false)", "example": False, "type": "boolean"},
+               {"name": "profile_id", "required": False, "desc": "Tag the alert with a profile (optional)", "example": 1, "type": "integer"},
+               {"name": "note", "required": False, "desc": "Short text shown in the notification, up to 120 characters", "example": "Take profit"}],
+         response={"alert": {"id": 7, "symbol": "EFERT", "kind": "above", "price": 185.0, "pct": None, "reference_price": None, "repeat": False, "status": "active",
+                             "waiting_to_rearm": False, "profile_id": None, "note": "", "created": "2026-12-02T10:00:00+05:00", "fires": 0, "last_fired": None,
+                             "last_price": None, "current_price": 181.2, "rule": "Tell me when EFERT rises to PKR 185.00 or more"}, "duplicate": False}),
+    dict(id="price_alert_cancel", group="Price alerts", method="DELETE", path="/price-alerts/{alert_id}", scope="read", title="Cancel a price alert",
+         desc="Stops one of this phone's alerts. Cancelling a finished alert changes nothing.",
+         params=[{"name": "alert_id", "in": "path", "required": True, "desc": "Alert id from the list", "example": 7}],
+         response={"alert": {"id": 7, "symbol": "EFERT", "kind": "above", "status": "cancelled"}}),
+    dict(id="upload_create", group="Uploads", method="POST", path="/uploads", scope="read", title="Upload a picture, video or audio file",
+         desc="Saves the file on the server in Uploads/<mobile_id>/. Send multipart/form-data with the file in the field file. mobile_id is a name the app picks for the phone "
+              "(3-64 letters, digits, dot, dash, underscore); the first upload ties it to this token, and later uploads with a different ID are refused. If you send none, token-<token id> is used. "
+              "Accepted: jpg, png, gif, webp, heic, mp4, mov, 3gp, webm, mp3, m4a, aac, wav, ogg, flac. Up to 25 MB a file, 500 MB and 5,000 files per phone. "
+              "Sending the same bytes again returns duplicate true and keeps one copy. Any token may upload.",
+         params=[], content_type="multipart/form-data",
+         body=[{"name": "file", "required": True, "desc": "The media file (a file part, not text)", "example": "IMG_0042.jpg", "type": "file"},
+               {"name": "mobile_id", "required": False, "desc": "Name for this phone. Can also be sent as the X-Mobile-Id header", "example": "pixel-8-asad"},
+               {"name": "note", "required": False, "desc": "Short text kept with the file, up to 200 characters", "example": "Chart screenshot"}],
+         response={"file": {"name": "20261202-104530_a1b2c3_IMG_0042.jpg", "original_name": "IMG_0042.jpg", "size": 482113, "type": "image/jpeg", "uploaded": "2026-12-02T10:45:30+05:00",
+                            "note": "Chart screenshot", "sha256": "9f2c0a...", "path": "Uploads/pixel-8-asad/20261202-104530_a1b2c3_IMG_0042.jpg",
+                            "url": "/uploads/20261202-104530_a1b2c3_IMG_0042.jpg"}, "duplicate": False, "mobile_id": "pixel-8-asad"}),
+    dict(id="upload_list", group="Uploads", method="GET", path="/uploads", scope="read", title="My uploaded files",
+         desc="The files this phone has uploaded, newest first, with its mobile ID, folder, space used and limits.",
+         params=[{"name": "limit", "in": "query", "required": False, "desc": "1-200, default 50", "example": 50},
+                 {"name": "offset", "in": "query", "required": False, "desc": "Skip this many", "example": 0}],
+         response={"mobile_id": "pixel-8-asad", "count": 1, "total_bytes": 482113, "quota_bytes": 524288000, "max_file_bytes": 26214400, "folder": "Uploads/pixel-8-asad",
+                   "files": [{"name": "20261202-104530_a1b2c3_IMG_0042.jpg", "original_name": "IMG_0042.jpg", "size": 482113, "type": "image/jpeg", "uploaded": "2026-12-02T10:45:30+05:00",
+                              "note": "Chart screenshot", "sha256": "9f2c0a...", "path": "Uploads/pixel-8-asad/20261202-104530_a1b2c3_IMG_0042.jpg",
+                              "url": "/uploads/20261202-104530_a1b2c3_IMG_0042.jpg"}]}),
+    dict(id="upload_get", group="Uploads", method="GET", path="/uploads/{name}", scope="read", title="Download one of my files",
+         desc="Returns the file itself (not JSON). Only this phone's own files can be fetched. Use the name from the list.",
+         params=[{"name": "name", "in": "path", "required": True, "desc": "File name from the list", "example": "20261202-104530_a1b2c3_IMG_0042.jpg"}], response=None),
+    dict(id="upload_delete", group="Uploads", method="DELETE", path="/uploads/{name}", scope="read", title="Delete one of my files",
+         desc="Removes the file from the server. Only this phone's own files.",
+         params=[{"name": "name", "in": "path", "required": True, "desc": "File name from the list", "example": "20261202-104530_a1b2c3_IMG_0042.jpg"}],
+         response={"deleted": "20261202-104530_a1b2c3_IMG_0042.jpg", "mobile_id": "pixel-8-asad"}),
     dict(id="notifications", group="Notifications", method="GET", path="/notifications", scope="read", title="Notifications",
-         desc="Only things worth a phone alert: autopilot and guardrail trades, items needing your decision, system problems. First call returns the latest and a "
-              "cursor; send the cursor back as after to get only newer ones. Poll every 1-5 minutes.",
+         desc="Only things worth a phone alert: autopilot and guardrail trades, items needing your decision, system problems, and this phone's price alerts. First call returns the latest and a "
+              "cursor; send the cursor back as after to get only newer ones. Poll every 1-5 minutes. type says what it is (autopilot, scan, alert, priceorder or pricealert). "
+              "A pricealert item also has symbol, price, direction (up or down) and alert_id; it is shown only to the phone that set the alert.",
          params=[{"name": "after", "in": "query", "required": False, "desc": "Cursor from the previous answer (0 or missing = latest)", "example": 123},
                  {"name": "profile_id", "in": "query", "required": False, "desc": "Only this profile (system alerts always included)", "example": 1},
                  {"name": "limit", "in": "query", "required": False, "desc": "1-100, default 30", "example": 30}],
-         response={"notifications": [{"id": 124, "ts": "2026-12-01T10:15:00+05:00", "profile_id": 1, "profile": "Long-term PKR 1M", "level": "trade",
+         response={"notifications": [{"id": 124, "ts": "2026-12-01T10:15:00+05:00", "profile_id": 1, "profile": "Long-term PKR 1M", "type": "autopilot", "level": "trade",
                                       "title": "Sold 500 OGDC", "body": ["Sold 500 OGDC @ PKR 308.69 (+4,210.00 realised) - reached max profit"],
                                       "trades": [{"side": "SELL", "symbol": "OGDC", "shares": 500, "price": 308.69, "amount": 154345.0, "source": "AUTOPILOT",
                                                   "reason": "reached max profit", "realized": 4210.0}]}], "cursor": 124}),
@@ -568,14 +632,52 @@ def openapi(server_url="http://localhost:8501"):
             op["description"] += " Requires a token of type trade."
             op["responses"]["403"] = {"description": "The token is view-only"}
         if e["method"] == "POST":
-            op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"type": "object", "required": [b["name"] for b in e["body"] if b["required"]],
-                                 "properties": {b["name"]: {"type": b.get("type") or ("integer" if b["name"] == "shares" else "string"), "description": b["desc"], "example": b["example"]}
-                                                for b in e["body"]}}}}}
+            ctype = e.get("content_type") or "application/json"
+            props = {}
+            for b in e["body"]:
+                t = b.get("type") or ("integer" if b["name"] == "shares" else "string")
+                props[b["name"]] = {"type": "string", "format": "binary", "description": b["desc"]} if t == "file" else {"type": t, "description": b["desc"], "example": b["example"]}
+            op["requestBody"] = {"required": True, "content": {ctype: {"schema": {"type": "object", "required": [b["name"] for b in e["body"] if b["required"]], "properties": props}}}}
         paths.setdefault(re.sub(r"\{id\}", "{id}", e["path"]), {})[e["method"].lower()] = op
     return {"openapi": "3.0.3", "info": {"title": "PSX Smart Advisor mobile API", "version": str(API_VERSION),
                                          "description": "Simulated money only. Not investment advice. Send Authorization: Bearer psx_..."},
             "servers": [{"url": server_url.rstrip("/") + BASE_PATH}],
             "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}}, "paths": paths}
+
+
+def upload_post(token):
+    f = request.files.get("file")
+    if f is None:
+        raise uploads.UploadError("Send the file as multipart/form-data in a field named file")
+    if request.content_length and request.content_length > uploads.MAX_FILE_BYTES + 1024 * 1024:
+        raise uploads.UploadError(f"The file is bigger than {uploads.MAX_FILE_BYTES // (1024 * 1024)} MB", 413)
+    mid = request.form.get("mobile_id") or request.headers.get("X-Mobile-Id") or None
+    return uploads.save(token, f.stream, f.filename, mid, request.form.get("note") or "")
+
+
+def upload_list(token, limit, offset):
+    dev = uploads.device_for(token, request.args.get("mobile_id") or None, create=False)
+    if not dev:
+        return {"mobile_id": None, "count": 0, "total_bytes": 0, "quota_bytes": uploads.DEVICE_QUOTA_BYTES, "max_file_bytes": uploads.MAX_FILE_BYTES, "files": [], "folder": None}
+    return uploads.list_files(dev["mobile_id"], limit, offset)
+
+
+def _own_device(token):
+    dev = uploads.device_for(token, None, create=False)
+    if not dev:
+        raise uploads.UploadError("File not found", 404)
+    return dev["mobile_id"]
+
+
+def upload_get(token, name):
+    p, f = uploads.file_path(_own_device(token), name)
+    r = send_file(p, mimetype=f["mime"], conditional=True, download_name=f["original"] or f["name"])
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    return r
+
+
+def upload_delete(token, name):
+    return uploads.delete(_own_device(token), name)
 
 
 EXPORT_FORMATS = {"csv": "text/csv", "md": "text/markdown", "json": "application/json", "txt": "text/plain"}
@@ -656,9 +758,10 @@ def register(app):
                 r.status_code = 403
                 return r
             try:
-                return jsonify(fn(*a, token=row, **kw) if pass_token else fn(*a, **kw))
+                out = fn(*a, token=row, **kw) if pass_token else fn(*a, **kw)
+                return out if isinstance(out, _Response) else jsonify(out)
             except (trading.OrderError, ValueError, KeyError) as e:
-                return jsonify(error=str(e)), 400
+                return jsonify(error=str(e)), getattr(e, "status", 400)
         wrapper.__name__ = "m_" + fn.__name__
         return wrapper
 
@@ -678,6 +781,10 @@ def register(app):
             raise ValueError("offset must be a number")
 
     from . import stockview
+    try:
+        uploads.ensure()                                     # the Uploads folder exists from the first start
+    except OSError:
+        pass
     base = BASE_PATH
     add = lambda path, fn, ep, methods=("GET",), **kw: app.add_url_rule(base + path, view_func=guarded(fn, **kw), endpoint=ep, methods=list(methods))
     add("/ping", lambda token: {"ok": True, "api": API_VERSION, "time": iso(), "scope": token.get("scope") or "read", "token_name": token["name"]}, "m_ping", pass_token=True)
@@ -700,6 +807,13 @@ def register(app):
     add("/profiles/<int:pid>/price-orders/check", lambda pid: po_check(pid, request.args.get("symbol"), request.args.get("side"), request.args.get("shares"), request.args.get("price")), "m_po_check")
     add("/profiles/<int:pid>/price-orders", lambda pid, token: po_create(pid, token, body()), "m_po_create", methods=("POST",), scope="trade", pass_token=True)
     add("/profiles/<int:pid>/price-orders/<int:order_id>", lambda pid, order_id: {"order": priceorders.cancel(pid, order_id, "Cancelled through the API")}, "m_po_cancel", methods=("DELETE",), scope="trade")
-    add("/notifications", lambda: notifications(int(request.args["profile_id"]) if request.args.get("profile_id") else None,
-                                                int(request.args.get("after") or 0), lim(30, 100)), "m_notifications")
+    add("/notifications", lambda token: notifications(int(request.args["profile_id"]) if request.args.get("profile_id") else None,
+                                                      int(request.args.get("after") or 0), lim(30, 100), token["id"]), "m_notifications", pass_token=True)
+    add("/price-alerts", lambda token: {"alerts": pricealerts.list_alerts(token["id"], request.args.get("status") or "active", lim(100, 500))}, "m_pa_list", pass_token=True)
+    add("/price-alerts", lambda token: pricealerts.create(token["id"], body()), "m_pa_create", methods=("POST",), pass_token=True)
+    add("/price-alerts/<int:alert_id>", lambda token, alert_id: pricealerts.cancel(token["id"], alert_id), "m_pa_cancel", methods=("DELETE",), pass_token=True)
+    add("/uploads", lambda token: upload_post(token), "m_upload", methods=("POST",), pass_token=True)
+    add("/uploads", lambda token: upload_list(token, lim(50, 200), off()), "m_upload_list", pass_token=True)
+    add("/uploads/<name>", lambda token, name: upload_get(token, name), "m_upload_get", pass_token=True)
+    add("/uploads/<name>", lambda token, name: upload_delete(token, name), "m_upload_delete", methods=("DELETE",), pass_token=True)
     add("/openapi.json", lambda: openapi(request.host_url), "m_openapi")
