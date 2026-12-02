@@ -48,6 +48,12 @@ CREATE INDEX IF NOT EXISTS ix_ledger_p ON ledger(profile_id, id);
 CREATE TABLE IF NOT EXISTS api_tokens(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_hash TEXT UNIQUE, prefix TEXT, created TEXT, last_used TEXT, revoked INTEGER DEFAULT 0,
   scope TEXT DEFAULT 'read');
+CREATE TABLE IF NOT EXISTS price_orders(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL, shares INTEGER NOT NULL,
+  price_p INTEGER NOT NULL, direction TEXT NOT NULL, price_at_create_p INTEGER, status TEXT NOT NULL DEFAULT 'pending',
+  created TEXT, expires TEXT, note TEXT, trade_id INTEGER, filled_at TEXT, source TEXT, reason TEXT, client_id TEXT, epoch INTEGER DEFAULT 1);
+CREATE INDEX IF NOT EXISTS ix_po_p ON price_orders(profile_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_po_client ON price_orders(profile_id, client_id) WHERE client_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS api_orders(
   token_id INTEGER NOT NULL, client_id TEXT NOT NULL, profile_id INTEGER, payload TEXT, response TEXT, ts TEXT, PRIMARY KEY(token_id, client_id));
 """

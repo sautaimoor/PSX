@@ -59,6 +59,11 @@ def tick():
         if la is None or la > (10 if is_open else 60):
             universe.refresh_macro()
             db.set_kv("last_macro_at", iso())
+        try:
+            from . import priceorders
+            priceorders.run_checks()
+        except Exception:
+            log.exception("price orders")
         for pid in autopilot.due_profiles():      # each profile runs in its own thread, so a slow scan only delays itself
             _dispatch_cycle(pid)
         try:

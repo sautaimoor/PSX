@@ -13,7 +13,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -1231,6 +1231,8 @@ class TestScanner(Base):
 
     def test_limit_caps_spending_and_remaining_budget(self):
         scanner.set_cfg(self.pid, {"budget": 50000, "max_positions": 5, "risk": "all", "on": True})
+        top = scanner._candidates(self.pid, {"risk": "all"}, trading.get_profile(self.pid))[:5]
+        self.strong = {sym for _, sym, _, _ in top}                                    # the demo ranking moves with the date: use today's top five
         r = scanner.scan(self.pid, force=True)
         cost_p = db.row("SELECT COALESCE(SUM(cost_p),0) s FROM holdings WHERE profile_id=?", (self.pid,))["s"] / 100.0
         self.assertLessEqual(cost_p, 50000 + 1)
@@ -2120,19 +2122,21 @@ class TestMobileTrading(Base):
             path = e["path"]
             for k, v in sub.items():
                 path = path.replace(k, v)
-            flask_rule = "/api/m/v1" + e["path"].replace("{id}", "<int:pid>").replace("{symbol}", "<symbol>")
+            flask_rule = "/api/m/v1" + e["path"].replace("{id}", "<int:pid>").replace("{symbol}", "<symbol>").replace("{order_id}", "<int:order_id>")
             self.assertIn(flask_rule, rules, e["id"])
             if e["method"] != "GET" or e["response"] is None:
                 continue
             q = "&".join(f"{x['name']}={x['example']}" for x in e["params"] if x["in"] == "query" and x["required"])
             if e["id"] == "stock_detail" or e["id"] == "preview":
                 q = "symbol=DEM01&side=BUY&shares=10" if e["id"] == "preview" else q
+            if e["id"] == "price_order_check":
+                q = "symbol=DEM01&side=BUY&shares=10&price=" + str(round(trading.pkr(db.row("SELECT price_p FROM companies WHERE symbol='DEM01'")["price_p"]) * 0.98, 2))
             r = self.get(path + ("?" + q if q else ""), self.trade)
             self.assertEqual(r.status_code, 200, (e["id"], r.get_json()))
             live, sample = r.get_json(), e["response"]
             self.assertEqual(set(live), set(sample), e["id"])
             for k, v in sample.items():
-                if isinstance(v, list) and v and live[k]:
+                if isinstance(v, list) and v and live[k] and isinstance(v[0], dict):
                     self.assertEqual(set(live[k][0]), set(v[0]), (e["id"], k))
         # a documented example body really works
         o = next(x for x in mobile.CATALOG if x["id"] == "order")
@@ -3944,6 +3948,367 @@ class TestAsad(Base):
                        "function ownTag", "mgrStrip", "<option>ASAD</option>", "Asad (agent)", "Money for Asad (PKR)"):
             self.assertIn(needle, html)
         self.assertNotIn("Run agent</button>", html)
+
+
+class TestAgentApi(Base):
+    """What an outside agent gets from the Mobile API: manual holdings, history, day range, and a token that can only trade manual stocks."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        mobile._fails.clear()
+        mobile._order_times.clear()
+        self.pid = trading.create_profile("Phone", 1_000_000)
+        self.c = web.create_app().test_client()
+        self.read = {"Authorization": "Bearer " + mobile.create_token("Viewer")["token"]}
+        self.trade = {"Authorization": "Bearer " + mobile.create_token("My phone", "trade")["token"]}
+        t = mobile.create_token("Agent", "trade_manual")
+        self.agent = {"Authorization": "Bearer " + t["token"]}
+        trading.place_order(self.pid, "DEM01", "BUY", 200, "MANUAL", "by hand")
+        trading.place_order(self.pid, "DEM02", "BUY", 200, "AUTOPILOT", "AUTO-BUY score 70")
+        trading.place_order(self.pid, "DEM03", "BUY", 200, "ASAD", "ASAD buy")
+
+    def get(self, path, h=None):
+        return self.c.get("/api/m/v1" + path, headers=self.read if h is None else h)
+
+    def post(self, body, h=None):
+        return self.c.post(f"/api/m/v1/profiles/{self.pid}/orders", headers=self.trade if h is None else h, json=body)
+
+    def order(self, side="BUY", shares=100, cid=None, symbol="DEM01"):
+        return {"side": side, "symbol": symbol, "shares": shares, "client_id": cid or "order-a-0123456789"}
+
+    def test_the_new_token_type_exists_and_is_listed(self):
+        self.assertEqual(self.get("/ping", self.agent).get_json()["scope"], "trade_manual")
+        self.assertIn("trade_manual", {t["scope"] for t in mobile.list_tokens()})
+
+    def test_holdings_can_be_filtered_by_who_manages_them(self):
+        allh = self.get(f"/profiles/{self.pid}/holdings").get_json()["holdings"]
+        self.assertEqual({h["symbol"]: h["owner"] for h in allh}, {"DEM01": "manual", "DEM02": "auto", "DEM03": "asad"})
+        for who, sym in (("manual", "DEM01"), ("auto", "DEM02"), ("asad", "DEM03")):
+            got = self.get(f"/profiles/{self.pid}/holdings?owner={who}").get_json()["holdings"]
+            self.assertEqual([h["symbol"] for h in got], [sym])
+        self.assertEqual(self.get(f"/profiles/{self.pid}/holdings?owner=nobody").status_code, 400)
+
+    def test_the_agent_token_trades_only_manual_stocks(self):
+        ok = self.post({**self.order("SELL", 50, "agent-ok-0001", "DEM01"), "reason": "Agent: trend broke below the 50-day average"}, self.agent)
+        self.assertEqual(ok.status_code, 200, ok.get_json())
+        self.assertIn("Agent: trend broke", db.row("SELECT reason FROM trades WHERE profile_id=? AND side='SELL' AND symbol='DEM01'", (self.pid,))["reason"])
+        for sym, word in (("DEM02", "Auto-buy"), ("DEM03", "Asad"), ("DEM17", "not held")):
+            r = self.post(self.order("BUY", 10, "agent-no-" + sym, sym), self.agent)
+            self.assertEqual(r.status_code, 400, sym)
+            self.assertIn(word, r.get_json()["error"])
+        self.assertEqual(db.row("SELECT shares FROM holdings WHERE profile_id=? AND symbol='DEM02'", (self.pid,))["shares"], 200)
+
+    def test_a_refused_order_does_not_use_up_the_client_id(self):
+        self.post(self.order("BUY", 10, "agent-retry-01", "DEM02"), self.agent)
+        r = self.post(self.order("BUY", 10, "agent-retry-01", "DEM01"), self.agent)
+        self.assertEqual(r.status_code, 200)
+
+    def test_the_agent_token_cannot_sell_everything_and_then_open_something_new(self):
+        n = db.row("SELECT shares FROM holdings WHERE profile_id=? AND symbol='DEM01'", (self.pid,))["shares"]
+        self.assertEqual(self.post(self.order("SELL", n, "agent-all-0001", "DEM01"), self.agent).status_code, 200)
+        r = self.post(self.order("BUY", 10, "agent-new-0001", "DEM01"), self.agent)         # no longer held, so it is not a manual holding any more
+        self.assertEqual(r.status_code, 400)
+
+    def test_a_view_only_token_still_cannot_trade_and_a_plain_trade_token_can_trade_anything(self):
+        self.assertEqual(self.post(self.order("BUY", 5, "viewer-0000001", "DEM01"), self.read).status_code, 403)
+        self.assertEqual(self.post(self.order("BUY", 5, "trader-0000001", "DEM02"), self.trade).status_code, 200)
+
+    def test_history_gives_bars_and_indicators(self):
+        from psx_app import xmlstore
+        bars = [{"d": f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}", "c": 100 + i * 0.5, "v": 1000 + i, "provisional": False} for i in range(120)]
+        xmlstore.save_history("DEM01", bars, "test")
+        d = self.get("/stocks/DEM01/history?days=30").get_json()
+        self.assertEqual(len(d["bars"]), 30)
+        self.assertEqual(d["bars_stored"], 120)
+        ind = d["indicators"]
+        for k in ("sma20", "sma50", "rsi14", "macd", "support_20d", "resistance_20d", "return_5d_pct", "volume_vs_avg", "from_52w_high_pct"):
+            self.assertIn(k, ind)
+        self.assertGreater(ind["sma20"], ind["sma50"])                              # a steady uptrend
+        self.assertGreater(ind["rsi14"], 70)
+        self.assertEqual(self.get("/stocks/DEM01/history?days=abc").status_code, 400)
+        self.assertEqual(self.get("/stocks/NOPE99/history").status_code, 400)
+        self.assertEqual(len(self.get("/stocks/DEM01/history?days=5").get_json()["bars"]), 20)   # at least 20 bars
+
+    def test_history_without_enough_bars_says_so_instead_of_guessing(self):
+        d = self.get("/stocks/DEM17/history").get_json()
+        self.assertEqual(d["indicators"], {} if d["bars_stored"] < 20 else d["indicators"])
+
+    def test_day_range_can_be_limited_to_the_manual_stocks(self):
+        d = self.get(f"/profiles/{self.pid}/day-range?owner=manual").get_json()
+        self.assertEqual([i["symbol"] for i in d["items"]], ["DEM01"])
+        self.assertEqual(len(self.get(f"/profiles/{self.pid}/day-range").get_json()["items"]), 3)
+        self.assertEqual(self.get(f"/profiles/{self.pid}/day-range?owner=x").status_code, 400)
+
+    def test_the_agent_can_see_the_switches_it_needs(self):
+        d = self.get(f"/profiles/{self.pid}").get_json()
+        self.assertIn("manage_manual", d["autopilot"])
+        self.assertIn("max_loss_pct", d["limits"])
+
+    def test_the_dashboard_token_page_offers_the_new_type(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('value="trade_manual"', html)
+        self.assertIn("trade manual stocks only", html)
+
+
+class TestPriceOrders(Base):
+    """Manual trading: buy or sell when the price reaches a level, with a caution outside today's range."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        mobile._fails.clear()
+        mobile._order_times.clear()
+        self.pid = trading.create_profile("Po", 1_000_000)
+        trading.place_order(self.pid, "DEM01", "BUY", 200, "MANUAL", "mine")
+        self.px = trading.pkr(db.row("SELECT price_p FROM companies WHERE symbol='DEM01'")["price_p"])
+        self.open = True
+        orig = market.is_open
+        market.is_open = lambda now=None: self.open
+        self.addCleanup(setattr, market, "is_open", orig)
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.c.post("/login", data={"password": "secret123"})
+        with self.c.session_transaction() as s:
+            self.h = {"X-CSRF": s["csrf"]}
+        self.trade = {"Authorization": "Bearer " + mobile.create_token("Agent", "trade")["token"]}
+        self.manual = {"Authorization": "Bearer " + mobile.create_token("Manual", "trade_manual")["token"]}
+        self.read = {"Authorization": "Bearer " + mobile.create_token("View")["token"]}
+
+    def at(self, price, sym="DEM01", fresh=True):
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=?, quote_updated=? WHERE symbol=?", (util.to_p(price), util.iso() if fresh else "2020-01-01T10:00:00+05:00", sym))
+
+    def make(self, side="SELL", shares=100, price=None, **kw):
+        return priceorders.create(self.pid, "DEM01", side, shares, price if price is not None else round(self.px * 1.03, 2), **kw)
+
+    def test_check_explains_when_it_fires_and_trades_nothing(self):
+        c = priceorders.check(self.pid, "DEM01", "SELL", 100, round(self.px * 1.03, 2))
+        self.assertEqual((c["direction"], c["kind"], c["needs_confirm"]), ("up", "take profit", False))
+        self.assertIn("rises to", c["fires_when"])
+        self.assertAlmostEqual(c["away_pct"], 3.0, delta=0.05)
+        rng = c["range"]["circuit"]
+        self.assertLess(rng["low"], self.px)
+        self.assertGreater(rng["high"], self.px)
+        d = priceorders.check(self.pid, "DEM01", "BUY", 100, round(self.px * 0.97, 2))
+        self.assertEqual((d["direction"], d["kind"]), ("down", "buy the dip"))
+        self.assertEqual(priceorders.check(self.pid, "DEM01", "BUY", 10, round(self.px * 1.02, 2))["kind"], "buy on a rise")
+        self.assertEqual(priceorders.check(self.pid, "DEM01", "SELL", 10, round(self.px * 0.98, 2))["kind"], "stop loss")
+        self.assertEqual(db.rows("SELECT * FROM price_orders"), [])
+
+    def test_price_outside_the_range_needs_a_confirmation(self):
+        hi = round(self.px * 1.2, 2)
+        c = priceorders.check(self.pid, "DEM01", "SELL", 10, hi)
+        self.assertTrue(c["needs_confirm"])
+        self.assertEqual(c["cautions"][0]["code"], "outside_range")
+        self.assertIn("upper limit", c["cautions"][0]["text"])
+        lo = priceorders.check(self.pid, "DEM01", "BUY", 10, round(self.px * 0.8, 2))
+        self.assertIn("lower limit", lo["cautions"][0]["text"])
+        with self.assertRaises(priceorders.NeedsConfirm) as cm:
+            self.make("SELL", 10, hi)
+        self.assertIn("confirm", str(cm.exception))
+        self.assertEqual(db.rows("SELECT * FROM price_orders"), [])
+        r = self.make("SELL", 10, hi, confirm=True)
+        self.assertEqual(r["order"]["status"], "pending")
+        self.assertTrue(r["check"]["needs_confirm"])
+        self.at(self.px * 1.07)
+        self.assertEqual(priceorders.run_checks(), 0)                     # never reached, so it just waits
+
+    def test_closed_market_uses_an_estimated_band_and_waits_for_the_next_day(self):
+        self.open = False
+        c = priceorders.check(self.pid, "DEM01", "SELL", 10, round(self.px * 1.03, 2))
+        self.assertTrue(c["range"]["estimated"])
+        self.assertFalse(c["range"]["market_open"])
+        self.assertTrue(any("closed" in n for n in c["notes"]))
+        self.assertIn("next session", c["range"]["source"])
+
+    def test_sell_fires_when_the_price_rises_to_the_level(self):
+        o = self.make("SELL", 100, round(self.px * 1.03, 2))["order"]
+        self.assertEqual(priceorders.run_checks(), 0)
+        self.at(self.px * 1.02)
+        self.assertEqual(priceorders.run_checks(), 0)                     # not yet
+        self.at(self.px * 1.031)
+        self.assertEqual(priceorders.run_checks(), 1)
+        done = priceorders.get(self.pid, o["id"])
+        self.assertEqual(done["status"], "filled")
+        t = db.row("SELECT * FROM trades WHERE id=?", (done["trade_id"],))
+        self.assertEqual((t["side"], t["shares"], t["source"]), ("SELL", 100, "MANUAL"))
+        self.assertIn("Price order", t["reason"])
+        self.assertEqual(db.row("SELECT shares FROM holdings WHERE profile_id=? AND symbol='DEM01'", (self.pid,))["shares"], 100)
+        ev = db.row("SELECT * FROM events WHERE profile_id=? AND kind='priceorder' ORDER BY id DESC", (self.pid,))
+        self.assertIn("filled", ev["message"])
+        self.assertEqual(priceorders.run_checks(), 0)                     # fires once only
+
+    def test_buy_fires_when_the_price_falls_to_the_level(self):
+        cash = trading.get_profile(self.pid)["cash_p"]
+        self.make("BUY", 50, round(self.px * 0.97, 2))
+        self.at(self.px * 0.98)
+        self.assertEqual(priceorders.run_checks(), 0)
+        self.at(self.px * 0.96)
+        self.assertEqual(priceorders.run_checks(), 1)
+        self.assertLess(trading.get_profile(self.pid)["cash_p"], cash)
+        self.assertEqual(db.row("SELECT shares FROM holdings WHERE profile_id=? AND symbol='DEM01'", (self.pid,))["shares"], 250)
+        self.assertEqual(trading.owners(self.pid).get("DEM01"), "manual")
+
+    def test_old_quotes_and_a_closed_market_never_fire(self):
+        self.make("SELL", 10, round(self.px * 1.03, 2))
+        self.at(self.px * 1.05, fresh=False)
+        self.assertEqual(priceorders.run_checks(), 0)                     # quote is years old
+        self.at(self.px * 1.05)
+        self.open = False
+        self.assertEqual(priceorders.run_checks(), 0)                     # market closed
+        self.open = True
+        self.assertEqual(priceorders.run_checks(), 1)
+
+    def test_orders_expire_when_the_day_is_over(self):
+        o = self.make("SELL", 10, round(self.px * 1.03, 2))["order"]
+        with db.tx() as c:
+            c.execute("UPDATE price_orders SET expires='2020-01-01' WHERE id=?", (o["id"],))
+        self.at(self.px * 1.05)
+        self.assertEqual(priceorders.run_checks(), 0)
+        v = priceorders.get(self.pid, o["id"])
+        self.assertEqual(v["status"], "expired")
+        self.assertIn("end of the trading day", v["note"])
+        self.assertEqual(priceorders.list_orders(self.pid), [])
+        self.assertEqual(len(priceorders.list_orders(self.pid, "all")), 1)
+
+    def test_orders_that_cannot_be_filled_fail_loudly(self):
+        o = self.make("BUY", 10, round(self.px * 0.97, 2))["order"]
+        with db.tx() as c:
+            c.execute("UPDATE profiles SET cash_p=100 WHERE id=?", (self.pid,))
+        self.at(self.px * 0.96)
+        self.assertEqual(priceorders.run_checks(), 0)
+        v = priceorders.get(self.pid, o["id"])
+        self.assertEqual(v["status"], "failed")
+        self.assertIn("cash", v["note"].lower())
+        self.assertTrue(db.row("SELECT * FROM events WHERE profile_id=? AND kind='alert' AND message LIKE ?", (self.pid, "%Price order #%could not be filled%")))
+
+    def test_a_circuit_limit_keeps_the_order_waiting(self):
+        o = self.make("SELL", 10, round(self.px * 1.03, 2))["order"]
+        self.at(self.px * 1.05)
+        orig = trading.place_order
+
+        def refuse(*a, **k):
+            raise trading.OrderError("DEM01 is at its circuit limit right now")
+        trading.place_order = refuse
+        self.addCleanup(setattr, trading, "place_order", orig)
+        self.assertEqual(priceorders.run_checks(), 0)
+        self.assertEqual(priceorders.get(self.pid, o["id"])["status"], "pending")
+
+    def test_hard_errors_are_refused_up_front(self):
+        for args in (("DEM01", "SELL", 9999, self.px), ("DEM01", "HOLD", 1, self.px), ("DEM01", "BUY", 0, self.px), ("DEM01", "BUY", 1, -5),
+                     ("NOPE9", "BUY", 1, 10), ("DEM01", "BUY", "x", 10), ("DEM01", "BUY", 1, "abc")):
+            with self.assertRaises(trading.OrderError, msg=str(args)):
+                priceorders.check(self.pid, *args)
+        self.assertIn("oversold", [x["code"] for x in (self.make("SELL", 150, round(self.px * 1.02, 2)) and priceorders.check(self.pid, "DEM01", "SELL", 150, round(self.px * 1.03, 2))["cautions"])])
+        p = priceorders.check(self.pid, "DEM01", "BUY", 10_000_000, round(self.px * 0.98, 2))
+        self.assertIn("no_cash", [x["code"] for x in p["cautions"]])
+        for _ in range(priceorders.MAX_WAITING):
+            try:
+                priceorders.create(self.pid, "DEM01", "BUY", 1, round(self.px * 0.98, 2))
+            except trading.OrderError:
+                break
+        with self.assertRaises(trading.OrderError):
+            priceorders.create(self.pid, "DEM01", "BUY", 1, round(self.px * 0.98, 2))
+
+    def test_cancel_and_reset(self):
+        a = self.make("SELL", 10)["order"]
+        b = self.make("SELL", 10, round(self.px * 1.04, 2))["order"]
+        self.assertEqual(priceorders.cancel(self.pid, a["id"])["status"], "cancelled")
+        with self.assertRaises(trading.OrderError):
+            priceorders.cancel(self.pid, a["id"])
+        with self.assertRaises(trading.OrderError):
+            priceorders.cancel(self.pid, 9999)
+        other = trading.create_profile("Other", 100000)
+        with self.assertRaises(trading.OrderError):
+            priceorders.cancel(other, b["id"])                          # not your profile
+        trading.reset_profile(self.pid)
+        self.assertEqual(priceorders.get(self.pid, b["id"])["status"], "cancelled")
+        self.assertEqual(priceorders.list_orders(self.pid), [])
+
+    def test_client_id_makes_a_retry_safe(self):
+        a = self.make(client_id="retry-0001-abcd")
+        b = self.make(client_id="retry-0001-abcd")
+        self.assertTrue(b["replayed"])
+        self.assertEqual(a["order"]["id"], b["order"]["id"])
+        self.assertEqual(len(db.rows("SELECT * FROM price_orders")), 1)
+        with self.assertRaises(trading.OrderError):
+            self.make("SELL", 5, client_id="retry-0001-abcd")            # same id, different order
+
+    def test_dashboard_api(self):
+        r = self.c.get(f"/api/priceorders/range/DEM01")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("circuit", r.get_json()["range"])
+        body = {"profile_id": self.pid, "symbol": "DEM01", "side": "SELL", "shares": 50, "price": round(self.px * 1.2, 2)}
+        self.assertEqual(self.c.post("/api/priceorders/check", json=body, headers=self.h).get_json()["needs_confirm"], True)
+        r = self.c.post("/api/priceorders", json=body, headers=self.h)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Caution", r.get_json()["error"])
+        r = self.c.post("/api/priceorders", json=dict(body, confirm=True), headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        oid = r.get_json()["order"]["id"]
+        self.assertEqual(len(self.c.get(f"/api/priceorders/{self.pid}").get_json()["orders"]), 1)
+        self.assertEqual(self.c.post("/api/priceorders", json=body).status_code, 403)                  # no CSRF header
+        self.assertEqual(self.c.post(f"/api/priceorders/{self.pid}/{oid}/cancel", headers=self.h).get_json()["order"]["status"], "cancelled")
+
+    def mpost(self, body, h=None):
+        return self.c.post(f"/api/m/v1/profiles/{self.pid}/price-orders", json=body, headers=self.trade if h is None else h)
+
+    def test_mobile_api(self):
+        b = {"side": "SELL", "symbol": "DEM01", "shares": 50, "price": round(self.px * 1.03, 2), "client_id": "mob-order-0001"}
+        self.assertEqual(self.mpost(b, self.read).status_code, 403)
+        self.assertEqual(self.mpost(b, {}).status_code, 401)
+        self.assertEqual(self.mpost({k: v for k, v in b.items() if k != "client_id"}).status_code, 400)
+        r = self.mpost(b)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        oid = r.get_json()["order"]["id"]
+        self.assertEqual(r.get_json()["order"]["source"], "api: Agent")
+        self.assertTrue(self.mpost(b).get_json()["replayed"])
+        # outside the range: caution first, then confirm
+        far = dict(b, price=round(self.px * 1.25, 2), client_id="mob-order-0002")
+        r = self.mpost(far)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("confirm", r.get_json()["error"])
+        self.assertEqual(self.mpost(dict(far, confirm=True)).status_code, 200)
+        ls = self.c.get(f"/api/m/v1/profiles/{self.pid}/price-orders", headers=self.read).get_json()["orders"]
+        self.assertEqual(len(ls), 2)
+        chk = self.c.get(f"/api/m/v1/profiles/{self.pid}/price-orders/check?symbol=DEM01", headers=self.read).get_json()
+        self.assertIn("circuit", chk["range"])
+        chk = self.c.get(f"/api/m/v1/profiles/{self.pid}/price-orders/check?symbol=DEM01&side=SELL&shares=5&price={round(self.px * 1.3, 2)}", headers=self.read).get_json()
+        self.assertTrue(chk["needs_confirm"])
+        url = f"/api/m/v1/profiles/{self.pid}/price-orders/{oid}"
+        self.assertEqual(self.c.delete(url, headers=self.read).status_code, 403)
+        d = self.c.delete(url, headers=self.trade)
+        self.assertEqual((d.status_code, d.get_json()["order"]["status"]), (200, "cancelled"))
+        self.assertEqual(self.c.delete(url, headers=self.trade).status_code, 400)
+
+    def test_manual_token_can_only_set_orders_for_manual_stocks(self):
+        trading.place_order(self.pid, "DEM02", "BUY", 100, "AUTOPILOT", "auto")
+        b = {"side": "SELL", "symbol": "DEM02", "shares": 10, "price": 9999, "client_id": "mob-order-0003"}
+        r = self.mpost(b, self.manual)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("by hand", r.get_json()["error"])
+        ok = self.mpost(dict(b, symbol="DEM01", price=round(self.px * 1.03, 2), client_id="mob-order-0004"), self.manual)
+        self.assertEqual(ok.status_code, 200, ok.get_json())
+
+    def test_a_filled_order_reaches_the_timeline_and_notifications(self):
+        self.make("SELL", 100, round(self.px * 1.03, 2))
+        self.at(self.px * 1.04)
+        priceorders.run_checks()
+        n = self.c.get(f"/api/m/v1/notifications?profile_id={self.pid}", headers=self.read).get_json()
+        self.assertTrue(any("Price order" in (x.get("title") or x.get("message") or "") for x in n.get("notifications", [])), n)
+
+    def test_scheduler_runs_the_checker(self):
+        from psx_app import scheduler
+        src = open(scheduler.__file__, encoding="utf-8").read()
+        self.assertIn("priceorders.run_checks()", src)
+
+    def test_the_trade_window_offers_a_price_choice(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ("/api/priceorders", "poConfirm", "At a price"):
+            self.assertIn(needle, html)
 
 
 if __name__ == "__main__":

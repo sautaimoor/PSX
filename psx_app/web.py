@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad
+from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -249,6 +249,34 @@ def create_app():
         b = body()
         t = trading.place_order(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], "MANUAL", b.get("reason", ""))
         return {"trade": t}
+
+    # ---------- price orders (buy/sell when the price reaches a level; manual trading) ----------
+    @app.get("/api/priceorders/<int:pid>")
+    @api
+    def po_list(pid):
+        return {"orders": priceorders.list_orders(pid, request.args.get("status", "waiting"))}
+
+    @app.get("/api/priceorders/range/<symbol>")
+    @api
+    def po_range(symbol):
+        return priceorders.range_info(symbol)
+
+    @app.post("/api/priceorders/check")
+    @api
+    def po_check():
+        b = body()
+        return priceorders.check(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], b["price"])
+
+    @app.post("/api/priceorders")
+    @api
+    def po_create():
+        b = body()
+        return priceorders.create(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], b["price"], confirm=bool(b.get("confirm")), source="dashboard", reason=b.get("reason", ""))
+
+    @app.post("/api/priceorders/<int:pid>/<int:oid>/cancel")
+    @api
+    def po_cancel(pid, oid):
+        return {"order": priceorders.cancel(pid, oid)}
 
     @app.get("/api/portfolio/<int:pid>")
     @api

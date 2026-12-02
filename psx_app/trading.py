@@ -88,6 +88,7 @@ def reset_profile(pid):
     with db.tx() as c:
         c.execute("DELETE FROM holdings WHERE profile_id=?", (pid,))
         c.execute("DELETE FROM cooldowns WHERE profile_id=?", (pid,))
+        c.execute("UPDATE price_orders SET status='cancelled', note='The profile was reset' WHERE profile_id=? AND status IN ('pending','filling')", (pid,))
         c.execute("UPDATE profiles SET cash_p=start_cash_p, epoch=epoch+1, next_run=NULL, last_review=NULL WHERE id=?", (pid,))
         if p["cash_p"] != p["start_cash_p"]:
             ledger.add(c, pid, p["epoch"] + 1, "RESET", p["start_cash_p"] - p["cash_p"], p["start_cash_p"],

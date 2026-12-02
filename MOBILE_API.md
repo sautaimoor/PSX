@@ -27,13 +27,19 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
 | `GET /profiles/{id}` | One profile in detail: cash, limits, autopilot and auto-buy settings (read only) |
 | `GET /stocks?q=&limit=` | Search by symbol or name: symbol, name, price, change_pct, risk_tier, shariah |
 | `GET /stocks/{symbol}` | One stock: price, risk tier, latest verdict, RSI, MACD |
+| `GET /stocks/{symbol}/history?days=120` | Stored daily closes and volume plus indicators (SMA 20/50/200, EMA 12/26, RSI, MACD, volatility, 20-day support and resistance, 52-week range, 1/5/20/60-day returns, volume against average). Closes only: no open, high or low of past days |
 | `GET /stocks/{symbol}/detail` | Price, performance, technical and fundamental sections (same as the Stock Detail page) |
 | `GET /profiles/{id}/orders/preview?symbol=&side=&shares=` | Price, fee, total, cash left, `ok` and `problems`. Trades nothing |
-| `POST /profiles/{id}/orders` | **Trade token.** Body `{side, symbol, shares, client_id}`. Returns `{order, cash, holding, replayed}` |
+| `POST /profiles/{id}/orders` | **Trade token.** Body `{side, symbol, shares, client_id, reason?}` (`reason` is optional, up to 200 characters, shown in the trade history). Returns `{order, cash, holding, replayed}` |
+| `GET /profiles/{id}/price-orders?status=waiting\|all` | Orders waiting for a price (and with `all`, the last 60 finished): id, symbol, side, shares, price, direction, kind, `fires_when`, status, price_now, away_pct, expires, note, trade_id |
+| `GET /profiles/{id}/price-orders/check?symbol=&side=&shares=&price=` | Trades nothing. With only `symbol`: today's price limits and day range. With all four: when the order would fire, estimated cost, `cautions` and `needs_confirm` |
+| `POST /profiles/{id}/price-orders` | **Trade token.** Body `{side, symbol, shares, price, client_id, confirm?, reason?}`. Returns `{order, check, replayed}` |
+| `DELETE /profiles/{id}/price-orders/{order_id}` | **Trade token.** Cancels one waiting order |
 | `GET /profiles` | List of profiles: id, name, equity, cash, invested, overall_pl, overall_pl_pct, positions, paused, autopilot_on, auto_buy, auto_sell |
 | `/profiles/{id}/dashboard` | `scorecard` (invested, cash, profit, loss, equity, realised, fees...), `status` (headline, market_open, switches, last/next check), `indices` (KSE-100 etc.) |
-| `/profiles/{id}/holdings` | Each holding: symbol, name, shares, avg_cost, price, value, pl, pl_pct, change_pct, verdict, rsi, weight_pct, manual_lock |
-| `/profiles/{id}/trades?limit=50` | Newest first: id, ts, symbol, side, shares, price, fee, realized, source (MANUAL / AUTOPILOT / GUARDRAIL), reason |
+| `/profiles/{id}/holdings?owner=` | Each holding: symbol, name, shares, avg_cost, price, value, pl, pl_pct, change_pct, verdict, rsi, weight_pct, manual_lock, `owner` (`manual`, `auto` or `asad`). `?owner=manual` returns only the stocks managed by hand |
+| `/profiles/{id}/day-range?owner=` | Per holding: PSX circuit limits for today, the day's low and high, where the price sits, and whether the profit target and loss limit can trigger today |
+| `/profiles/{id}/trades?limit=50` | Newest first: id, ts, symbol, side, shares, price, fee, realized, source (MANUAL / AUTOPILOT / GUARDRAIL / ASAD), reason |
 | `/profiles/{id}/ledger?filter=all\|trades\|fees\|cash&limit=100&before={id}` | Money ledger lines with running balance; `next_before` for the next page |
 | `/notifications?profile_id={id}&after={cursor}&limit=30` | Alert feed (below) |
 
@@ -46,6 +52,15 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
    cash) the id can be used again.
 Orders fill at the current stored price, are marked `MANUAL` (so autopilot leaves them alone unless the profile manages manual
 holdings) and appear in the timeline as "Mobile order". At most 20 orders per minute per token.
+
+## Price orders (buy or sell when the price reaches a level)
+"Buy at 341.75" or "sell at 283.46": the order waits, and when the stock's price reaches the level it is placed as a normal `MANUAL` order, so Auto-buy and Asad leave the stock alone.
+1. `GET .../price-orders/check?symbol=EFERT` gives today's limits (`range.circuit`, the band PSX fixes at the open) and the day's low and high so far.
+2. `GET .../price-orders/check?symbol=&side=&shares=&price=` shows when it would fire (`fires_when`, `direction`: `up` fires when the price rises to the level, `down` when it falls to it), the cost, and `cautions`.
+3. `POST .../price-orders` with a new `client_id`. A level **outside today's limits** can never be reached, so it is refused with a caution (`400`, the message says so) unless the body has `"confirm": true`; it is then cancelled at the close.
+4. Poll the list. `status` is `pending` (waiting), `filled` (`trade_id` is set), `expired`, `cancelled` or `failed` (`note` says why, for example not enough cash when it fired).
+
+Rules: day orders (an order made while the market is closed waits for the next trading day and expires at that day's close). Prices are checked every minute but quotes refresh every few minutes, so the fill price is the price when checked, which can be a little better or worse than the level; quotes older than 20 minutes are never used. Up to 20 waiting orders per profile. A `trade_manual` token can only set orders for stocks the profile manages by hand. A fill appears in the notifications feed and the timeline.
 
 Errors: `401` bad/revoked token, `403` view-only token used for an order, `429` locked out, `400` bad input or a refused order (`{"error": "..."}`).
 Amounts are PKR as numbers. Times are ISO-8601 in Pakistan time (+05:00).
@@ -81,6 +96,7 @@ How the app learns about new alerts:
 - Over plain `http://` on a public address, anyone on the path can read the token and your data. For use outside the
   home network put the app behind HTTPS (a reverse proxy with a certificate, or a tunnel) or use a VPN such as
   Tailscale. Set `PSX_HTTPS=1` when serving behind HTTPS.
+- A **trade_manual** token ("Trade manual stocks only", made for an outside agent) is a trade token that the server restricts to stocks the profile currently holds and manages by hand. Orders for stocks owned by Auto-buy or Asad, or not held, get `400`. See PSX-Manual-Agent-Spec.md.
 - A view-only token gives read access to all profiles; a trade token can also place orders on all profiles. Create one per device
   and revoke lost phones at once. Prefer view-only unless the app needs to trade.
 - Data is simulated money, but holdings and strategy are still private.

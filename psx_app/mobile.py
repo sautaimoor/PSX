@@ -2,6 +2,8 @@
 
 The dashboard issues tokens (Mobile API page). A "read" token can only read data. A "trade" token may also place simulated
 BUY/SELL orders, and nothing else: it can never change settings, touch other tokens or reach the dashboard's own endpoints.
+A "trade_manual" token (made for an outside agent) is a trade token that may only trade stocks the profile currently holds
+and that are managed by hand: stocks owned by Auto-buy or by Asad, and stocks not held at all, are refused by the server.
 Orders need a client_id so a retry after a dropped connection can never trade twice. Tokens are stored as SHA-256 hashes,
 so the server cannot show them again after creation.
 """
@@ -11,13 +13,17 @@ import re
 import secrets
 import time
 from flask import jsonify, request
-from . import db, trading, timeline, ledger, universe, scanner, signals
+from . import db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
+from . import indicators as ind
 from .util import iso, pkr, parse_iso, now_pkt, safe_symbol
 
 API_VERSION = 1
 MAX_TOKENS = 10
 MAX_FAILS, LOCK_SECONDS = 10, 15 * 60
-SCOPES = ("read", "trade")
+SCOPES = ("read", "trade", "trade_manual")
+TRADE_SCOPES = ("trade", "trade_manual")
+REASON_MAX = 200
+HISTORY_MAX_DAYS = 1000
 ORDERS_PER_MINUTE = 20
 CLIENT_ID_RE = re.compile(r"[A-Za-z0-9_\-]{8,64}")
 _fails = {}
@@ -31,7 +37,7 @@ def _hash(tok):
 def create_token(name, scope="read"):
     name = (name or "").strip()[:40]
     if scope not in SCOPES:
-        raise trading.OrderError("Token type must be 'read' (view only) or 'trade' (view and place orders)")
+        raise trading.OrderError("Token type must be 'read' (view only), 'trade' (view and place orders) or 'trade_manual' (place orders only on stocks you manage by hand)")
     if not name:
         raise trading.OrderError("Give the token a name, for example 'My phone'")
     if db.row("SELECT COUNT(*) n FROM api_tokens WHERE revoked=0")["n"] >= MAX_TOKENS:
@@ -162,6 +168,12 @@ def place(pid, token, body):
         shares = int(body.get("shares"))
     except (TypeError, ValueError):
         raise ValueError("shares must be a whole number")
+    reason = re.sub(r"\s+", " ", str(body.get("reason") or "")).strip()[:REASON_MAX]
+    if (token.get("scope") or "read") == "trade_manual":
+        owner = trading.owners(pid).get(symbol)
+        if owner != "manual":
+            raise ValueError(f"This token may only trade stocks you manage by hand. {symbol} is "
+                             + {"asad": "managed by Asad", "auto": "managed by Auto-buy"}.get(owner, "not held in this profile"))
     payload = json.dumps({"p": pid, "side": side, "symbol": symbol, "shares": shares}, sort_keys=True)
     with db.tx() as c:                                                           # reserve the id first: a crash can never lead to a second trade
         got = c.execute("INSERT OR IGNORE INTO api_orders(token_id,client_id,profile_id,payload,response,ts) VALUES(?,?,?,?,NULL,?)",
@@ -179,7 +191,7 @@ def place(pid, token, body):
         if len(recent) >= ORDERS_PER_MINUTE:
             raise ValueError(f"Too many orders: at most {ORDERS_PER_MINUTE} per minute per token")
         _order_times[token["id"]] = recent + [now]
-        t = trading.place_order(pid, symbol, side, shares, "MANUAL", f"Mobile app: {token['name']}")
+        t = trading.place_order(pid, symbol, side, shares, "MANUAL", f"Mobile app: {token['name']}" + (f" - {reason}" if reason else ""))
     except Exception:
         with db.tx() as c:
             c.execute("DELETE FROM api_orders WHERE token_id=? AND client_id=?", (token["id"], cid))   # nothing was traded: the id can be reused
@@ -212,10 +224,66 @@ def dashboard(pid):
             "generated": iso()}
 
 
-def holdings(pid):
+OWNERS = ("manual", "auto", "asad")
+
+
+def _owner_arg(owner):
+    owner = (owner or "").strip().lower() or None
+    if owner and owner not in OWNERS:
+        raise ValueError("owner must be manual, auto or asad")
+    return owner
+
+
+def holdings(pid, owner=None):
+    owner = _owner_arg(owner)
     pf = trading.portfolio(pid)
     eq = pf["scorecard"]["equity"] or 1
-    return [{**h, "weight_pct": round(h["value"] / eq * 100, 2)} for h in pf["holdings"]]
+    return [{**h, "weight_pct": round(h["value"] / eq * 100, 2)} for h in pf["holdings"] if not owner or h["owner"] == owner]
+
+
+def day_range(pid, owner=None):
+    """Today's PSX circuit limits and day range for the profile's holdings (optionally only one manager's)."""
+    owner = _owner_arg(owner)
+    r = ranges.today(pid)
+    if owner:
+        own = trading.owners(pid)
+        r["items"] = [i for i in r["items"] if own.get(i["symbol"]) == owner]
+    return r
+
+
+def history(symbol, days=120):
+    """Stored daily closes and volume for one stock, plus indicators worked out from the full stored history.
+    Only daily closes are stored: open, high and low of past days are not available."""
+    symbol = safe_symbol(symbol)
+    c = db.row("SELECT price_p, change_pct, quote_updated FROM companies WHERE symbol=?", (symbol,))
+    if not c:
+        raise ValueError(f"{symbol} is not in the discovered universe")
+    try:
+        days = max(20, min(int(days), HISTORY_MAX_DAYS))
+    except (TypeError, ValueError):
+        raise ValueError("days must be a number")
+    bars, _ = xmlstore.load_history(symbol)
+    closes = [b["c"] for b in bars]
+    out = {"symbol": symbol, "bars_stored": len(bars), "last_price": pkr(c["price_p"]), "last_change_pct": c["change_pct"],
+           "price_time": c["quote_updated"], "bars": [{"d": b["d"], "c": b["c"], "v": b["v"], "provisional": b["provisional"]} for b in bars[-days:]],
+           "indicators": {}, "note": "Daily closes only. Open, high and low of past days are not stored. A provisional bar is today's unfinished day."}
+    if len(closes) >= 20:
+        last = closes[-1]
+        r = lambda x: None if x is None else round(x, 4)
+        ret = lambda n: round((last / closes[-1 - n] - 1) * 100, 2) if len(closes) > n else None
+        vols = [b["v"] for b in bars[-20:] if b["v"]]
+        moves = [abs(closes[i] / closes[i - 1] - 1) * 100 for i in range(max(1, len(closes) - 14), len(closes))]
+        w = closes[-252:]
+        out["indicators"] = {
+            "sma20": r(ind.sma(closes, 20)), "sma50": r(ind.sma(closes, 50)), "sma200": r(ind.sma(closes, 200)),
+            "ema12": r(ind.ema(closes, 12)), "ema26": r(ind.ema(closes, 26)), "rsi14": r(ind.rsi(closes)), "macd": r(ind.macd(closes)),
+            "volatility_pct": r(ind.volatility_pct(closes)), "avg_daily_move_pct_14d": r(sum(moves) / len(moves)) if moves else None,
+            "support_20d": min(closes[-20:]), "resistance_20d": max(closes[-20:]), "high_52w": max(w), "low_52w": min(w),
+            "from_52w_high_pct": round((last / max(w) - 1) * 100, 2),
+            "return_1d_pct": ret(1), "return_5d_pct": ret(5), "return_20d_pct": ret(20), "return_60d_pct": ret(60),
+            "avg_volume_20d": int(sum(vols) / len(vols)) if vols else None,
+            "volume_vs_avg": round(bars[-1]["v"] / (sum(vols) / len(vols)), 2) if vols and bars[-1]["v"] else None}
+    return out
 
 
 def trades(pid, limit):
@@ -232,7 +300,7 @@ def notifications(pid=None, after=0, limit=30):
         q += " AND (profile_id=? OR profile_id=0)"
         args.append(pid)
     order = "ASC" if after else "DESC"
-    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert') ORDER BY id {order} LIMIT 400", args)
+    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder') ORDER BY id {order} LIMIT 400", args)
     if not after:
         rows.reverse()
     names = {p["id"]: p["name"] for p in trading.list_profiles()}
@@ -255,9 +323,13 @@ def notifications(pid=None, after=0, limit=30):
             level = "warning" if needs_you else "trade"
             title = (f"{'Bought' if tr[0]['side'] == 'BUY' else 'Sold'} {tr[0]['shares']:,} {tr[0]['symbol']}" if len(tr) == 1
                      else f"{len(tr)} trades by the autopilot")
+            if e["kind"] == "priceorder":
+                title = e["message"]
             body = [f"{'Bought' if t['side'] == 'BUY' else 'Sold'} {t['shares']:,} {t['symbol']} @ PKR {t['price']:,.2f}"
                     + (f" ({t['realized']:+,.2f} realised)" if t["realized"] is not None else "") + (f" - {t['reason']}" if t["reason"] else "")
                     for t in tr]
+        elif e["kind"] == "priceorder":
+            level, title, body = "warning", e["message"], []               # an order that expired unfilled
         elif needs_you:
             level, title, body = "warning", e["message"], warns[:3]
         else:
@@ -265,6 +337,36 @@ def notifications(pid=None, after=0, limit=30):
         out.append({"id": e["id"], "ts": e["ts"], "profile_id": e["profile_id"] or None, "profile": names.get(e["profile_id"]),
                     "level": level, "title": title, "body": body[:6], "trades": tr})
     return {"notifications": out[-limit:] if after else out[-limit:], "cursor": cursor}
+
+
+# ---------------- price orders ----------------
+def po_check(pid, symbol, side, shares, price):
+    """Today's range for a stock, and (when price is given) when an order at that price would fire and any cautions."""
+    if price in (None, ""):
+        return priceorders.range_info(symbol)
+    return priceorders.check(pid, symbol, side, shares, price)
+
+
+def po_create(pid, token, body):
+    cid = str(body.get("client_id") or "")
+    if not CLIENT_ID_RE.fullmatch(cid):
+        raise ValueError("client_id is required: 8-64 letters, digits, - or _. Make a new one for each price order and reuse it only to retry that same order")
+    symbol = safe_symbol(body.get("symbol"))
+    if (token.get("scope") or "read") == "trade_manual":
+        owner = trading.owners(pid).get(symbol)
+        if owner != "manual":
+            raise ValueError(f"This token may only trade stocks you manage by hand. {symbol} is "
+                             + {"asad": "managed by Asad", "auto": "managed by Auto-buy"}.get(owner, "not held in this profile"))
+    now = time.time()
+    recent = [t for t in _order_times.get(token["id"], []) if now - t < 60]
+    if len(recent) >= ORDERS_PER_MINUTE:
+        raise ValueError(f"Too many orders: at most {ORDERS_PER_MINUTE} per minute per token")
+    confirm = body.get("confirm") in (True, "true", "True", 1, "1")
+    r = priceorders.create(pid, symbol, body.get("side"), body.get("shares"), body.get("price"), confirm=confirm, source=f"api: {token['name']}",
+                           client_id=cid, reason=body.get("reason"))
+    if not r["replayed"]:
+        _order_times[token["id"]] = recent + [now]
+    return r
 
 
 # ---------------- the endpoint catalog (one source for the Mobile API page, OpenAPI and the tests) ----------------
@@ -291,7 +393,9 @@ CATALOG = [
                    "status": {"headline": "Market open", "market_open": True}, "indices": [{"label": "KSE-100", "last": 177417.71, "change_pct": 0.38, "stale": False, "asof": None}],
                    "generated": "2026-12-01T11:30:00+05:00"}),
     dict(id="holdings", group="Dashboard", method="GET", path="/profiles/{id}/holdings", scope="read", title="Holdings",
-         desc="Open positions with price, profit/loss, verdict and weight in the portfolio. owner says who manages each one: manual (you), auto (Auto-buy) or asad (the Asad agent).", params=[_P],
+         desc="Open positions with price, profit/loss, verdict and weight in the portfolio. owner says who manages each one: manual (you), auto (Auto-buy) or asad (the Asad agent). "
+              "Add ?owner=manual to get only the stocks managed by hand.",
+         params=[_P, {"name": "owner", "in": "query", "required": False, "desc": "manual, auto or asad. Without it every holding is returned", "example": "manual"}],
          response={"holdings": [{"symbol": "EFERT", "name": "Engro Fertilizers", "shares": 1000, "avg_cost": 220.07, "cost": 220070.0, "price": 224.5, "value": 224500.0,
                                  "pl": 4430.0, "pl_pct": 2.01, "change_pct": 0.8, "shariah": "Islamic", "verdict": "BUY", "signal_source": "investing",
                                  "signal_ts": "2026-12-01T11:20:00+05:00", "rsi": 58.2, "macd": 1.1, "ma_buy": 9, "ma_sell": 3, "weight_pct": 19.6, "manual_lock": 1, "owner": "manual"}]}),
@@ -318,6 +422,26 @@ CATALOG = [
          response={"symbol": "EFERT", "name": "Engro Fertilizers", "sector": "Fertilizer", "price": 224.5, "change_pct": 0.8, "volume": 1250000, "risk_tier": "MEDIUM",
                    "shariah": "Islamic", "volatility_pct": 1.4, "price_time": "2026-12-01T11:25:00+05:00", "verdict": "BUY", "verdict_source": "investing",
                    "rsi": 58.2, "macd": 1.1, "ma_buy": 9, "ma_sell": 3}),
+    dict(id="day_range", group="Dashboard", method="GET", path="/profiles/{id}/day-range", scope="read", title="Today's range of the holdings",
+         desc="For each holding: PSX's circuit limits for today (fixed at the open), the day's low and high so far, where the price sits, and whether the profile's profit target "
+              "and loss limit can trigger today. Add ?owner=manual for the hand-managed stocks only. Reads PSX pages, so the first call can take a few seconds.",
+         params=[_P, {"name": "owner", "in": "query", "required": False, "desc": "manual, auto or asad", "example": "manual"}],
+         response={"items": [{"symbol": "EFERT", "price": 224.5, "avg_cost": 220.07, "circuit": {"low": 202.05, "high": 246.95}, "day": {"low": 223.1, "high": 225.9},
+                              "source": "PSX company page", "asof": "2026-12-01T11:25:00+05:00", "state": "mid", "state_text": "Trading in the middle of today's range.",
+                              "notes": ["Your profit target (PKR 264.08) is above today's upper limit (PKR 246.95), so it cannot trigger today."],
+                              "target_price": 264.08, "stop_price": 198.06, "to_upper_pct": 10.0, "to_lower_pct": 10.0, "day_pos_pct": 50.0}],
+                   "max_profit_pct": 20.0, "max_loss_pct": 10.0, "about": "The limit is the price band PSX fixes at the open ..."}),
+    dict(id="stock_history", group="Buy and sell", method="GET", path="/stocks/{symbol}/history", scope="read", title="Price history and indicators",
+         desc="Stored daily closes and volume (newest last) plus indicators worked out from the whole stored history: moving averages, RSI, MACD, volatility, 20-day support and "
+              "resistance, 52-week range, 1/5/20/60-day returns and volume against its 20-day average. Daily closes only: open, high and low of past days are not stored.",
+         params=[{"name": "symbol", "in": "path", "required": True, "desc": "PSX symbol", "example": "EFERT"},
+                 {"name": "days", "in": "query", "required": False, "desc": "How many recent bars to return, 20-1000, default 120", "example": 120}],
+         response={"symbol": "EFERT", "bars_stored": 640, "last_price": 224.5, "last_change_pct": 0.8, "price_time": "2026-12-01T11:25:00+05:00",
+                   "bars": [{"d": "2026-12-01", "c": 224.5, "v": 1250000, "provisional": True}],
+                   "indicators": {"sma20": 221.3, "sma50": 218.9, "sma200": 205.4, "ema12": 222.1, "ema26": 220.0, "rsi14": 58.2, "macd": 1.1, "volatility_pct": 1.4,
+                                  "avg_daily_move_pct_14d": 1.1, "support_20d": 214.0, "resistance_20d": 226.8, "high_52w": 231.0, "low_52w": 170.2, "from_52w_high_pct": -2.8,
+                                  "return_1d_pct": 0.8, "return_5d_pct": 2.1, "return_20d_pct": 5.4, "return_60d_pct": 9.9, "avg_volume_20d": 980000, "volume_vs_avg": 1.28},
+                   "note": "Daily closes only. Open, high and low of past days are not stored. A provisional bar is today's unfinished day."}),
     dict(id="stock_detail", group="Buy and sell", method="GET", path="/stocks/{symbol}/detail", scope="read", title="Full stock page",
          desc="Price, performance, technical and fundamental sections: the same data as the dashboard's Stock Detail page.",
          params=[{"name": "symbol", "in": "path", "required": True, "desc": "PSX symbol", "example": "EFERT"}], response=None),
@@ -332,13 +456,55 @@ CATALOG = [
     dict(id="order", group="Buy and sell", method="POST", path="/profiles/{id}/orders", scope="trade", title="Place a BUY or SELL order",
          desc="Places one simulated order at the current price. Needs a trade token. client_id must be new for each order; send the same one only to retry "
               "that order after a dropped connection (the answer is replayed and nothing is traded twice). Orders are marked MANUAL, so autopilot leaves them "
-              "alone unless the profile manages manual holdings.",
+              "alone unless the profile manages manual holdings. A trade_manual token (for an outside agent) is accepted only for stocks the profile holds and manages by hand; "
+              "any other symbol is refused with a 400. reason is optional free text (up to 200 characters) shown in the trade history.",
          params=[_P], body=[{"name": "side", "required": True, "desc": "BUY or SELL", "example": "BUY"},
                             {"name": "symbol", "required": True, "desc": "PSX symbol", "example": "EFERT"},
                             {"name": "shares", "required": True, "desc": "Whole number of shares", "example": 100},
-                            {"name": "client_id", "required": True, "desc": "8-64 letters, digits, - or _ (for example a UUID)", "example": "7c1f2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b"}],
+                            {"name": "client_id", "required": True, "desc": "8-64 letters, digits, - or _ (for example a UUID)", "example": "7c1f2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b"},
+                            {"name": "reason", "required": False, "desc": "Why (optional, up to 200 characters)", "example": "Agent: trend broke below the 50-day average"}],
          response={"order": {"id": 13, "symbol": "EFERT", "side": "BUY", "shares": 100, "price": 224.5, "fee": 33.68, "realized": 0.0, "source": "MANUAL"},
                    "cash": 476715.13, "holding": {"symbol": "EFERT", "shares": 1100}, "replayed": False}),
+    dict(id="price_orders", group="Price orders", method="GET", path="/profiles/{id}/price-orders", scope="read", title="Waiting price orders",
+         desc="Orders that wait for a price: buy or sell a stock when it reaches a level you chose inside today's range. They are day orders and are placed as normal MANUAL orders "
+              "when the price is reached. Default: the ones still waiting. status=all adds the last 60 finished ones (filled, expired, cancelled, failed).",
+         params=[_P, {"name": "status", "in": "query", "required": False, "desc": "waiting (default) or all", "example": "waiting"}],
+         response={"orders": [{"id": 3, "symbol": "EFERT", "name": "Engro Fertilizers", "side": "SELL", "shares": 500, "price": 232.0, "direction": "up", "kind": "take profit",
+                               "fires_when": "Sell when the price rises to PKR 232.00 or higher", "status": "pending", "price_now": 224.5, "away_pct": 3.34,
+                               "created": "2026-12-02T09:50:00+05:00", "expires": "2026-12-02", "note": None, "trade_id": None, "filled_at": None,
+                               "source": "dashboard", "reason": ""}]}),
+    dict(id="price_order_check", group="Price orders", method="GET", path="/profiles/{id}/price-orders/check", scope="read", title="Check a price against today's range",
+         desc="Nothing is saved. With only symbol it returns today's price limits and the day's range so far. With side, shares and price it also says when such an order would fire, what it "
+              "would cost, and any cautions. A caution with confirm=true (the price is outside today's limits, so it can never be reached today) must be confirmed when you create the order.",
+         params=[_P, {"name": "symbol", "in": "query", "required": True, "desc": "PSX symbol", "example": "EFERT"},
+                 {"name": "side", "in": "query", "required": False, "desc": "BUY or SELL", "example": "SELL"},
+                 {"name": "shares", "in": "query", "required": False, "desc": "Whole number of shares", "example": 500},
+                 {"name": "price", "in": "query", "required": False, "desc": "The level in PKR", "example": 232.0}],
+         response={"symbol": "EFERT", "name": "Engro Fertilizers", "side": "SELL", "shares": 500, "price": 232.0, "price_now": 224.5, "direction": "up", "kind": "take profit",
+                   "fires_when": "Sell when the price rises to PKR 232.00 or higher", "away_pct": 3.34,
+                   "range": {"circuit": {"low": 207.7, "high": 241.3}, "day": {"low": 223.1, "high": 225.9}, "estimated": False, "source": "PSX company page", "market_open": True},
+                   "expires": "2026-12-02", "estimate": {"gross": 116000.0, "fee": 174.0, "total": 115826.0},
+                   "cautions": [], "notes": ["Prices are checked every few minutes while the market is open."], "needs_confirm": False}),
+    dict(id="price_order_create", group="Price orders", method="POST", path="/profiles/{id}/price-orders", scope="trade", title="Set a price order",
+         desc="Buy or sell when the price reaches a level. If the level is above the current price it fires when the price rises to it, if below when it falls to it. "
+              "If the level is outside today's price limits it is refused with a caution unless confirm is true (it can then never fire today and is cancelled at the end of the day). "
+              "client_id must be new for each order; resend the same one only to retry. A trade_manual token works only for stocks the profile holds and manages by hand. Day order: "
+              "it expires at the close of the trading day it was made for.",
+         params=[_P], body=[{"name": "side", "required": True, "desc": "BUY or SELL", "example": "SELL"},
+                            {"name": "symbol", "required": True, "desc": "PSX symbol", "example": "EFERT"},
+                            {"name": "shares", "required": True, "desc": "Whole number of shares", "example": 500, "type": "integer"},
+                            {"name": "price", "required": True, "desc": "The level in PKR", "example": 232.0, "type": "number"},
+                            {"name": "client_id", "required": True, "desc": "8-64 letters, digits, - or _ (for example a UUID)", "example": "9d2b6f40-1c3e-4a7b-8e5d-0f1a2b3c4d5e"},
+                            {"name": "confirm", "required": False, "desc": "true to set it although the level is outside today's limits", "example": False, "type": "boolean"},
+                            {"name": "reason", "required": False, "desc": "Why (optional, up to 200 characters)", "example": "Take profit near resistance"}],
+         response={"order": {"id": 3, "symbol": "EFERT", "name": "Engro Fertilizers", "side": "SELL", "shares": 500, "price": 232.0, "direction": "up", "kind": "take profit",
+                             "fires_when": "Sell when the price rises to PKR 232.00 or higher", "status": "pending", "price_now": 224.5, "away_pct": 3.34,
+                             "created": "2026-12-02T09:50:00+05:00", "expires": "2026-12-02", "note": None, "trade_id": None, "filled_at": None, "source": "api: My agent", "reason": ""},
+                   "check": {"cautions": [], "needs_confirm": False}, "replayed": False}),
+    dict(id="price_order_cancel", group="Price orders", method="DELETE", path="/profiles/{id}/price-orders/{order_id}", scope="trade", title="Cancel a waiting price order",
+         desc="Cancels one waiting order. Needs a trade token (any type). An order already being filled or finished cannot be cancelled.",
+         params=[_P, {"name": "order_id", "in": "path", "required": True, "desc": "Price order id from the list", "example": 3}],
+         response={"order": {"id": 3, "symbol": "EFERT", "status": "cancelled"}}),
     dict(id="notifications", group="Notifications", method="GET", path="/notifications", scope="read", title="Notifications",
          desc="Only things worth a phone alert: autopilot and guardrail trades, items needing your decision, system problems. First call returns the latest and a "
               "cursor; send the cursor back as after to get only newer ones. Poll every 1-5 minutes.",
@@ -369,7 +535,7 @@ def openapi(server_url="http://localhost:8501"):
             op["responses"]["403"] = {"description": "The token is view-only"}
         if e["method"] == "POST":
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"type": "object", "required": [b["name"] for b in e["body"] if b["required"]],
-                                 "properties": {b["name"]: {"type": "integer" if b["name"] == "shares" else "string", "description": b["desc"], "example": b["example"]}
+                                 "properties": {b["name"]: {"type": b.get("type") or ("integer" if b["name"] == "shares" else "string"), "description": b["desc"], "example": b["example"]}
                                                 for b in e["body"]}}}}}
         paths.setdefault(re.sub(r"\{id\}", "{id}", e["path"]), {})[e["method"].lower()] = op
     return {"openapi": "3.0.3", "info": {"title": "PSX Smart Advisor mobile API", "version": str(API_VERSION),
@@ -402,7 +568,7 @@ def register(app):
                 _fails[ip] = f
                 return deny("Invalid or revoked token", 401)
             _fails.pop(ip, None)
-            if scope == "trade" and (row.get("scope") or "read") != "trade":
+            if scope == "trade" and (row.get("scope") or "read") not in TRADE_SCOPES:
                 r = jsonify(error="This token is view-only. Create a trade token on the Mobile API page to place orders")
                 r.status_code = 403
                 return r
@@ -429,14 +595,20 @@ def register(app):
     add("/profiles", lambda: {"profiles": profiles_summary()}, "m_profiles")
     add("/profiles/<int:pid>", lambda pid: profile_detail(pid), "m_profile")
     add("/profiles/<int:pid>/dashboard", lambda pid: dashboard(pid), "m_dashboard")
-    add("/profiles/<int:pid>/holdings", lambda pid: {"holdings": holdings(pid)}, "m_holdings")
+    add("/profiles/<int:pid>/holdings", lambda pid: {"holdings": holdings(pid, request.args.get("owner"))}, "m_holdings")
+    add("/profiles/<int:pid>/day-range", lambda pid: day_range(pid, request.args.get("owner")), "m_day_range")
     add("/profiles/<int:pid>/trades", lambda pid: {"trades": trades(pid, lim())}, "m_trades")
     add("/profiles/<int:pid>/ledger", lambda pid: ledger.entries(pid, request.args.get("filter") or "all", lim(100, 500), request.args.get("before") or None), "m_ledger")
     add("/stocks", lambda: stocks(request.args.get("q"), lim(20, 100)), "m_stocks")
     add("/stocks/<symbol>", lambda symbol: stock(symbol), "m_stock")
+    add("/stocks/<symbol>/history", lambda symbol: history(symbol, request.args.get("days") or 120), "m_stock_history")
     add("/stocks/<symbol>/detail", lambda symbol: stockview.view(safe_symbol(symbol)), "m_stock_detail")
     add("/profiles/<int:pid>/orders/preview", lambda pid: preview_order(pid, request.args.get("symbol"), request.args.get("side"), request.args.get("shares")), "m_preview")
     add("/profiles/<int:pid>/orders", lambda pid, token: place(pid, token, body()), "m_order", methods=("POST",), scope="trade", pass_token=True)
+    add("/profiles/<int:pid>/price-orders", lambda pid: {"orders": priceorders.list_orders(pid, request.args.get("status") or "waiting")}, "m_po_list")
+    add("/profiles/<int:pid>/price-orders/check", lambda pid: po_check(pid, request.args.get("symbol"), request.args.get("side"), request.args.get("shares"), request.args.get("price")), "m_po_check")
+    add("/profiles/<int:pid>/price-orders", lambda pid, token: po_create(pid, token, body()), "m_po_create", methods=("POST",), scope="trade", pass_token=True)
+    add("/profiles/<int:pid>/price-orders/<int:order_id>", lambda pid, order_id: {"order": priceorders.cancel(pid, order_id, "Cancelled through the API")}, "m_po_cancel", methods=("DELETE",), scope="trade")
     add("/notifications", lambda: notifications(int(request.args["profile_id"]) if request.args.get("profile_id") else None,
                                                 int(request.args.get("after") or 0), lim(30, 100)), "m_notifications")
     add("/openapi.json", lambda: openapi(request.host_url), "m_openapi")

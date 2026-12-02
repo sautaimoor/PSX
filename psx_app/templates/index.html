@@ -48,6 +48,14 @@ label.f input,label.f select{color:var(--ink);font-size:14px}
 .chk{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:13px}
 .modal{position:fixed;inset:0;background:rgba(15,20,35,.4);display:none;align-items:center;justify-content:center;z-index:9}
 .modal.on{display:flex}.modal .box{background:#fff;border-radius:12px;padding:20px;width:360px}
+.modal .box.wide{width:420px;max-width:94vw;max-height:94vh;overflow:auto}
+.seg{display:flex;border:1px solid #cdd3de;border-radius:8px;overflow:hidden;margin:8px 0}.seg button{flex:1;border:0;border-radius:0;background:#fff;padding:8px 6px}
+.seg button+button{border-left:1px solid #cdd3de}.seg button.on{background:var(--blue);color:#fff}.seg button.on.sellc{background:var(--red)}.seg button:disabled{opacity:.4}
+.pochips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pochips button{padding:2px 9px;font-size:12px;border-radius:99px}
+.pot{position:absolute;top:-4px;width:4px;height:18px;margin-left:-2px;background:#dc6803;border-radius:2px}
+.pocau{background:#fffaeb;border:1px solid #fedf89;color:#93370d;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12.5px;line-height:1.4}
+.pocau.bad{background:#fef3f2;border-color:#fecdca;color:#b42318}.pook{background:#ecfdf3;border:1px solid #abefc6;color:#067647;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12.5px}
+.ponote{font-size:11.5px;color:var(--mut);line-height:1.4;margin:4px 0}.pot-row.done td{color:var(--mut)}
 #toast{position:fixed;bottom:18px;right:18px;background:#1d2433;color:#fff;padding:10px 14px;border-radius:8px;display:none;max-width:420px;z-index:10}
 .mut{color:var(--mut)}.small{font-size:12px}
 .rcp{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line)}.rcp:last-child{border:0}.rcp .nm{flex:1;min-width:0}.rcp .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rcp button{flex:none}
@@ -237,6 +245,8 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
 
   <section class="tab" id="t-port">
     <h2>Holdings by risk</h2><div class="mgrs" id="mgrStrip"></div><div id="riskMix"></div><div class="wrap"><table id="holdTable"></table></div><div class="small mut" id="drAbout" style="margin-top:6px">The <b>limit</b> is the price band PSX fixes at the open from yesterday's close; the price cannot trade outside it today. The <b>day range</b> is the low and high so far.</div>
+    <h2>Price orders</h2><div class="small mut" style="margin-bottom:6px">Buy or sell when a stock reaches a price you choose inside today's range. They are day orders and are checked every few minutes while the market is open.</div>
+    <div class="wrap"><table id="poTable"></table></div>
     <div class="row"><h2 style="margin:0">Trade history</h2>
       <label class="chk"><input type="checkbox" id="allEpochs"> include before last reset</label>
       <select id="srcFilter"><option value="">All sources</option><option>MANUAL</option><option>AUTOPILOT</option><option>GUARDRAIL</option><option>ASAD</option></select>
@@ -470,7 +480,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     <div class="panel"><h3>Sign in: tokens</h3>
       <div class="small mut">Send <code>Authorization: Bearer psx_...</code> on every request. A <b>view only</b> token reads profile, dashboard, holdings, trades, ledger, notifications. A <b>trade</b> token can also place simulated BUY and SELL orders. Neither can change settings or create tokens. Create one per device and revoke a lost phone at once.</div>
       <div class="form" style="margin-top:8px"><label class="f">Token name<input type="text" id="mtName" placeholder="My phone" maxlength="40"></label>
-        <label class="f">Type<select id="mtScope"><option value="read">View only</option><option value="trade">View and trade</option></select></label><button class="pri" id="mtCreate">Create token</button></div>
+        <label class="f">Type<select id="mtScope"><option value="read">View only</option><option value="trade">View and trade</option><option value="trade_manual">Trade manual stocks only (for an agent)</option></select></label><button class="pri" id="mtCreate">Create token</button></div>
       <div id="mtNew" class="small" style="margin-top:8px"></div>
       <div class="wrap" style="margin:8px 0 0"><table id="mtTable"></table></div>
     </div>
@@ -505,10 +515,20 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
   <footer>Simulated trading with virtual money. Verdicts are technical indicators, not investment advice. Investing.com data may be delayed.</footer>
 </main>
 
-<div class="modal" id="buyModal"><div class="box">
-  <h3 id="bmTitle"></h3><div class="small mut" id="bmInfo"></div>
-  <label class="f" style="margin:12px 0">Shares<input type="number" id="bmQty" min="1" value="100"></label>
-  <div id="bmCost" class="small" style="margin-bottom:12px"></div>
+<div class="modal" id="buyModal"><div class="box wide">
+  <h3 id="bmTitle" style="margin:0 0 2px"></h3><div class="small mut" id="bmInfo"></div>
+  <div class="seg" id="trSide"><button data-side="BUY">Buy</button><button data-side="SELL">Sell</button></div>
+  <div class="seg" id="trWhen"><button data-w="now">Now</button><button data-w="price">At a price</button></div>
+  <label class="f" style="margin:8px 0">Shares<input type="number" id="bmQty" min="1" value="100"></label>
+  <div id="trHeld" class="small mut" style="margin:-4px 0 8px"></div>
+  <div id="trPriceBox" style="display:none">
+    <label class="f">Trade when the price reaches (PKR)<input type="number" id="trPrice" step="0.05" min="0"></label>
+    <div class="pochips" id="trChips"></div>
+    <div id="trBar"></div>
+    <div id="trMsg"></div>
+    <label class="chk" id="poConfirmRow" style="display:none;margin:6px 0"><input type="checkbox" id="poConfirm"> <span>I understand this price is outside today's range and the order will not fire</span></label>
+  </div>
+  <div id="bmCost" class="small" style="margin:8px 0 12px"></div>
   <div class="row"><button class="pri" id="bmOk">Buy</button><button id="bmCancel">Cancel</button></div>
 </div></div>
 <div id="toast"></div>
@@ -615,15 +635,63 @@ $('btnRefreshU').onclick=async()=>{const r=await act(()=>api('/api/universe/refr
 window.watchSym=async s=>{if(!S.pid)return toast('Create a profile first',true);await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:true}),s+' added to watchlist');loadProfiles()};
 window.refSig=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/signal/refresh',{symbol:s}));b.disabled=false;
   if(r){toast(r.signal.note?r.signal.note:`${s}: ${r.signal.verdict} (${r.signal.source})`,!!r.signal.note);loadOpp()}};
-let buySym=null;
-window.openBuy=s=>{if(!S.pid)return toast('Create a profile first',true);buySym=s;const c=S.opp.companies.find(x=>x.symbol===s);
-  $('bmTitle').textContent='Buy '+s;$('bmInfo').textContent=`${c.name||''} - PKR ${fmt(c.price)} - ${c.verdict||'no verdict'}`;
-  $('bmQty').value=Math.max(1,Math.floor(50000/c.price));calcCost();$('buyModal').classList.add('on')};
-function calcCost(){const c=S.opp.companies.find(x=>x.symbol===buySym),q=+$('bmQty').value||0,fee=(S.settings?.fee_bps??15)/10000;
-  $('bmCost').textContent=`Estimated cost PKR ${fmt(q*c.price*(1+fee))} (incl. ~${fmt(q*c.price*fee)} fees)`}
-$('bmQty').oninput=calcCost;$('bmCancel').onclick=()=>$('buyModal').classList.remove('on');
-$('bmOk').onclick=async()=>{const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:buySym,side:'BUY',shares:+$('bmQty').value}));
-  if(r){$('buyModal').classList.remove('on');toast(`Bought ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio();if($('t-stk').classList.contains('on'))loadStockLists()}};
+let TR={sym:null,side:'BUY',when:'now',info:null,held:0,seq:0,need:false};
+window.openBuy=s=>openTrade(s,'BUY','now');
+window.openTrade=async(s,side,when)=>{if(!S.pid)return toast('Create a profile first',true);
+  let info;try{info=await api('/api/priceorders/range/'+s)}catch(e){return toast(e.message,true)}
+  const h=(S.pf&&S.pf.holdings||[]).find(x=>x.symbol===s),held=h?h.shares:0;
+  if(side==='SELL'&&!held)return toast(`You do not hold ${s}`,true);
+  TR={sym:s,side,when:when||'now',info,held,seq:0,need:false};
+  $('bmQty').value=side==='SELL'?held:Math.max(1,Math.floor(50000/info.price_now));
+  $('trPrice').value=info.price_now.toFixed(2);$('poConfirm').checked=false;trDraw();$('buyModal').classList.add('on')};
+function trDraw(){const i=TR.info,sell=TR.side==='SELL',pr=TR.when==='price';
+  $('bmTitle').textContent=(sell?'Sell ':'Buy ')+TR.sym;
+  $('bmInfo').textContent=`${i.name||''} - PKR ${fmt(i.price_now)} now${i.change_pct!=null?` (${i.change_pct>=0?'+':''}${fmt(i.change_pct,1)}% today)`:''}`;
+  document.querySelectorAll('#trSide button').forEach(b=>{b.classList.toggle('on',b.dataset.side===TR.side);b.classList.toggle('sellc',b.dataset.side==='SELL');b.disabled=b.dataset.side==='SELL'&&!TR.held});
+  document.querySelectorAll('#trWhen button').forEach(b=>b.classList.toggle('on',b.dataset.w===TR.when));
+  $('trPriceBox').style.display=pr?'block':'none';
+  $('trHeld').textContent=sell?`You hold ${fmt(TR.held,0)} shares`:'';
+  $('trChips').innerHTML=[-3,-1,1,3].map(p=>`<button class="sm" onclick="trChip(${p})">${p>0?'+':''}${p}%</button>`).join('')+`<span class="small mut">from the price now</span>`;
+  $('bmOk').textContent=pr?'Set price order':(sell?'Sell now':'Buy now');$('bmOk').className=sell&&!pr?'dng':'pri';
+  trCost();if(pr)trCheck()}
+function trCost(){const i=TR.info,q=+$('bmQty').value||0,fee=(S.settings?.fee_bps??15)/10000,pr=TR.when==='price',px=pr?(+$('trPrice').value||i.price_now):i.price_now,sell=TR.side==='SELL';
+  $('bmCost').textContent=sell?`${pr?'About':'Estimated'} proceeds PKR ${fmt(q*px*(1-fee))} (after ~${fmt(q*px*fee)} fees)`:`${pr?'About':'Estimated'} cost PKR ${fmt(q*px*(1+fee))} (incl. ~${fmt(q*px*fee)} fees)`}
+function trBar(){const i=TR.info,c=i.range.circuit,d=i.range.day,p=+$('trPrice').value;if(!c)return '';
+  const lo=Math.min(c.low,p||c.low)*0.995,hi=Math.max(c.high,p||c.high)*1.005,span=(hi-lo)||1,pc=x=>Math.max(0,Math.min(100,(x-lo)/span*100));
+  return `<div class="drb" style="margin:10px 0 4px"><i class="dd" style="left:${pc(c.low)}%;width:${pc(c.high)-pc(c.low)}%;background:#d0d5dd"></i>${d?`<i class="dd" style="left:${pc(d.low)}%;width:${Math.max(1.5,pc(d.high)-pc(d.low))}%" title="Today's low and high so far"></i>`:''}
+   <b class="dp" style="left:${pc(i.price_now)}%" title="Price now"></b>${p?`<span class="pot" style="left:${pc(p)}%" title="Your price"></span>`:''}</div>
+   <div class="small"><span class="mut">${i.range.market_open?"Today's":"Next session's"} limits</span> ${fmt(c.low)} &ndash; ${fmt(c.high)}${d?` &middot; <span class="mut">Day so far</span> ${fmt(d.low)} &ndash; ${fmt(d.high)}`:''}</div>
+   <div class="small mut"><b style="color:#1570ef">|</b> price now &nbsp; <b style="color:#dc6803">|</b> your price</div>`}
+let trT=null;
+function trCheck(){clearTimeout(trT);$('trBar').innerHTML=trBar();trT=setTimeout(async()=>{const my=++TR.seq,price=+$('trPrice').value,qty=+$('bmQty').value;
+  if(!price||!qty){$('trMsg').innerHTML='';return}
+  let r;try{r=await api('/api/priceorders/check',{profile_id:S.pid,symbol:TR.sym,side:TR.side,shares:qty,price:price})}
+  catch(e){if(my!==TR.seq)return;TR.need=false;$('poConfirmRow').style.display='none';$('trMsg').innerHTML=`<div class="pocau bad">${esc(e.message)}</div>`;trOk();return}
+  if(my!==TR.seq)return;TR.need=r.needs_confirm;$('poConfirmRow').style.display=r.needs_confirm?'flex':'none';if(!r.needs_confirm)$('poConfirm').checked=false;
+  $('trMsg').innerHTML=(r.needs_confirm?'':`<div class="pook"><b>${esc(r.fires_when)}</b> (${r.away_pct>=0?'+':''}${fmt(r.away_pct,1)}% from now) &middot; ${esc(r.kind)}</div>`)+
+   r.cautions.map(c=>`<div class="pocau${c.confirm?' bad':''}">&#9888; ${esc(c.text)}</div>`).join('')+r.notes.map(n=>`<div class="ponote">${esc(n)}</div>`).join('');trOk()},250)}
+function trOk(){$('bmOk').disabled=TR.when==='price'&&TR.need&&!$('poConfirm').checked}
+window.trChip=p=>{$('trPrice').value=(TR.info.price_now*(1+p/100)).toFixed(2);trCost();trCheck()};
+document.querySelectorAll('#trSide button').forEach(b=>b.onclick=()=>{if(b.disabled)return;TR.side=b.dataset.side;$('bmQty').value=TR.side==='SELL'?TR.held:Math.max(1,Math.floor(50000/TR.info.price_now));$('poConfirm').checked=false;trDraw()});
+document.querySelectorAll('#trWhen button').forEach(b=>b.onclick=()=>{TR.when=b.dataset.w;$('poConfirm').checked=false;trDraw()});
+$('bmQty').oninput=()=>{trCost();if(TR.when==='price')trCheck()};$('trPrice').oninput=()=>{trCost();trCheck()};$('poConfirm').onchange=trOk;
+$('bmCancel').onclick=()=>$('buyModal').classList.remove('on');
+$('bmOk').onclick=async()=>{const sell=TR.side==='SELL',q=+$('bmQty').value;
+  if(TR.when==='price'){const r=await act(()=>api('/api/priceorders',{profile_id:S.pid,symbol:TR.sym,side:TR.side,shares:q,price:+$('trPrice').value,confirm:$('poConfirm').checked}));
+    if(r){$('buyModal').classList.remove('on');toast('Price order set: '+r.order.fires_when);loadPortfolio()}return}
+  const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:TR.sym,side:TR.side,shares:q}));
+  if(r){$('buyModal').classList.remove('on');toast(`${sell?'Sold':'Bought'} ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio();if($('t-stk').classList.contains('on'))loadStockLists()}};
+async function loadPriceOrders(){const el=$('poTable');if(!S.pid){el.innerHTML='';return}
+  let r;try{r=await api(`/api/priceorders/${S.pid}?status=all`)}catch(e){el.innerHTML='';return}
+  const w=r.orders.filter(o=>o.status==='pending'||o.status==='filling'),d=r.orders.filter(o=>!(o.status==='pending'||o.status==='filling')).slice(0,6);
+  const st={pending:'waiting',filling:'filling',filled:'filled',expired:'expired',cancelled:'cancelled',failed:'failed'};
+  const row=o=>`<tr class="${w.includes(o)?'':'pot-row done'}"><td class="l"><b>${o.symbol}</b><div class="mut small">${esc(o.name||'')}</div></td><td>${o.side}</td><td>${fmt(o.shares,0)}</td><td class="l">${esc(o.fires_when)}<div class="mut small">${esc(o.kind)}</div></td>
+   <td>${w.includes(o)?`${fmt(o.price_now)}<div class="mut small">${o.away_pct>=0?'+':''}${fmt(o.away_pct,1)}% away</div>`:'-'}</td><td>${esc(o.expires||'')}</td>
+   <td class="l"><span class="tag ${o.status==='filled'?'A':o.status==='failed'?'src':'M'}">${st[o.status]||o.status}</span>${o.note?`<div class="mut small">${esc(o.note)}</div>`:''}</td>
+   <td>${o.status==='pending'?`<button class="sm dng" onclick="poCancel(${o.id})">Cancel</button>`:''}</td></tr>`;
+  el.innerHTML=(w.length||d.length)?`<tr><th class="l">Stock</th><th>Side</th><th>Shares</th><th class="l">Rule</th><th>Price now</th><th>Good for</th><th class="l">Status</th><th></th></tr>`+w.map(row).join('')+d.map(row).join(''):
+   `<tr><td class="l mut">No price orders. Use <b>Set price</b> on a holding, or <b>Buy</b> a stock and choose <b>At a price</b>.</td></tr>`}
+window.poCancel=async id=>{const r=await act(()=>api(`/api/priceorders/${S.pid}/${id}/cancel`,{}),'Price order cancelled');if(r)loadPriceOrders()};
 
 // ---------- portfolio ----------
 const RK={high:['High risk','Large daily price swings: can gain fast and fall fast.'],mid:['Mid risk','Moderate daily price swings.'],
@@ -642,7 +710,7 @@ function holdRow(h,aw){const sw=h.vol_pct==null?'swing not measured':`swings ${f
    <div class="hsub" title="${esc(h.risk_why)}">${sw} &middot; ${fmt(h.weight_pct,1)}% of portfolio</div></td>
    <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td class="l drc" id="dr-${h.symbol}"><span class="mut small">loading...</span></td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
    <td>${h.rsi==null?'-':fmt(h.rsi,1)}</td><td>${h.ma_buy??0} / ${h.ma_sell??0}</td><td>${verdict(h.verdict,h.signal_source)}</td>${agCell(aw,h)}
-   <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button></td></tr>`}
+   <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button> <button class="sm" title="Buy or sell when the price reaches a level you choose" onclick="openTrade('${h.symbol}','SELL','price')">Set price</button></td></tr>`}
 function renderHoldings(pf){
   renderManagers(pf);const aw=pf.agent_watch,mix=pf.risk_mix||{},hs=pf.holdings||[],cols=12+((aw&&aw.mode!=='off')?1:0);
   const tiers=['high','mid','low','unrated'].filter(t=>mix[t]&&mix[t].count);
@@ -670,7 +738,7 @@ async function loadDayRange(pid){
   catch(e){document.querySelectorAll('.drc').forEach(x=>{x.innerHTML='<span class="mut small">not available</span>'})}}
 async function loadPortfolio(){
   if(!S.pid){$('holdTable').innerHTML='';$('riskMix').innerHTML='';return}
-  await loadScore();const pf=S.pf;renderHoldings(pf);loadDayRange(S.pid);
+  await loadScore();const pf=S.pf;renderHoldings(pf);loadDayRange(S.pid);loadPriceOrders();
   const t=await api(`/api/trades/${S.pid}?all=${$('allEpochs').checked?1:0}`),f=$('srcFilter').value;
   $('tradeTable').innerHTML=`<tr><th class="l">Time (PKT)</th><th class="l">Stock</th><th>Side</th><th>Shares</th><th>Price</th><th>Fee</th><th>Realized P/L</th><th class="l">Source</th><th class="l">Reason</th></tr>`+
    (t.trades.filter(x=>!f||x.source===f).map(x=>`<tr><td class="l">${x.ts.replace('T',' ').slice(0,16)}</td><td class="l"><b>${x.symbol}</b></td><td>${x.side}</td><td>${fmt(x.shares,0)}</td><td>${fmt(x.price)}</td><td>${fmt(x.fee)}</td>
@@ -780,10 +848,11 @@ const MB={cat:null};
 const mbBase=()=>($('mbAddr').value.trim().replace(/\/+$/,'')||location.origin)+(MB.cat?MB.cat.base_path:'/api/m/v1');
 async function loadTokens(){
   const r=await api('/api/mobile/tokens');
-  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Type</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l">${t.scope==='trade'?'<span class="tag unv">view and trade</span>':'<span class="tag con">view only</span>'}</td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=6 class="l mut">No tokens yet.</td></tr>')}
+  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Type</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l">${t.scope==='trade'?'<span class="tag unv">view and trade</span>':t.scope==='trade_manual'?'<span class="tag unv">trade manual stocks only</span>':'<span class="tag con">view only</span>'}</td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=6 class="l mut">No tokens yet.</td></tr>')}
 $('mtCreate').onclick=async()=>{const scope=$('mtScope').value;if(scope==='trade'&&!confirm('A trade token can place BUY and SELL orders on all your profiles. Anyone who gets it can trade. Create it?'))return;
+  if(scope==='trade_manual'&&!confirm('This token can place BUY and SELL orders, but only on stocks that are managed by hand. Anyone who gets it can trade those stocks. Create it?'))return;
   const r=await act(()=>api('/api/mobile/tokens',{name:$('mtName').value,scope}));if(!r)return;$('mtName').value='';
-  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b> (${r.scope==='trade'?'view and trade':'view only'})<br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
+  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b> (${r.scope==='trade'?'view and trade':r.scope==='trade_manual'?'trade manual stocks only':'view only'})<br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
 window.revokeTok=async id=>{if(!confirm('Revoke this token? The phone using it will stop working.'))return;await act(()=>api('/api/mobile/tokens/revoke',{id}),'Token revoked');loadTokens()};
 async function loadMobile(){
   if(!$('mbAddr').value)$('mbAddr').value=location.origin;

@@ -8,7 +8,7 @@ from . import db, trading, market, scanner, universe, investing
 from .util import pkr, now_pkt, parse_iso, iso
 
 ACTOR = {"user": "you", "profile": "you", "autopilot": "autopilot", "scan": "autopilot", "alert": "system",
-         "whatsapp": "system", "system": "system", "agent": "system"}
+         "whatsapp": "system", "system": "system", "agent": "system", "priceorder": "you"}
 TRADE_ACTOR = {"MANUAL": "you", "AUTOPILOT": "autopilot", "GUARDRAIL": "guardrail", "ASAD": "autopilot"}
 
 
@@ -30,7 +30,7 @@ def _event_node(e, trades_by_id):
             det = json.loads(e["detail"])
         except ValueError:
             det = {}
-    tone = {"alert": "warn", "autopilot": "auto", "scan": "auto", "user": "you", "profile": "you"}.get(e["kind"], "info")
+    tone = {"alert": "warn", "autopilot": "auto", "scan": "auto", "user": "you", "profile": "you", "priceorder": "you"}.get(e["kind"], "info")
     if "needs your attention" in (e["message"] or ""):
         tone = "warn"
     node = {"id": f"e{e['id']}", "ts": e["ts"], "actor": ACTOR.get(e["kind"], "system"), "kind": e["kind"], "tone": tone,

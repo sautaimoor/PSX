@@ -60,6 +60,8 @@ Try everything with fake data first: add `--demo` to any command (uses ./demo_ho
 | Verdict, RSI, MACD, MA tally, news | Investing.com technical + news pages, cached ~50 min | Only for held, watched and manually refreshed stocks |
 | Fallback verdict | Computed from PSX prices | Labelled "computed"; can trigger **sells** only, never buys |
 
+**Price orders (manual trading).** In Portfolio Monitor press **Set price** on a holding, or **Buy** a stock and choose **At a price**. Pick Buy or Sell, the shares and a price; the window shows today's limits and day range and says when the order would fire ("Sell when the price rises to ..."). A price outside today's limits cannot be reached, so you get a caution and must tick a box to set it anyway. Waiting orders are listed under Portfolio Monitor with a Cancel button. They are day orders, placed as normal manual trades when the price is reached (checked every minute against quotes that refresh every few minutes, never on a quote older than 20 minutes), and are cancelled by a profile reset. The same is available in the Mobile API.
+
 Order of authority: guardrails (max profit / max loss) > autopilot signals > manual orders. Manual buys are
 protected from signal sells unless you tick "Autopilot may sell my manual buys". After an automated sell a stock
 is on a 2-day cooldown. Fees (15 bps/side) and PSX circuit limits (+/-7.5%) are simulated. Reset keeps trade
@@ -129,7 +131,7 @@ and **Withdraw cash** change the capital base (so a deposit is not counted as pr
 existed are rebuilt automatically from the trade history on first start.
 
 ## Mobile app
-The dashboard's **Mobile API** tab lists every endpoint with examples, creates tokens (view only, or view and trade) and downloads an OpenAPI file. See also MOBILE_API.md. Covers profiles, dashboard, holdings, trades, ledger, stock search, order preview, BUY/SELL orders (trade token, retry-safe with a client_id) and notifications.
+The dashboard's **Mobile API** tab lists every endpoint with examples, creates tokens (view only, view and trade, or **trade manual stocks only** for an outside agent) and downloads an OpenAPI file. See also MOBILE_API.md. Covers profiles, dashboard, holdings, trades, ledger, stock search, order preview, BUY/SELL orders (trade token, retry-safe with a client_id), price orders (buy or sell when a level is reached) and notifications.
 
 ## Day start and day end message
 
