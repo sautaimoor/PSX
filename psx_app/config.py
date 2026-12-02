@@ -50,7 +50,10 @@ DEFAULT_SETTINGS = {
     "waha_group_id": "",        # e.g. 120363012345678901@g.us (the WAHA WhatsApp account must be a member)
     "waha_group_name": "",
     "waha_recipients": [],      # [{id, kind, label, enabled}] - managed in Autopilot & WAHA Settings
-    "fee_bps": 15,              # commission+levies per side, basis points
+    "fee_bps": 15,              # broker commission per side, basis points (0.15%); the PSX charges are added exactly, see charges.py
+    "broker_min_per_share": 0.03,   # PKR; PSX Regulations: broker commission is "3p or 0.15% whichever is higher"
+    "sales_tax_pct": 15.0,      # Sindh sales tax on services, charged on the PSX trading fee and on the broker commission
+    "other_charges_bps": 0.0,   # optional: CDC / NCCPL and other charges, basis points of trade value
     "low_vol": 1.5,             # daily % stdev below this => low volatility
     "high_vol": 2.5,            # daily % stdev at/above this => high risk
     "vol_window": 90,           # trading days used for volatility

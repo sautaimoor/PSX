@@ -14,7 +14,7 @@ Honest limits: his opinion comes from past daily prices; it is not a forecast. S
 import logging
 import threading
 import time
-from . import agents, db, market, scanner, trading
+from . import agents, charges, db, market, scanner, trading
 from .agents import AgentError
 from .util import iso, now_pkt
 
@@ -244,12 +244,12 @@ def _buy(pid, cfg, p, res, started):
             res["notes"].append("Asad found no stock whose rule says buy now with a good enough track record")
         return
     equity = trading.portfolio(pid)["scorecard"]["equity"]
-    fee_mult = 1 + db.get_setting("fee_bps") / 10000.0
+    fee_mult = 1 + charges.all_in_rate()
     per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0)
     for sc, sym, comp, r in picks:
         cash = trading.get_profile(pid)["cash_p"] / 100.0
         spend = min(per, cash, remaining)
-        shares = int(spend / ((comp["price_p"] / 100.0) * fee_mult))
+        shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
         if shares < 1:
             res["notes"].append(f"{sym}: share price is above the amount available for it (PKR {spend:,.0f})")
             continue

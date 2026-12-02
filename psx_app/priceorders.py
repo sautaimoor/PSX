@@ -8,7 +8,7 @@ Quotes refresh every few minutes, so a fill can be a little better or worse than
 import logging
 import threading
 from datetime import timedelta
-from . import db, trading, ranges, market, config
+from . import charges, db, trading, ranges, market, config
 from .trading import OrderError
 from .util import iso, now_pkt, parse_iso, pkr, safe_symbol, to_p, age_minutes
 
@@ -134,12 +134,12 @@ def check(pid, symbol, side, shares, price, now=None):
     price_now = pkr(now_p)
     direction = _direction(price_p, now_p)
     circ, day, estimated, source = _band(symbol, comp, now)
-    fee = db.get_setting("fee_bps") / 10000.0
     gross = shares * price
+    est_fee = charges.total(side, shares, price_p) / 100.0
     out = {"symbol": symbol, "name": comp["name"], "side": side, "shares": shares, "price": price, "price_now": price_now, "direction": direction,
            "kind": _kind(side, direction), "fires_when": _when(side, direction, price), "away_pct": round((price / price_now - 1) * 100, 2),
            "range": {"circuit": circ, "day": day, "estimated": estimated, "source": source, "market_open": market.is_open(now)},
-           "expires": _expiry(now), "estimate": {"gross": round(gross, 2), "fee": round(gross * fee, 2), "total": round(gross * (1 + fee) if side == "BUY" else gross * (1 - fee), 2)},
+           "expires": _expiry(now), "estimate": {"gross": round(gross, 2), "fee": round(est_fee, 2), "total": round(gross + est_fee if side == "BUY" else gross - est_fee, 2)},
            "cautions": [], "notes": [], "needs_confirm": False}
     cau, notes = out["cautions"], out["notes"]
     label = "next session's" if not out["range"]["market_open"] else "today's"
@@ -154,8 +154,8 @@ def check(pid, symbol, side, shares, price, now=None):
         cau.append({"code": "at_price", "confirm": False, "text": "This is almost exactly the current price, so it will fire at the next price check."})
     if direction == "now":
         cau.append({"code": "at_price", "confirm": False, "text": "This is the current price, so it will fire at the next price check. To trade right now, use a normal order."})
-    if side == "BUY" and gross * (1 + fee) > p["cash_p"] / 100.0:
-        cau.append({"code": "no_cash", "confirm": False, "text": f"You have PKR {_fmt(p['cash_p'] / 100.0)} cash now but this would cost about PKR {_fmt(gross * (1 + fee))}. "
+    if side == "BUY" and gross + est_fee > p["cash_p"] / 100.0:
+        cau.append({"code": "no_cash", "confirm": False, "text": f"You have PKR {_fmt(p['cash_p'] / 100.0)} cash now but this would cost about PKR {_fmt(gross + est_fee)}. "
                                                                   "It will fail when it fires unless you have enough cash by then."})
     if side == "SELL":
         also = sum(o["shares"] for o in waiting if o["symbol"] == symbol and o["side"] == "SELL" and circ["low"] <= pkr(o["price_p"]) <= circ["high"])

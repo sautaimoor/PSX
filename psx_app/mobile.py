@@ -4,6 +4,7 @@ The dashboard issues tokens (Mobile API page). A "read" token can only read data
 BUY/SELL orders, and nothing else: it can never change settings, touch other tokens or reach the dashboard's own endpoints.
 A "trade_manual" token (made for an outside agent) is a trade token that may only trade stocks the profile currently holds
 and that are managed by hand: stocks owned by Auto-buy or by Asad, and stocks not held at all, are refused by the server.
+A "trade_agent" token (for the local PSX Agent) is the same, and may also BUY a stock nobody holds, which then becomes a manual stock.
 Orders need a client_id so a retry after a dropped connection can never trade twice. Tokens are stored as SHA-256 hashes,
 so the server cannot show them again after creation.
 """
@@ -13,15 +14,15 @@ import re
 import secrets
 import time
 from flask import jsonify, request
-from . import db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
+from . import charges, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
 from . import indicators as ind
 from .util import iso, pkr, parse_iso, now_pkt, safe_symbol
 
 API_VERSION = 1
 MAX_TOKENS = 10
 MAX_FAILS, LOCK_SECONDS = 10, 15 * 60
-SCOPES = ("read", "trade", "trade_manual")
-TRADE_SCOPES = ("trade", "trade_manual")
+SCOPES = ("read", "trade", "trade_manual", "trade_agent")
+TRADE_SCOPES = ("trade", "trade_manual", "trade_agent")
 REASON_MAX = 200
 HISTORY_MAX_DAYS = 1000
 ORDERS_PER_MINUTE = 20
@@ -37,7 +38,7 @@ def _hash(tok):
 def create_token(name, scope="read"):
     name = (name or "").strip()[:40]
     if scope not in SCOPES:
-        raise trading.OrderError("Token type must be 'read' (view only), 'trade' (view and place orders) or 'trade_manual' (place orders only on stocks you manage by hand)")
+        raise trading.OrderError("Token type must be 'read' (view only), 'trade' (view and place orders) 'trade_manual' (place orders only on stocks you manage by hand) or 'trade_agent' (like trade_manual, and may also open a position in a stock nobody holds)")
     if not name:
         raise trading.OrderError("Give the token a name, for example 'My phone'")
     if db.row("SELECT COUNT(*) n FROM api_tokens WHERE revoked=0")["n"] >= MAX_TOKENS:
@@ -89,7 +90,7 @@ def profile_detail(pid):
             "whatsapp_on": bool(p["whatsapp_on"])}
 
 
-def stocks(q="", limit=20):
+def stocks(q="", limit=20, offset=0):
     q = (q or "").strip().lower()[:40]
     rows = db.rows("SELECT symbol,name,sector,price_p,change_pct,volume,tier,shariah FROM companies WHERE price_p>0 ORDER BY symbol")
     out = []
@@ -99,7 +100,7 @@ def stocks(q="", limit=20):
         out.append({"symbol": c["symbol"], "name": c["name"], "sector": c["sector"], "price": pkr(c["price_p"]), "change_pct": c["change_pct"],
                     "volume": c["volume"], "risk_tier": c["tier"], "shariah": c["shariah"]})
     out.sort(key=lambda x: (not x["symbol"].lower().startswith(q), x["symbol"]) if q else (x["symbol"],))
-    return {"stocks": out[:limit], "total": len(out)}
+    return {"stocks": out[offset:offset + limit], "total": len(out), "offset": offset}
 
 
 def stock(symbol):
@@ -130,7 +131,8 @@ def preview_order(pid, symbol, side, shares):
     h = db.row("SELECT * FROM holdings WHERE profile_id=? AND symbol=?", (pid, symbol))
     price = c["price_p"] or 0
     gross = shares * price
-    fee = int(round(gross * db.get_setting("fee_bps") / 10000.0))
+    ch = charges.compute(side, shares, price)
+    fee = ch["total_p"]
     problems = []
     if not price:
         problems.append(f"No price available for {symbol}")
@@ -143,7 +145,7 @@ def preview_order(pid, symbol, side, shares):
             problems.append(f"{symbol} is at its upper circuit limit; buy orders can't fill")
         if total > p["cash_p"]:
             problems.append(f"Not enough cash: need PKR {total / 100:,.2f}, have PKR {p['cash_p'] / 100:,.2f}")
-        max_shares = int(p["cash_p"] / (price * (1 + db.get_setting("fee_bps") / 10000.0))) if price else 0
+        max_shares = charges.max_buy_shares(p["cash_p"], price)
     else:
         total = gross - fee
         cash_after = p["cash_p"] + total
@@ -153,8 +155,20 @@ def preview_order(pid, symbol, side, shares):
             problems.append(f"{symbol} is at its lower circuit limit; sell orders can't fill")
         max_shares = h["shares"] if h else 0
     return {"profile_id": pid, "symbol": symbol, "name": c["name"], "side": side, "shares": shares, "price": pkr(price), "gross": pkr(gross),
-            "fee": pkr(fee), "total": pkr(total), "cash_before": pkr(p["cash_p"]), "cash_after": pkr(cash_after),
+            "fee": pkr(fee), "charges": [{"label": i["label"], "amount": pkr(i["p"])} for i in ch["items"]], "total": pkr(total), "cash_before": pkr(p["cash_p"]), "cash_after": pkr(cash_after),
             "held_shares": h["shares"] if h else 0, "max_shares": max_shares, "ok": not problems, "problems": problems, "price_time": c["quote_updated"]}
+
+
+def _check_agent_scope(token, pid, symbol, side):
+    """trade_manual: only stocks held and managed by hand. trade_agent: those, plus opening a new position in a stock nobody holds."""
+    scope = token.get("scope") or "read"
+    if scope not in ("trade_manual", "trade_agent"):
+        return
+    owner = trading.owners(pid).get(symbol)
+    if owner == "manual" or (owner is None and scope == "trade_agent" and side == "BUY"):
+        return
+    raise ValueError(f"This token may only trade stocks you manage by hand. {symbol} is "
+                     + {"asad": "managed by Asad", "auto": "managed by Auto-buy"}.get(owner, "not held in this profile"))
 
 
 def place(pid, token, body):
@@ -169,11 +183,7 @@ def place(pid, token, body):
     except (TypeError, ValueError):
         raise ValueError("shares must be a whole number")
     reason = re.sub(r"\s+", " ", str(body.get("reason") or "")).strip()[:REASON_MAX]
-    if (token.get("scope") or "read") == "trade_manual":
-        owner = trading.owners(pid).get(symbol)
-        if owner != "manual":
-            raise ValueError(f"This token may only trade stocks you manage by hand. {symbol} is "
-                             + {"asad": "managed by Asad", "auto": "managed by Auto-buy"}.get(owner, "not held in this profile"))
+    _check_agent_scope(token, pid, symbol, side)
     payload = json.dumps({"p": pid, "side": side, "symbol": symbol, "shares": shares}, sort_keys=True)
     with db.tx() as c:                                                           # reserve the id first: a crash can never lead to a second trade
         got = c.execute("INSERT OR IGNORE INTO api_orders(token_id,client_id,profile_id,payload,response,ts) VALUES(?,?,?,?,NULL,?)",
@@ -352,11 +362,7 @@ def po_create(pid, token, body):
     if not CLIENT_ID_RE.fullmatch(cid):
         raise ValueError("client_id is required: 8-64 letters, digits, - or _. Make a new one for each price order and reuse it only to retry that same order")
     symbol = safe_symbol(body.get("symbol"))
-    if (token.get("scope") or "read") == "trade_manual":
-        owner = trading.owners(pid).get(symbol)
-        if owner != "manual":
-            raise ValueError(f"This token may only trade stocks you manage by hand. {symbol} is "
-                             + {"asad": "managed by Asad", "auto": "managed by Auto-buy"}.get(owner, "not held in this profile"))
+    _check_agent_scope(token, pid, symbol, str(body.get("side") or "").upper())
     now = time.time()
     recent = [t for t in _order_times.get(token["id"], []) if now - t < 60]
     if len(recent) >= ORDERS_PER_MINUTE:
@@ -404,6 +410,18 @@ CATALOG = [
          params=[_P, {"name": "limit", "in": "query", "required": False, "desc": "1-200, default 50", "example": 50}],
          response={"trades": [{"id": 12, "ts": "2026-12-01T10:15:00+05:00", "symbol": "EFERT", "side": "BUY", "shares": 1000, "price": 220.07, "fee": 330.1,
                                "realized": None, "source": "MANUAL", "reason": "Mobile app: My phone"}]}),
+    dict(id="realized", group="Dashboard", method="GET", path="/profiles/{id}/realized", scope="read", title="Realized profit for a day",
+         desc="Profit actually locked in by sales on one day (default today, Pakistan time), after every charge. net_realized = received after the sell charges minus what the "
+              "shares cost, buy charges included. before_charges shows what the trades made and charges_on_sold what the charges took. Charges follow the PSX Schedule of Charges "
+              "plus the broker commission and sales tax from Settings; capital gains tax is not included. estimated is true for shares bought before charges were itemised.",
+         params=[_P, {"name": "date", "in": "query", "required": False, "desc": "YYYY-MM-DD, default today", "example": "2026-12-02"}],
+         response={"date": "2026-12-02", "profile_id": 1, "sells": 1, "buys": 1, "net_realized": 4210.55, "before_charges": 4876.4, "charges_on_sold": 665.85, "wins": 1, "losses": 0,
+                   "charges_paid_today": 1288.1, "charge_items": [{"label": "Broker commission", "amount": 660.0}],
+                   "trades": [{"time": "14:12", "symbol": "EFERT", "shares": 1000, "source": "MANUAL", "buy_avg": 220.0, "sell_price": 224.9, "before_charges": 4900.0,
+                               "buy_charges": 330.9, "sell_charges": 337.5, "charges": 668.4, "net": 4231.6, "net_pct": 1.9, "estimated": False,
+                               "sell_charge_items": [{"label": "Broker commission", "amount": 337.35}], "reason": "Mobile app: My phone"}],
+                   "schedule": {"as_of": "December 18, 2024", "url": "https://www.psx.com.pk/psx/themes/psx/uploads/Schedule-of-Charges-Updated-as-on-December-18-2024.pdf"},
+                   "note": "Net = what you received after the sell charges minus what the shares cost, buy charges included."}),
     dict(id="ledger", group="Dashboard", method="GET", path="/profiles/{id}/ledger", scope="read", title="Money ledger",
          desc="Every cash movement with a running balance. Page backwards with before=next_before.",
          params=[_P, {"name": "filter", "in": "query", "required": False, "desc": "all | trades | fees | cash", "example": "all"},
@@ -411,11 +429,12 @@ CATALOG = [
                  {"name": "before", "in": "query", "required": False, "desc": "Ledger line id to continue from", "example": 120}],
          response=None),
     dict(id="stocks", group="Buy and sell", method="GET", path="/stocks", scope="read", title="Find a stock",
-         desc="Search by symbol or company name for the order screen. Without q it lists symbols alphabetically.",
+         desc="Search by symbol or company name for the order screen. Without q it lists symbols alphabetically. Use limit (up to 100) with offset to page through every stock (total says how many there are).",
          params=[{"name": "q", "in": "query", "required": False, "desc": "Part of the symbol or name", "example": "efert"},
-                 {"name": "limit", "in": "query", "required": False, "desc": "1-100, default 20", "example": 20}],
+                 {"name": "limit", "in": "query", "required": False, "desc": "1-100, default 20", "example": 20},
+                 {"name": "offset", "in": "query", "required": False, "desc": "How many to skip (for the next page), default 0", "example": 0}],
          response={"stocks": [{"symbol": "EFERT", "name": "Engro Fertilizers", "sector": "Fertilizer", "price": 224.5, "change_pct": 0.8, "volume": 1250000,
-                               "risk_tier": "MEDIUM", "shariah": "Islamic"}], "total": 1}),
+                               "risk_tier": "MEDIUM", "shariah": "Islamic"}], "total": 1, "offset": 0}),
     dict(id="stock", group="Buy and sell", method="GET", path="/stocks/{symbol}", scope="read", title="One stock",
          desc="Price, risk tier and the latest technical verdict for one symbol.",
          params=[{"name": "symbol", "in": "path", "required": True, "desc": "PSX symbol", "example": "EFERT"}],
@@ -446,24 +465,27 @@ CATALOG = [
          desc="Price, performance, technical and fundamental sections: the same data as the dashboard's Stock Detail page.",
          params=[{"name": "symbol", "in": "path", "required": True, "desc": "PSX symbol", "example": "EFERT"}], response=None),
     dict(id="preview", group="Buy and sell", method="GET", path="/profiles/{id}/orders/preview", scope="read", title="Preview an order",
-         desc="Shows price, fee, total and the cash left, and whether the order would be accepted right now. Nothing is traded.",
+         desc="Shows price, charges (itemised), total and the cash left, and whether the order would be accepted right now. Nothing is traded.",
          params=[_P, {"name": "symbol", "in": "query", "required": True, "desc": "PSX symbol", "example": "EFERT"},
                  {"name": "side", "in": "query", "required": True, "desc": "BUY or SELL", "example": "BUY"},
                  {"name": "shares", "in": "query", "required": True, "desc": "Whole number of shares", "example": 100}],
-         response={"profile_id": 1, "symbol": "EFERT", "name": "Engro Fertilizers", "side": "BUY", "shares": 100, "price": 224.5, "gross": 22450.0, "fee": 33.68,
-                   "total": 22483.68, "cash_before": 499198.81, "cash_after": 476715.13, "held_shares": 1000, "max_shares": 2200, "ok": True, "problems": [],
+         response={"profile_id": 1, "symbol": "EFERT", "name": "Engro Fertilizers", "side": "BUY", "shares": 100, "price": 224.5, "gross": 22450.0, "fee": 39.79,
+                   "charges": [{"label": "Broker commission", "amount": 33.68}, {"label": "PSX trading fee", "amount": 0.79}, {"label": "SECP levy", "amount": 0.15},
+                               {"label": "Sales tax on PSX fees", "amount": 0.12}, {"label": "Sales tax on commission", "amount": 5.05}],
+                   "total": 22489.79, "cash_before": 499198.81, "cash_after": 476715.13, "held_shares": 1000, "max_shares": 2200, "ok": True, "problems": [],
                    "price_time": "2026-12-01T11:25:00+05:00"}),
     dict(id="order", group="Buy and sell", method="POST", path="/profiles/{id}/orders", scope="trade", title="Place a BUY or SELL order",
          desc="Places one simulated order at the current price. Needs a trade token. client_id must be new for each order; send the same one only to retry "
               "that order after a dropped connection (the answer is replayed and nothing is traded twice). Orders are marked MANUAL, so autopilot leaves them "
-              "alone unless the profile manages manual holdings. A trade_manual token (for an outside agent) is accepted only for stocks the profile holds and manages by hand; "
+              "alone unless the profile manages manual holdings. A trade_manual token (for an outside agent) is accepted only for stocks the profile holds and manages by hand, and a trade_agent token also for opening a position in a stock nobody holds; "
               "any other symbol is refused with a 400. reason is optional free text (up to 200 characters) shown in the trade history.",
          params=[_P], body=[{"name": "side", "required": True, "desc": "BUY or SELL", "example": "BUY"},
                             {"name": "symbol", "required": True, "desc": "PSX symbol", "example": "EFERT"},
                             {"name": "shares", "required": True, "desc": "Whole number of shares", "example": 100},
                             {"name": "client_id", "required": True, "desc": "8-64 letters, digits, - or _ (for example a UUID)", "example": "7c1f2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b"},
                             {"name": "reason", "required": False, "desc": "Why (optional, up to 200 characters)", "example": "Agent: trend broke below the 50-day average"}],
-         response={"order": {"id": 13, "symbol": "EFERT", "side": "BUY", "shares": 100, "price": 224.5, "fee": 33.68, "realized": 0.0, "source": "MANUAL"},
+         response={"order": {"id": 13, "symbol": "EFERT", "side": "BUY", "shares": 100, "price": 224.5, "fee": 39.79, "realized": 0.0, "source": "MANUAL",
+                             "charges": [{"label": "Broker commission", "amount": 33.68}, {"label": "PSX trading fee", "amount": 0.79}, {"label": "Sales tax on commission", "amount": 5.05}, {"label": "SECP levy", "amount": 0.15}, {"label": "Sales tax on PSX fees", "amount": 0.12}]},
                    "cash": 476715.13, "holding": {"symbol": "EFERT", "shares": 1100}, "replayed": False}),
     dict(id="price_orders", group="Price orders", method="GET", path="/profiles/{id}/price-orders", scope="read", title="Waiting price orders",
          desc="Orders that wait for a price: buy or sell a stock when it reaches a level you chose inside today's range. They are day orders and are placed as normal MANUAL orders "
@@ -488,7 +510,7 @@ CATALOG = [
     dict(id="price_order_create", group="Price orders", method="POST", path="/profiles/{id}/price-orders", scope="trade", title="Set a price order",
          desc="Buy or sell when the price reaches a level. If the level is above the current price it fires when the price rises to it, if below when it falls to it. "
               "If the level is outside today's price limits it is refused with a caution unless confirm is true (it can then never fire today and is cancelled at the end of the day). "
-              "client_id must be new for each order; resend the same one only to retry. A trade_manual token works only for stocks the profile holds and manages by hand. Day order: "
+              "client_id must be new for each order; resend the same one only to retry. A trade_manual token works only for stocks the profile holds and manages by hand (trade_agent: also a stock nobody holds, when buying). Day order: "
               "it expires at the close of the trading day it was made for.",
          params=[_P], body=[{"name": "side", "required": True, "desc": "BUY or SELL", "example": "SELL"},
                             {"name": "symbol", "required": True, "desc": "PSX symbol", "example": "EFERT"},
@@ -588,6 +610,12 @@ def register(app):
     def body():
         return request.get_json(silent=True) or {}
 
+    def off():
+        try:
+            return max(0, int(request.args.get("offset") or 0))
+        except ValueError:
+            raise ValueError("offset must be a number")
+
     from . import stockview
     base = BASE_PATH
     add = lambda path, fn, ep, methods=("GET",), **kw: app.add_url_rule(base + path, view_func=guarded(fn, **kw), endpoint=ep, methods=list(methods))
@@ -598,8 +626,9 @@ def register(app):
     add("/profiles/<int:pid>/holdings", lambda pid: {"holdings": holdings(pid, request.args.get("owner"))}, "m_holdings")
     add("/profiles/<int:pid>/day-range", lambda pid: day_range(pid, request.args.get("owner")), "m_day_range")
     add("/profiles/<int:pid>/trades", lambda pid: {"trades": trades(pid, lim())}, "m_trades")
+    add("/profiles/<int:pid>/realized", lambda pid: trading.realized_report(pid, request.args.get("date") or None), "m_realized")
     add("/profiles/<int:pid>/ledger", lambda pid: ledger.entries(pid, request.args.get("filter") or "all", lim(100, 500), request.args.get("before") or None), "m_ledger")
-    add("/stocks", lambda: stocks(request.args.get("q"), lim(20, 100)), "m_stocks")
+    add("/stocks", lambda: stocks(request.args.get("q"), lim(20, 100), off()), "m_stocks")
     add("/stocks/<symbol>", lambda symbol: stock(symbol), "m_stock")
     add("/stocks/<symbol>/history", lambda symbol: history(symbol, request.args.get("days") or 120), "m_stock_history")
     add("/stocks/<symbol>/detail", lambda symbol: stockview.view(safe_symbol(symbol)), "m_stock_detail")

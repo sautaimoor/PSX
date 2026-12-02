@@ -25,7 +25,7 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
 |---|---|
 | `GET /ping` | `{ok, api, time, scope, token_name}`. Use it to test the token and the address |
 | `GET /profiles/{id}` | One profile in detail: cash, limits, autopilot and auto-buy settings (read only) |
-| `GET /stocks?q=&limit=` | Search by symbol or name: symbol, name, price, change_pct, risk_tier, shariah |
+| `GET /stocks?q=&limit=&offset=` | Search by symbol or name: symbol, name, sector, price, change_pct, volume, risk_tier, shariah. `limit` (max 100) with `offset` pages through all stocks; `total` is the count |
 | `GET /stocks/{symbol}` | One stock: price, risk tier, latest verdict, RSI, MACD |
 | `GET /stocks/{symbol}/history?days=120` | Stored daily closes and volume plus indicators (SMA 20/50/200, EMA 12/26, RSI, MACD, volatility, 20-day support and resistance, 52-week range, 1/5/20/60-day returns, volume against average). Closes only: no open, high or low of past days |
 | `GET /stocks/{symbol}/detail` | Price, performance, technical and fundamental sections (same as the Stock Detail page) |
@@ -40,6 +40,7 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
 | `/profiles/{id}/holdings?owner=` | Each holding: symbol, name, shares, avg_cost, price, value, pl, pl_pct, change_pct, verdict, rsi, weight_pct, manual_lock, `owner` (`manual`, `auto` or `asad`). `?owner=manual` returns only the stocks managed by hand |
 | `/profiles/{id}/day-range?owner=` | Per holding: PSX circuit limits for today, the day's low and high, where the price sits, and whether the profit target and loss limit can trigger today |
 | `/profiles/{id}/trades?limit=50` | Newest first: id, ts, symbol, side, shares, price, fee, realized, source (MANUAL / AUTOPILOT / GUARDRAIL / ASAD), reason |
+| `/profiles/{id}/realized?date=2026-12-02` | Profit actually locked in by sales that day (default today, Pakistan time) after every charge: `net_realized`, `before_charges`, `charges_on_sold`, per-sale rows with buy/sell charges, and `charge_items` (what was paid, by kind). Charges follow the PSX Schedule of Charges plus your broker commission and sales tax |
 | `/profiles/{id}/ledger?filter=all\|trades\|fees\|cash&limit=100&before={id}` | Money ledger lines with running balance; `next_before` for the next page |
 | `/notifications?profile_id={id}&after={cursor}&limit=30` | Alert feed (below) |
 
@@ -96,6 +97,7 @@ How the app learns about new alerts:
 - Over plain `http://` on a public address, anyone on the path can read the token and your data. For use outside the
   home network put the app behind HTTPS (a reverse proxy with a certificate, or a tunnel) or use a VPN such as
   Tailscale. Set `PSX_HTTPS=1` when serving behind HTTPS.
+- A **trade_agent** token ("Trade manual stocks and open new ones", for the local PSX Agent) is a trade_manual token that may also BUY a stock nobody holds; the stock then becomes a manual stock. Stocks owned by Auto-buy or Asad are still refused. Existing trade_manual tokens are unchanged.
 - A **trade_manual** token ("Trade manual stocks only", made for an outside agent) is a trade token that the server restricts to stocks the profile currently holds and manages by hand. Orders for stocks owned by Auto-buy or Asad, or not held, get `400`. See PSX-Manual-Agent-Spec.md.
 - A view-only token gives read access to all profiles; a trade token can also place orders on all profiles. Create one per device
   and revoke lost phones at once. Prefer view-only unless the app needs to trade.

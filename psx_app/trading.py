@@ -1,6 +1,7 @@
 """Mock trading engine: profiles, orders (with fees + circuit limits), realized/unrealized P&L."""
-from datetime import timedelta
-from . import db, signals, ledger
+import json
+from datetime import date as _date, timedelta
+from . import db, signals, ledger, charges
 from .util import to_p, pkr, iso, now_pkt, safe_symbol
 
 CIRCUIT_PCT = 7.4   # PSX daily limit is +/-7.5%; block trades that would hit a locked limit
@@ -106,7 +107,6 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
         raise OrderError("Shares must be a whole number")
     if side not in ("BUY", "SELL") or shares <= 0:
         raise OrderError("Order needs side BUY/SELL and a positive number of shares")
-    fee_bps = db.get_setting("fee_bps")
     with db.tx() as c:
         p = c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone()
         if not p:
@@ -122,8 +122,10 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
         chg = comp["change_pct"]
         h = c.execute("SELECT * FROM holdings WHERE profile_id=? AND symbol=?", (pid, symbol)).fetchone()
         gross = shares * price
-        fee = int(round(gross * fee_bps / 10000.0))
         now_s = iso()
+        ch = charges.compute(side, shares, price, now_s[:10])           # itemised, from the PSX Schedule of Charges (see charges.py)
+        fee = ch["total_p"]
+        buy_fee, buy_est = None, 0
         if side == "BUY":
             if p["shariah_only"] and comp["shariah"] != "Islamic":
                 raise OrderError(f"{symbol} is not confirmed Shariah-compliant ({comp['shariah']}); profile is Shariah-only")
@@ -134,11 +136,11 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                 raise OrderError(f"Not enough cash: need PKR {total/100:,.2f}, have PKR {p['cash_p']/100:,.2f}")
             c.execute("UPDATE profiles SET cash_p=cash_p-? WHERE id=?", (total, pid))
             if h:
-                c.execute("UPDATE holdings SET shares=shares+?, cost_p=cost_p+?, manual_lock=? WHERE profile_id=? AND symbol=?",
-                          (shares, total, 1 if (source == "MANUAL" or h["manual_lock"]) else 0, pid, symbol))
+                c.execute("UPDATE holdings SET shares=shares+?, cost_p=cost_p+?, fee_p=?, manual_lock=? WHERE profile_id=? AND symbol=?",
+                          (shares, total, _held_fee(h) + fee, 1 if (source == "MANUAL" or h["manual_lock"]) else 0, pid, symbol))
             else:
-                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened) VALUES(?,?,?,?,?,?)",
-                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s))
+                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p) VALUES(?,?,?,?,?,?,?)",
+                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee))
             realized = 0
         else:
             if not h or h["shares"] < shares:
@@ -147,24 +149,36 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                 raise OrderError(f"{symbol} is at its lower circuit limit; sell orders can't fill")
             proceeds = gross - fee
             cost_part = int(round(h["cost_p"] * shares / h["shares"]))
+            held_fee, buy_est = _held_fee(h), (1 if h["fee_p"] is None else 0)
+            buy_fee = held_fee if shares == h["shares"] else int(round(held_fee * shares / h["shares"]))
             realized = proceeds - cost_part
             c.execute("UPDATE profiles SET cash_p=cash_p+? WHERE id=?", (proceeds, pid))
             if shares == h["shares"]:
                 c.execute("DELETE FROM holdings WHERE profile_id=? AND symbol=?", (pid, symbol))
             else:
-                c.execute("UPDATE holdings SET shares=shares-?, cost_p=cost_p-? WHERE profile_id=? AND symbol=?",
-                          (shares, cost_part, pid, symbol))
+                c.execute("UPDATE holdings SET shares=shares-?, cost_p=cost_p-?, fee_p=? WHERE profile_id=? AND symbol=?",
+                          (shares, cost_part, held_fee - buy_fee, pid, symbol))
             if source != "MANUAL":
                 until = (now_pkt() + timedelta(days=db.get_setting("cooldown_days"))).date().isoformat()
                 c.execute("INSERT INTO cooldowns(profile_id,symbol,until) VALUES(?,?,?) "
                           "ON CONFLICT(profile_id,symbol) DO UPDATE SET until=excluded.until", (pid, symbol, until))
         cur = c.execute(
-            "INSERT INTO trades(profile_id,epoch,ts,symbol,side,shares,price_p,fee_p,source,reason,realized_p) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (pid, p["epoch"], now_s, symbol, side, shares, price, fee, source, reason, realized))
+            "INSERT INTO trades(profile_id,epoch,ts,symbol,side,shares,price_p,fee_p,source,reason,realized_p,charges_json,buy_fee_p,buy_fee_est) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (pid, p["epoch"], now_s, symbol, side, shares, price, fee, source, reason, realized,
+                                                  json.dumps(ch["items"]), buy_fee, buy_est))
         tid = cur.lastrowid
         ledger.add_trade(c, pid, p["epoch"], side, symbol, shares, price, gross, fee, p["cash_p"], tid, source, now_s)
     return {"id": tid, "symbol": symbol, "side": side, "shares": shares, "price": pkr(price), "fee": pkr(fee),
+            "charges": [{"label": i["label"], "amount": pkr(i["p"])} for i in ch["items"]],
             "realized": pkr(realized), "source": source}
+
+
+def _held_fee(h):
+    """Buy-side charges inside a holding's cost. Holdings bought before charges were itemised have none recorded: estimate them."""
+    if h["fee_p"] is not None:
+        return int(h["fee_p"])
+    cost = h["cost_p"]
+    return int(round(cost - cost / (1 + charges.all_in_rate())))
 
 
 def owners(pid):
@@ -254,6 +268,62 @@ def portfolio(pid):
             "overall_pl_pct": round((equity - p["start_cash_p"]) / p["start_cash_p"] * 100, 2),
         },
     }
+
+
+def realized_report(pid, date=None):
+    """Profit actually locked in by sales on one day (Pakistan date, default today), after every charge.
+
+    For each sale: net = what was received after the sell charges - what the shares cost including their buy charges. This is the same number
+    stored as realized_p. "Before charges" adds both sets of charges back, so you can see what the trade made and what the charges took.
+    Sales of shares bought before charges were itemised have estimated buy charges (marked)."""
+    p = get_profile(pid)
+    date = date or now_pkt().date().isoformat()
+    try:
+        if len(date) != 10 or date != _date.fromisoformat(date).isoformat():
+            raise ValueError
+    except ValueError:
+        raise ValueError("date must look like 2026-12-02")
+    rows = db.rows("SELECT * FROM trades WHERE profile_id=? AND epoch=? AND substr(ts,1,10)=? ORDER BY id", (pid, p["epoch"], date))
+    sells, paid, by_label = [], 0, {}
+    est_rate = charges.all_in_rate()
+    for t in rows:
+        paid += t["fee_p"]
+        items = json.loads(t["charges_json"]) if t["charges_json"] else []
+        for i in items:
+            by_label[i["label"]] = by_label.get(i["label"], 0) + i["p"]
+        if not items and t["fee_p"]:
+            by_label["Charges (older trade, not itemised)"] = by_label.get("Charges (older trade, not itemised)", 0) + t["fee_p"]
+        if t["side"] != "SELL":
+            continue
+        gross = t["shares"] * t["price_p"]
+        cost_part = gross - t["fee_p"] - t["realized_p"]                      # what the sold shares cost, buy charges included
+        estimated = t["buy_fee_p"] is None or bool(t["buy_fee_est"])
+        buy_fee = int(round(cost_part - cost_part / (1 + est_rate))) if t["buy_fee_p"] is None else t["buy_fee_p"]
+        before = t["realized_p"] + t["fee_p"] + buy_fee
+        sells.append({
+            "time": t["ts"][11:16], "symbol": t["symbol"], "shares": t["shares"], "source": t["source"],
+            "buy_avg": pkr((cost_part - buy_fee) / t["shares"]), "sell_price": pkr(t["price_p"]),
+            "before_charges": pkr(before), "buy_charges": pkr(buy_fee), "sell_charges": pkr(t["fee_p"]),
+            "charges": pkr(buy_fee + t["fee_p"]), "net": pkr(t["realized_p"]),
+            "net_pct": round(t["realized_p"] / cost_part * 100, 2) if cost_part else 0.0, "estimated": estimated,
+            "sell_charge_items": [{"label": i["label"], "amount": pkr(i["p"])} for i in items], "reason": t["reason"],
+            "_b": before, "_c": buy_fee + t["fee_p"], "_n": t["realized_p"]})
+    wins = [s for s in sells if s["_n"] > 0]
+    losses = [s for s in sells if s["_n"] < 0]
+    out = {
+        "date": date, "profile_id": pid, "sells": len(sells), "buys": sum(1 for t in rows if t["side"] == "BUY"),
+        "net_realized": pkr(sum(s["_n"] for s in sells)), "before_charges": pkr(sum(s["_b"] for s in sells)),
+        "charges_on_sold": pkr(sum(s["_c"] for s in sells)), "wins": len(wins), "losses": len(losses),
+        "charges_paid_today": pkr(paid), "charge_items": [{"label": k, "amount": pkr(v)} for k, v in sorted(by_label.items(), key=lambda x: -x[1])],
+        "trades": sells[::-1],
+        "schedule": {"as_of": charges.SCHEDULE["as_of"], "url": charges.SCHEDULE["url"]},
+        "note": ("Net = what you received after the sell charges minus what the shares cost, buy charges included. "
+                 "Charges follow the PSX Schedule of Charges plus your broker commission and sales tax (Settings). Capital gains tax is not included."),
+    }
+    for s in out["trades"]:
+        for k in ("_b", "_c", "_n"):
+            s.pop(k, None)
+    return out
 
 
 def trade_history(pid, all_epochs=False, limit=500):

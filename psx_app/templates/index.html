@@ -16,7 +16,8 @@ button.pri{background:var(--blue);border-color:var(--blue);color:#fff}button.dng
 button.sm{padding:3px 8px;font-size:12px}button:disabled{opacity:.5;cursor:default}
 .chip{font-size:12px;padding:3px 9px;border-radius:99px;background:#eef1f6;color:var(--mut)}
 .chip.ok{background:#dcfae6;color:var(--green)}.chip.warn{background:#fef0c7;color:var(--amb)}.chip.bad{background:#fee4e2;color:var(--red)}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:6px}
+.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:6px}@media(max-width:1000px){.cards{grid-template-columns:repeat(2,1fr)}}
+.rtbox{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 14px}.rtbox h4{margin:10px 0 4px;font-size:13px}.rtbox table{width:100%}.rtcard{cursor:pointer}.rtcard:hover{border-color:#98a2b3}
 @media(max-width:800px){.cards{grid-template-columns:repeat(2,1fr)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .card .l{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.card .v{font-size:22px;font-weight:650;margin-top:4px}
@@ -196,7 +197,9 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     <div class="card"><div class="l">Available Mock Cash</div><div class="v" id="sCash">-</div><div class="s" id="sCashS"></div></div>
     <div class="card"><div class="l">Total Profit</div><div class="v pos" id="sProfit">-</div><div class="s" id="sProfitS"></div></div>
     <div class="card"><div class="l">Total Loss</div><div class="v neg" id="sLoss">-</div><div class="s" id="sLossS"></div></div>
+    <div class="card rtcard" id="rtCard" title="Click for the details and every charge"><div class="l">Realized Profit Today</div><div class="v" id="sRealized">-</div><div class="s" id="sRealizedS"></div></div>
   </div>
+  <div class="rtbox" id="rtBox" style="display:none"></div>
   <div class="sub" id="scoreSub"></div>
   <nav id="tabs">
     <button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
@@ -451,7 +454,11 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
         <div class="form">
           <label class="f">Low volatility below (% daily)<input type="number" id="sLow" step="0.1"></label>
           <label class="f">High risk from (% daily)<input type="number" id="sHigh" step="0.1"></label>
-          <label class="f">Commission per side (bps)<input type="number" id="sFee" step="1"></label>
+          <label class="f">Broker commission per side (bps)<input type="number" id="sFee" step="0.5"></label>
+          <label class="f">Broker minimum (PKR per share)<input type="number" id="sMinSh" step="0.01"></label>
+          <label class="f">Sales tax on fees and commission (%)<input type="number" id="sTax" step="0.5"></label>
+          <label class="f">CDC / other charges (bps, optional)<input type="number" id="sOth" step="0.1"></label>
+          <div class="small mut" style="grid-column:1/-1">PSX trading fee (Rs 3.50 per Rs 100,000), SECP levy (Rs 0.65 per Rs 100,000), CVT and advance tax (0%) come from the PSX Schedule of Charges (Dec 18, 2024) and are added to every trade exactly. The regulatory fee was discontinued on 29 Aug 2025.</div>
           <label class="f">Re-buy cooldown (days)<input type="number" id="sCool" step="1"></label>
           <label class="f">Universe<select id="sUni"><option value="indices">Index constituents</option><option value="all">Whole market watch</option></select></label>
           <button class="pri" id="btnSSave">Save</button>
@@ -493,7 +500,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     <div class="panel"><h3>Sign in: tokens</h3>
       <div class="small mut">Send <code>Authorization: Bearer psx_...</code> on every request. A <b>view only</b> token reads profile, dashboard, holdings, trades, ledger, notifications. A <b>trade</b> token can also place simulated BUY and SELL orders. Neither can change settings or create tokens. Create one per device and revoke a lost phone at once.</div>
       <div class="form" style="margin-top:8px"><label class="f">Token name<input type="text" id="mtName" placeholder="My phone" maxlength="40"></label>
-        <label class="f">Type<select id="mtScope"><option value="read">View only</option><option value="trade">View and trade</option><option value="trade_manual">Trade manual stocks only (for an agent)</option></select></label><button class="pri" id="mtCreate">Create token</button></div>
+        <label class="f">Type<select id="mtScope"><option value="read">View only</option><option value="trade">View and trade</option><option value="trade_manual">Trade manual stocks only (for an agent)</option><option value="trade_agent">Trade manual stocks and open new ones (local PSX Agent)</option></select></label><button class="pri" id="mtCreate">Create token</button></div>
       <div id="mtNew" class="small" style="margin-top:8px"></div>
       <div class="wrap" style="margin:8px 0 0"><table id="mtTable"></table></div>
     </div>
@@ -582,13 +589,27 @@ async function loadProfiles(){
 $('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true);if($('t-stk').classList.contains('on'))loadStockLists()};
 async function loadScore(){
   if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Mock Purchasing</a> and create one (name + starting cash) to see these figures.';return}
-  const pf=S.pf=await api('/api/portfolio/'+S.pid),c=pf.scorecard;
+  const [pf0,rt]=await Promise.all([api('/api/portfolio/'+S.pid),api('/api/realized/'+S.pid).catch(()=>null)]);const pf=S.pf=pf0,c=pf.scorecard;S.rt=rt;renderRealized();
   $('sInvested').textContent='PKR '+fmt(c.total_invested);$('sInvestedS').textContent=`Market value PKR ${fmt(c.market_value)}`;
   $('sCash').textContent='PKR '+fmt(c.available_cash);$('sCashS').textContent=`Started with PKR ${fmt(c.start_cash)}`;
   $('sProfit').textContent='+PKR '+fmt(c.total_profit);$('sProfitS').textContent=`+${fmt(c.total_profit_pct)}% on winning positions`;
   $('sLoss').textContent='-PKR '+fmt(c.total_loss);$('sLossS').textContent=`-${fmt(c.total_loss_pct)}% on losing positions`;
   $('scoreSub').innerHTML=`Equity PKR ${fmt(c.equity)} &middot; Overall ${pl(c.overall_pl)} (${fmt(c.overall_pl_pct)}%) &middot; Realized ${pl(c.realized)} &middot; Fees paid PKR ${fmt(c.fees)}`;
 }
+function renderRealized(){
+  const r=S.rt,v=$('sRealized');
+  if(!r){v.textContent='-';$('sRealizedS').textContent='';return}
+  v.className='v '+(r.net_realized>0?'pos':r.net_realized<0?'neg':'');v.textContent=(r.net_realized>0?'+':r.net_realized<0?'-':'')+'PKR '+fmt(Math.abs(r.net_realized));
+  $('sRealizedS').textContent=r.sells?`${r.sells} sale${r.sells>1?'s':''} · after PKR ${fmt(r.charges_on_sold)} charges`:(r.buys?`no sales yet · charges paid today PKR ${fmt(r.charges_paid_today)}`:'no trades yet today');
+  const b=$('rtBox');if(b.style.display==='none')return;
+  const rows=r.trades.map(t=>`<tr><td class="l">${esc(t.time)}</td><td class="l"><b>${esc(t.symbol)}</b></td><td>${fmt(t.shares,0)}</td><td>${fmt(t.buy_avg)}</td><td>${fmt(t.sell_price)}</td><td>${pl(t.before_charges)}</td><td class="neg">-${fmt(t.charges)}${t.estimated?'*':''}</td><td><b>${pl(t.net)}</b> <span class="mut small">${fmt(t.net_pct)}%</span></td></tr>`).join('');
+  b.innerHTML=`<div class="small mut">${esc(r.date)} &middot; profit actually locked in by sales, after every charge</div>
+   <div class="wrap"><table><tr><th class="l">Time</th><th class="l">Stock</th><th>Shares</th><th>Bought at</th><th>Sold at</th><th>Before charges</th><th>Charges (buy + sell)</th><th>Net</th></tr>${rows||'<tr><td colspan=8 class="l mut">No sales today yet.</td></tr>'}
+   ${r.sells?`<tr><td class="l" colspan=5><b>Total</b></td><td>${pl(r.before_charges)}</td><td class="neg">-${fmt(r.charges_on_sold)}</td><td><b>${pl(r.net_realized)}</b></td></tr>`:''}</table></div>
+   <h4>Charges paid today on all trades: PKR ${fmt(r.charges_paid_today)}</h4>
+   <div class="small">${r.charge_items.map(i=>`${esc(i.label)} <b>${fmt(i.amount)}</b>`).join(' &middot; ')||'<span class="mut">none</span>'}</div>
+   <div class="small mut" style="margin-top:8px">${esc(r.note)} Rates: PSX Schedule of Charges, ${esc(r.schedule.as_of)}. ${r.trades.some(t=>t.estimated)?'* Buy charges estimated for shares bought before charges were itemised.':''}</div>`}
+$('rtCard').onclick=()=>{const b=$('rtBox');b.style.display=b.style.display==='none'?'block':'none';renderRealized()};
 function renderProfiles(){
   const rows=S.profiles.map(p=>`<tr><td class="l"><b>${esc(p.name)}</b>${p.shariah_only?'<span class="tag isl">Shariah-only</span>':''}${p.paused?'<span class="tag unv">paused</span>':''}</td>
     <td>${fmt(p.start_cash)}</td><td>${fmt(p.cash)}</td><td>${p.autopilot_on?'On / '+p.interval_min+'m':'Off'}</td>
@@ -670,7 +691,7 @@ function trDraw(){const i=TR.info,sell=TR.side==='SELL',pr=TR.when==='price';
   $('trChips').innerHTML=[-3,-1,1,3].map(p=>`<button class="sm" onclick="trChip(${p})">${p>0?'+':''}${p}%</button>`).join('')+`<span class="small mut">from the price now</span>`;
   $('bmOk').textContent=pr?'Set price order':(sell?'Sell now':'Buy now');$('bmOk').className=sell&&!pr?'dng':'pri';
   trCost();if(pr)trCheck()}
-function trCost(){const i=TR.info,q=+$('bmQty').value||0,fee=(S.settings?.fee_bps??15)/10000,pr=TR.when==='price',px=pr?(+$('trPrice').value||i.price_now):i.price_now,sell=TR.side==='SELL';
+function trCost(){const i=TR.info,q=+$('bmQty').value||0,fee=(S.settings?.fee_all_in_bps??S.settings?.fee_bps??15)/10000,pr=TR.when==='price',px=pr?(+$('trPrice').value||i.price_now):i.price_now,sell=TR.side==='SELL';
   $('bmCost').textContent=sell?`${pr?'About':'Estimated'} proceeds PKR ${fmt(q*px*(1-fee))} (after ~${fmt(q*px*fee)} fees)`:`${pr?'About':'Estimated'} cost PKR ${fmt(q*px*(1+fee))} (incl. ~${fmt(q*px*fee)} fees)`}
 function trBar(){const i=TR.info,c=i.range.circuit,d=i.range.day,p=+$('trPrice').value;if(!c)return '';
   const lo=Math.min(c.low,p||c.low)*0.995,hi=Math.max(c.high,p||c.high)*1.005,span=(hi-lo)||1,pc=x=>Math.max(0,Math.min(100,(x-lo)/span*100));
@@ -771,7 +792,7 @@ async function loadAuto(){
   const [st,se]=await Promise.all([api('/api/settings'),api('/api/status')]);
   S.settings=st.settings;const s=st.settings;
   $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();loadDigest();
-  $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
+  $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sMinSh').value=s.broker_min_per_share;$('sTax').value=s.sales_tax_pct;$('sOth').value=s.other_charges_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
   if($('sSigSrc'))$('sSigSrc').value=s.signal_source||'auto';
   if($('sShowInvWarn'))$('sShowInvWarn').checked=!!s.show_investing_warnings;
   const p=S.profiles.find(x=>x.id==S.pid);$('apName').textContent=p?'- '+p.name:'';
@@ -861,7 +882,7 @@ function rgDraw(g){
 $('btnRg').onclick=()=>rgLoad(false);$('rgSym').onkeydown=e=>{if(e.key==='Enter')rgLoad(false)};
 $('apMaxP').oninput=$('apMaxL').oninput=rgDebounce;
 $('apKeep').onchange=()=>{$('apTrailBox').style.opacity=$('apKeep').checked?1:.45};
-$('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
+$('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,broker_min_per_share:+$('sMinSh').value,sales_tax_pct:+$('sTax').value,other_charges_bps:+$('sOth').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
 $('btnSigSave').onclick=()=>act(()=>api('/api/settings',{signal_source:$('sSigSrc').value,show_investing_warnings:$('sShowInvWarn').checked}),'Signal settings saved').then(()=>{chips();loadAuto()});
 
 // ---------- mobile API page ----------
@@ -869,11 +890,12 @@ const MB={cat:null};
 const mbBase=()=>($('mbAddr').value.trim().replace(/\/+$/,'')||location.origin)+(MB.cat?MB.cat.base_path:'/api/m/v1');
 async function loadTokens(){
   const r=await api('/api/mobile/tokens');
-  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Type</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l">${t.scope==='trade'?'<span class="tag unv">view and trade</span>':t.scope==='trade_manual'?'<span class="tag unv">trade manual stocks only</span>':'<span class="tag con">view only</span>'}</td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=6 class="l mut">No tokens yet.</td></tr>')}
+  $('mtTable').innerHTML='<tr><th class="l">Name</th><th class="l">Type</th><th class="l">Token</th><th class="l">Created</th><th class="l">Last used</th><th></th></tr>'+(r.tokens.map(t=>`<tr><td class="l"><b>${esc(t.name)}</b></td><td class="l">${t.scope==='trade'?'<span class="tag unv">view and trade</span>':t.scope==='trade_manual'?'<span class="tag unv">trade manual stocks only</span>':t.scope==='trade_agent'?'<span class="tag unv">trade + open new (agent)</span>':'<span class="tag con">view only</span>'}</td><td class="l mut">${esc(t.prefix)}...</td><td class="l small">${esc((t.created||'').slice(0,16).replace('T',' '))}</td><td class="l small">${t.last_used?esc(t.last_used.slice(0,16).replace('T',' ')):'never'}</td><td>${t.revoked?'<span class="tag unv">revoked</span>':`<button class="sm dng" onclick="revokeTok(${t.id})">Revoke</button>`}</td></tr>`).join('')||'<tr><td colspan=6 class="l mut">No tokens yet.</td></tr>')}
 $('mtCreate').onclick=async()=>{const scope=$('mtScope').value;if(scope==='trade'&&!confirm('A trade token can place BUY and SELL orders on all your profiles. Anyone who gets it can trade. Create it?'))return;
+  if(scope==='trade_agent'&&!confirm('This token can place BUY and SELL orders on stocks managed by hand, and can also BUY any stock nobody holds yet (it then becomes a manual stock). It is meant for the local PSX Agent. Anyone who gets it can open positions. Create it?'))return;
   if(scope==='trade_manual'&&!confirm('This token can place BUY and SELL orders, but only on stocks that are managed by hand. Anyone who gets it can trade those stocks. Create it?'))return;
   const r=await act(()=>api('/api/mobile/tokens',{name:$('mtName').value,scope}));if(!r)return;$('mtName').value='';
-  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b> (${r.scope==='trade'?'view and trade':r.scope==='trade_manual'?'trade manual stocks only':'view only'})<br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
+  $('mtNew').innerHTML=`<b>Copy this token now. It is shown only once.</b> (${r.scope==='trade'?'view and trade':r.scope==='trade_manual'?'trade manual stocks only':r.scope==='trade_agent'?'trade and open new positions (agent)':'view only'})<br><code style="user-select:all;word-break:break-all;background:#f2f4f7;padding:6px 8px;border-radius:6px;display:inline-block;margin-top:4px">${esc(r.token)}</code>`;loadTokens()};
 window.revokeTok=async id=>{if(!confirm('Revoke this token? The phone using it will stop working.'))return;await act(()=>api('/api/mobile/tokens/revoke',{id}),'Token revoked');loadTokens()};
 async function loadMobile(){
   if(!$('mbAddr').value)$('mbAddr').value=location.origin;

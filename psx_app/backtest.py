@@ -4,7 +4,7 @@ Replays our local technical strategies (Trend + Momentum or Indicator Consensus)
 next-bar execution (no look-ahead bias), brokerage fees, stop-loss, take-profit, trailing profit
 protection, and post-sell cooldowns.
 """
-from . import db, indicators as ind, xmlstore
+from . import charges, db, indicators as ind, xmlstore
 from .util import safe_symbol
 
 
@@ -179,7 +179,7 @@ def run_symbol(symbol, **kwargs):
     symbol = safe_symbol(symbol)
     bars, _ = xmlstore.load_history(symbol)
     if "fee_bps" not in kwargs or kwargs["fee_bps"] is None:
-        kwargs["fee_bps"] = db.get_setting("fee_bps")
+        kwargs["fee_bps"] = charges.all_in_bps()
     return run_bars(bars, symbol=symbol, **kwargs)
 
 

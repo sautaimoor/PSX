@@ -7,7 +7,7 @@ Manual buys are locked from autopilot *signal* sells unless the profile opts in
 import logging
 import threading
 from datetime import timedelta
-from . import db, trading, signals, universe, market, waha, investing, xmlstore, config, scanner
+from . import charges, db, trading, signals, universe, market, waha, investing, xmlstore, config, scanner
 from .util import iso, now_pkt, age_minutes, parse_iso
 
 log = logging.getLogger("psx.autopilot")
@@ -201,8 +201,8 @@ def _run_cycle(pid, force=False, notify=True):
             continue
         cash_p = trading.get_profile(pid)["cash_p"]
         budget_p = min(int(equity * 100 * p["max_alloc_pct"] / 100.0), cash_p)
-        fee_mult = 1 + db.get_setting("fee_bps") / 10000.0
-        shares = int(budget_p / (comp["price_p"] * fee_mult))
+        fee_mult = 1 + charges.all_in_rate()
+        shares = charges.fit_shares(int(budget_p / (comp["price_p"] * fee_mult)), comp["price_p"], cash_p)
         if shares < 1:
             notes.append(f"{sym}: not enough cash for 1 share within the allocation limit")
             kids.append({"t": f"{sym}: not enough cash for 1 share within the allocation limit", "k": "warn"})

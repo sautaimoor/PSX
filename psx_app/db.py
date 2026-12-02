@@ -24,12 +24,12 @@ CREATE TABLE IF NOT EXISTS profiles(
   created TEXT, last_run TEXT, next_run TEXT, last_review TEXT, last_wa TEXT);
 CREATE TABLE IF NOT EXISTS holdings(
   profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, shares INTEGER NOT NULL, cost_p INTEGER NOT NULL,
-  manual_lock INTEGER DEFAULT 0, opened TEXT, PRIMARY KEY(profile_id, symbol));
+  manual_lock INTEGER DEFAULT 0, opened TEXT, fee_p INTEGER, PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS trades(
   id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, epoch INTEGER NOT NULL,
   ts TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL, shares INTEGER NOT NULL,
   price_p INTEGER NOT NULL, fee_p INTEGER NOT NULL, source TEXT NOT NULL, reason TEXT,
-  realized_p INTEGER DEFAULT 0);
+  realized_p INTEGER DEFAULT 0, charges_json TEXT, buy_fee_p INTEGER, buy_fee_est INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS watchlist(profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS cooldowns(profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, until TEXT NOT NULL, PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS signals(
@@ -91,6 +91,15 @@ def init():
             c.execute("ALTER TABLE profiles ADD COLUMN keep_if_strong INTEGER DEFAULT 0")     # upgrade: hold at max profit while STRONG BUY
         if "trail_pct" not in have:
             c.execute("ALTER TABLE profiles ADD COLUMN trail_pct REAL DEFAULT 3")
+        if "fee_p" not in [r[1] for r in c.execute("PRAGMA table_info(holdings)").fetchall()]:
+            c.execute("ALTER TABLE holdings ADD COLUMN fee_p INTEGER")                          # upgrade: charges inside the cost (NULL = unknown, estimated)
+        have_t = [r[1] for r in c.execute("PRAGMA table_info(trades)").fetchall()]
+        if "charges_json" not in have_t:
+            c.execute("ALTER TABLE trades ADD COLUMN charges_json TEXT")                        # upgrade: itemised charges per trade
+        if "buy_fee_est" not in have_t:
+            c.execute("ALTER TABLE trades ADD COLUMN buy_fee_est INTEGER DEFAULT 0")              # upgrade: 1 when the buy charges were estimated, not recorded
+        if "buy_fee_p" not in have_t:
+            c.execute("ALTER TABLE trades ADD COLUMN buy_fee_p INTEGER")                        # upgrade: buy-side charges inside the cost of the shares sold
         if "scope" not in [r[1] for r in c.execute("PRAGMA table_info(api_tokens)").fetchall()]:
             c.execute("ALTER TABLE api_tokens ADD COLUMN scope TEXT DEFAULT 'read'")          # upgrade: existing tokens stay view-only
         c.execute("CREATE INDEX IF NOT EXISTS ix_events_p ON events(profile_id, ts)")

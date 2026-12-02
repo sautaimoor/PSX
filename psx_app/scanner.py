@@ -9,7 +9,7 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import config, db, trading, signals, investing, xmlstore, market, agents
+from . import charges, config, db, trading, signals, investing, xmlstore, market, agents
 from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
@@ -233,12 +233,12 @@ def _scan(pid, force=False, log=True):
             picks = strong[:slots]
             if picks:
                 equity = trading.portfolio(pid)["scorecard"]["equity"]
-                fee_mult = 1 + db.get_setting("fee_bps") / 10000.0
+                fee_mult = 1 + charges.all_in_rate()
                 per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0)
                 for sc, sym, comp, sig, mom in picks:
                     cash = trading.get_profile(pid)["cash_p"] / 100.0
                     spend = min(per, cash, remaining)
-                    shares = int(spend / ((comp["price_p"] / 100.0) * fee_mult))
+                    shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
                     if shares < 1:
                         res["notes"].append(f"{sym}: share price is above the amount available for it (PKR {spend:,.0f})")
                         continue

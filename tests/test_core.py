@@ -11,7 +11,7 @@ _TMP = tempfile.mkdtemp(prefix="psxtest_")
 os.environ.setdefault("PSX_HOME", _TMP)
 os.environ["PSX_DEMO"] = "1"
 
-from psx_app import config, db, util  # noqa: E402
+from psx_app import charges, config, db, util  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
 from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders  # noqa: E402
 from tests import fixtures  # noqa: E402
@@ -341,7 +341,7 @@ class TestTrading(Base):
     def test_buy_sell_roundtrip_with_fees(self):
         t = trading.place_order(self.pid, self.sym, "BUY", 100)
         pf = trading.portfolio(self.pid)
-        fee = round(100 * self.price * 15 / 10000)
+        fee = charges.total("BUY", 100, self.price)
         self.assertEqual(db.row("SELECT cash_p FROM profiles WHERE id=?", (self.pid,))["cash_p"],
                          100_000_000 - 100 * self.price - fee)
         self.assertEqual(pf["holdings"][0]["shares"], 100)
@@ -350,7 +350,7 @@ class TestTrading(Base):
         pf = trading.portfolio(self.pid)
         self.assertEqual(pf["holdings"], [])
         sc = pf["scorecard"]
-        self.assertAlmostEqual(sc["realized"], -2 * fee / 100, places=2)      # flat price => lose both fees
+        self.assertAlmostEqual(sc["realized"], -(fee + charges.total("SELL", 100, self.price)) / 100, places=2)      # flat price => lose both sets of charges
         self.assertAlmostEqual(sc["overall_pl"], sc["realized"], places=2)
 
     def test_partial_sell_cost_basis(self):
@@ -2579,11 +2579,13 @@ class TestRanges(Base):
             ranges.guide(self.pid, "EFERT", max_profit=0, max_loss=5)
 
     def test_reference_is_your_cost_when_you_hold_it(self):
+        px = db.row("SELECT price_p FROM companies WHERE symbol='EFERT'")["price_p"]
         trading.place_order(self.pid, "EFERT", "BUY", 100)
         with db.tx() as c:
             c.execute("UPDATE companies SET price_p=20000 WHERE symbol='EFERT'")
         g = ranges.guide(self.pid, "EFERT")
-        self.assertEqual((g["reference_is"], g["reference"], g["price"]), ("your average cost", 191.29, 200.0))   # average cost includes the commission
+        avg = round((100 * px + charges.total("BUY", 100, px)) / 100 / 100, 2)
+        self.assertEqual((g["reference_is"], g["reference"], g["price"]), ("your average cost", avg, 200.0))   # average cost includes the charges
 
     def test_cache_refresh_and_failure_keeps_last_good(self):
         ranges.get_ranges("EFERT")
@@ -4065,10 +4067,42 @@ class TestAgentApi(Base):
         self.assertIn("manage_manual", d["autopilot"])
         self.assertIn("max_loss_pct", d["limits"])
 
+    def test_trade_agent_token_may_open_a_new_position_but_not_touch_other_managers(self):
+        ag = {"Authorization": "Bearer " + mobile.create_token("Local agent", "trade_agent")["token"]}
+        self.assertEqual(mobile.create_token("x", "trade_agent")["scope"], "trade_agent")
+        trading.place_order(self.pid, "DEM02", "BUY", 50, "AUTOPILOT", "auto")
+        url = f"/api/m/v1/profiles/{self.pid}/orders"
+        new = self.c.post(url, headers=ag, json={"side": "BUY", "symbol": "DEM01", "shares": 10, "client_id": "agent-open-0001"})
+        self.assertEqual(new.status_code, 200, new.get_json())
+        self.assertEqual(trading.owners(self.pid).get("DEM01"), "manual")            # it is now a manual stock
+        self.assertEqual(self.c.post(url, headers=ag, json={"side": "SELL", "symbol": "DEM01", "shares": 5, "client_id": "agent-open-0002"}).status_code, 200)
+        owned = self.c.post(url, headers=ag, json={"side": "BUY", "symbol": "DEM02", "shares": 1, "client_id": "agent-open-0003"})
+        self.assertEqual(owned.status_code, 400)
+        self.assertIn("Auto-buy", owned.get_json()["error"])
+        self.assertEqual(self.c.post(url, headers=ag, json={"side": "SELL", "symbol": "DEM05", "shares": 1, "client_id": "agent-open-0004"}).status_code, 400)   # not held
+        # the older manual-only token still cannot open anything
+        tm = {"Authorization": "Bearer " + mobile.create_token("Old", "trade_manual")["token"]}
+        r = self.c.post(url, headers=tm, json={"side": "BUY", "symbol": "DEM06", "shares": 1, "client_id": "agent-open-0005"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("not held", r.get_json()["error"])
+        # price orders follow the same rule
+        po = f"/api/m/v1/profiles/{self.pid}/price-orders"
+        self.assertEqual(self.c.post(po, headers=tm, json={"side": "BUY", "symbol": "DEM06", "shares": 1, "price": 1, "client_id": "agent-po-0001"}).status_code, 400)
+
+    def test_stocks_can_be_paged_through(self):
+        a = self.get("/stocks?limit=10").get_json()
+        b = self.get("/stocks?limit=10&offset=10").get_json()
+        self.assertEqual((a["offset"], b["offset"]), (0, 10))
+        self.assertEqual(a["total"], b["total"])
+        self.assertTrue(set(x["symbol"] for x in a["stocks"]).isdisjoint(x["symbol"] for x in b["stocks"]))
+        self.assertEqual(self.get("/stocks?limit=5&offset=abc").status_code, 400)
+        self.assertEqual(self.get(f"/stocks?limit=100&offset={a['total']}").get_json()["stocks"], [])
+
     def test_the_dashboard_token_page_offers_the_new_type(self):
         from pathlib import Path
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn('value="trade_manual"', html)
+        self.assertIn('value="trade_agent"', html)
         self.assertIn("trade manual stocks only", html)
 
 
@@ -4172,14 +4206,17 @@ class TestPriceOrders(Base):
         self.assertEqual(trading.owners(self.pid).get("DEM01"), "manual")
 
     def test_old_quotes_and_a_closed_market_never_fire(self):
-        self.make("SELL", 10, round(self.px * 1.03, 2))
+        from datetime import datetime
+        o = self.make("SELL", 10, round(self.px * 1.03, 2))["order"]
+        day = db.row("SELECT expires FROM price_orders WHERE id=?", (o["id"],))["expires"]
+        now = datetime.fromisoformat(day + "T11:00:00+05:00")             # mid-session on the order's day, whatever the real clock says
         self.at(self.px * 1.05, fresh=False)
-        self.assertEqual(priceorders.run_checks(), 0)                     # quote is years old
+        self.assertEqual(priceorders.run_checks(now), 0)                  # quote is years old
         self.at(self.px * 1.05)
         self.open = False
-        self.assertEqual(priceorders.run_checks(), 0)                     # market closed
+        self.assertEqual(priceorders.run_checks(now), 0)                  # market closed
         self.open = True
-        self.assertEqual(priceorders.run_checks(), 1)
+        self.assertEqual(priceorders.run_checks(now), 1)
 
     def test_orders_expire_when_the_day_is_over(self):
         o = self.make("SELL", 10, round(self.px * 1.03, 2))["order"]
@@ -4472,6 +4509,145 @@ class TestPsxAlgorithmAndSettings(Base):
         # Too few bars fails cleanly
         short = backtest.run_bars(bars[:20], symbol="SHORT")
         self.assertFalse(short["ok"])
+
+
+class TestCharges(Base):
+    """Exact charges from the PSX Schedule of Charges (Dec 18, 2024) plus broker commission and sales tax, and today's realized profit."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Charges", 1_000_000)
+        self.sym = "DEM01"
+        self.px = db.row("SELECT price_p FROM companies WHERE symbol=?", (self.sym,))["price_p"]
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.c.post("/login", data={"password": "secret123"})
+
+    def items(self, ch):
+        return {i["key"]: i["p"] for i in ch["items"]}
+
+    def test_a_hundred_thousand_rupee_trade_matches_the_schedule(self):
+        ch = charges.compute("SELL", 1000, 10000, "2026-12-02")                       # 1,000 shares at PKR 100 = Rs 100,000
+        it = self.items(ch)
+        self.assertEqual(it["brokerage"], 15000)                                       # 0.15% = Rs 150.00
+        self.assertEqual(it["trading_fee"], 350)                                       # Rs 3.50 per Rs 100,000
+        self.assertEqual(it["secp_levy"], 65)                                          # Rs 0.65 per Rs 100,000
+        self.assertNotIn("regulatory_fee", it)                                         # discontinued from 29 Aug 2025
+        self.assertEqual(it["sales_tax_exchange"], 53)                                 # 15% of Rs 3.50 = 0.525, rounded half up
+        self.assertEqual(it["sales_tax_brokerage"], 2250)                              # 15% of Rs 150
+        self.assertEqual(ch["total_p"], 17718)                                         # Rs 177.18
+        self.assertEqual(ch["total_p"], sum(i["p"] for i in ch["items"]))
+        self.assertEqual(charges.compute("BUY", 1000, 10000, "2026-12-02")["total_p"], 17718)      # CVT and advance tax are 0% on both sides
+
+    def test_regulatory_fee_applies_only_until_it_was_discontinued(self):
+        before = charges.compute("BUY", 1000, 10000, "2025-08-28")
+        after = charges.compute("BUY", 1000, 10000, "2025-08-29")
+        self.assertEqual(self.items(before)["regulatory_fee"], 62)                     # Rs 0.62084 per Rs 100,000
+        self.assertNotIn("regulatory_fee", self.items(after))
+        self.assertEqual(self.items(before)["sales_tax_exchange"], 62)                 # 15% of (3.50 + 0.62)
+        self.assertGreater(before["total_p"], after["total_p"])
+
+    def test_broker_minimum_per_share_and_the_settings(self):
+        cheap = charges.compute("BUY", 1000, 500, "2026-12-02")                       # PKR 5 a share: 0.15% is Rs 7.50 but the minimum is 3p a share = Rs 30
+        self.assertEqual(self.items(cheap)["brokerage"], 3000)
+        db.set_setting("sales_tax_pct", 0.0)
+        db.set_setting("other_charges_bps", 2.0)
+        ch = charges.compute("BUY", 1000, 10000, "2026-12-02")
+        self.assertEqual(self.items(ch)["other"], 2000)                                # 2 bps of Rs 100,000
+        self.assertFalse([k for k in self.items(ch) if k.startswith("sales_tax")])
+        self.assertEqual(ch["total_p"], 15000 + 350 + 65 + 2000)
+
+    def test_sizing_never_overspends_and_uses_every_share_it_can(self):
+        for price_p in (500, 1234, 10000, 987654):
+            for cash_p in (50_000, 777_777, 10_000_000):
+                n = charges.max_buy_shares(cash_p, price_p)
+                self.assertLessEqual(n * price_p + charges.total("BUY", n, price_p), cash_p)
+                self.assertGreater((n + 1) * price_p + charges.total("BUY", n + 1, price_p), cash_p, (price_p, cash_p))
+        self.assertEqual(charges.fit_shares(10 ** 9, 10000, 100_000), charges.max_buy_shares(100_000, 10000))
+        self.assertEqual(charges.max_buy_shares(0, 10000), 0)
+
+    def test_every_trade_stores_its_itemised_charges_and_cash_adds_up(self):
+        t = trading.place_order(self.pid, self.sym, "BUY", 100)
+        row = db.row("SELECT * FROM trades WHERE id=?", (t["id"],))
+        items = json.loads(row["charges_json"])
+        self.assertEqual(sum(i["p"] for i in items), row["fee_p"])
+        self.assertEqual(row["fee_p"], charges.total("BUY", 100, self.px))
+        self.assertEqual([c["label"] for c in t["charges"]][0], "Broker commission")
+        cash = db.row("SELECT cash_p FROM profiles WHERE id=?", (self.pid,))["cash_p"]
+        self.assertEqual(cash, 100_000_000 - 100 * self.px - row["fee_p"])
+        h = db.row("SELECT * FROM holdings WHERE profile_id=?", (self.pid,))
+        self.assertEqual((h["cost_p"], h["fee_p"]), (100 * self.px + row["fee_p"], row["fee_p"]))
+        self.assertTrue(ledger.summary(self.pid)["matches"])
+
+    def test_todays_realized_profit_is_net_of_every_charge(self):
+        trading.place_order(self.pid, self.sym, "BUY", 100)
+        buy = db.row("SELECT * FROM trades ORDER BY id DESC LIMIT 1")
+        new_px = int(self.px * 1.04)
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=? WHERE symbol=?", (new_px, self.sym))
+        trading.place_order(self.pid, self.sym, "SELL", 40)
+        trading.place_order(self.pid, self.sym, "SELL", 60)
+        r = trading.realized_report(self.pid)
+        sells = db.rows("SELECT * FROM trades WHERE side='SELL' ORDER BY id")
+        self.assertEqual((r["sells"], r["buys"]), (2, 1))
+        self.assertAlmostEqual(r["net_realized"], sum(x["realized_p"] for x in sells) / 100, places=2)
+        sell_ch = sum(x["fee_p"] for x in sells)
+        buy_ch = buy["fee_p"]                                                          # all of the buy's charges end up in the shares sold
+        self.assertEqual(sum(x["buy_fee_p"] for x in sells), buy_ch)
+        self.assertAlmostEqual(r["charges_on_sold"], (sell_ch + buy_ch) / 100, places=2)
+        gross_move = (40 + 60) * (new_px - self.px)
+        self.assertAlmostEqual(r["before_charges"], gross_move / 100, places=2)         # what the price move made
+        self.assertAlmostEqual(r["before_charges"] - r["charges_on_sold"], r["net_realized"], places=2)
+        self.assertAlmostEqual(r["charges_paid_today"], (buy_ch + sell_ch) / 100, places=2)
+        self.assertAlmostEqual(sum(i["amount"] for i in r["charge_items"]), r["charges_paid_today"], places=2)
+        self.assertEqual({t["symbol"] for t in r["trades"]}, {self.sym})
+        self.assertFalse(any(t["estimated"] for t in r["trades"]))
+        self.assertEqual(r["wins"], sum(1 for x in sells if x["realized_p"] > 0))
+        self.assertEqual(r["schedule"]["as_of"], "December 18, 2024")
+        for t in r["trades"]:
+            self.assertAlmostEqual(t["before_charges"] - t["charges"], t["net"], places=2)
+        # another day has nothing; a bad date is refused
+        self.assertEqual(trading.realized_report(self.pid, "2020-01-02")["sells"], 0)
+        with self.assertRaises(ValueError):
+            trading.realized_report(self.pid, "2026-13-45")
+        with self.assertRaises(ValueError):
+            trading.realized_report(self.pid, "today")
+
+    def test_a_losing_sale_is_negative_and_shares_bought_before_itemising_are_estimated(self):
+        trading.place_order(self.pid, self.sym, "BUY", 100)
+        with db.tx() as c:                                                              # as if bought by the old version
+            c.execute("UPDATE holdings SET fee_p=NULL")
+        trading.place_order(self.pid, self.sym, "SELL", 100)
+        r = trading.realized_report(self.pid)
+        t = r["trades"][0]
+        self.assertTrue(t["estimated"])
+        self.assertLess(r["net_realized"], 0)                                           # flat price: only charges lost
+        self.assertAlmostEqual(t["before_charges"], 0, delta=0.05)
+        self.assertEqual(r["losses"], 1)
+        row = db.row("SELECT * FROM trades WHERE side='SELL'")
+        self.assertIsNotNone(row["buy_fee_p"])                                          # the sale recorded its estimate
+
+    def test_realized_report_on_web_and_mobile_api(self):
+        trading.place_order(self.pid, self.sym, "BUY", 50)
+        trading.place_order(self.pid, self.sym, "SELL", 50)
+        want = trading.realized_report(self.pid)
+        self.assertEqual(self.c.get(f"/api/realized/{self.pid}").get_json(), want)
+        self.assertEqual(self.c.get(f"/api/realized/{self.pid}?date=nope").status_code, 400)
+        tok = {"Authorization": "Bearer " + mobile.create_token("View")["token"]}
+        r = self.c.get(f"/api/m/v1/profiles/{self.pid}/realized", headers=tok)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["net_realized"], want["net_realized"])
+        self.assertEqual(self.c.get(f"/api/m/v1/profiles/{self.pid}/realized?date=2020-01-01", headers=tok).get_json()["sells"], 0)
+        self.assertEqual(self.c.get(f"/api/m/v1/profiles/{self.pid}/realized").status_code, 401)
+        s = self.c.get("/api/settings").get_json()["settings"]
+        self.assertAlmostEqual(s["fee_all_in_bps"], charges.all_in_bps(), places=4)
+        self.assertGreater(s["fee_all_in_bps"], s["fee_bps"])                           # the ticket's estimate now includes the PSX charges and tax
+
+    def test_the_dashboard_shows_the_card_and_the_charge_settings(self):
+        html = self.c.get("/").get_data(as_text=True)
+        for needle in ("Realized Profit Today", 'id="rtBox"', 'id="sTax"', 'id="sMinSh"', 'id="sOth"', "/api/realized/", "Schedule of Charges"):
+            self.assertIn(needle, html)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import charges, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -286,6 +286,11 @@ def create_app():
         pf["agent_watch"] = watch.light(pid)
         pf["managers"] = asad.managers(pid, pf)
         return pf
+
+    @app.get("/api/realized/<int:pid>")
+    @api
+    def realized(pid):
+        return trading.realized_report(pid, request.args.get("date") or None)
 
     @app.get("/api/trades/<int:pid>")
     @api
@@ -617,6 +622,7 @@ def create_app():
         s = db.all_settings()
         for k in SECRET:
             s[k] = "********" if s.get(k) else ""
+        s["fee_all_in_bps"] = charges.all_in_bps()          # shown to the trade ticket; not a stored setting
         return {"settings": s, "market_open": market.is_open(),
                 "defaults": {"market_windows": config.DEFAULT_SETTINGS["market_windows"]}}
 
