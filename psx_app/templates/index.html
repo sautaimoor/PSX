@@ -7,6 +7,8 @@
 header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 header h1{font-size:17px;margin:0;margin-right:auto}
 main{max-width:1280px;margin:0 auto;padding:16px 20px 60px}
+body.wide main{max-width:none;padding-left:24px;padding-right:24px}
+#wideBtn{padding:3px 10px;font-size:12px}
 select,input,button,textarea{font:inherit}
 select,input[type=text],input[type=number],input[type=password],input[type=url]{padding:7px 9px;border:1px solid #cdd3de;border-radius:7px;background:#fff}
 button{padding:7px 12px;border:1px solid #cdd3de;border-radius:7px;background:#fff;cursor:pointer}
@@ -185,7 +187,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
   <span id="chipMarket" class="chip">market</span><span id="chipData" class="chip">data</span><span id="chipInv" class="chip">signals</span>
-  <select id="profileSel"></select><a href="/logout" class="small mut">Sign out</a>
+  <button id="wideBtn" title="Use the full width of the screen">&#8596; Wide</button><select id="profileSel"></select><a href="/logout" class="small mut">Sign out</a>
 </header>
 <main>
   <div id="alertBox" class="alertbox" style="display:none" role="alert"></div>
@@ -646,6 +648,9 @@ $('btnRefreshU').onclick=async()=>{const r=await act(()=>api('/api/universe/refr
 window.watchSym=async s=>{if(!S.pid)return toast('Create a profile first',true);await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:true}),s+' added to watchlist');loadProfiles()};
 window.refSig=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/signal/refresh',{symbol:s}));b.disabled=false;
   if(r){toast(r.signal.note?r.signal.note:`${s}: ${r.signal.verdict} (${r.signal.source})`,!!r.signal.note);loadOpp()}};
+(function(){const b=$('wideBtn');let on=false;try{on=localStorage.getItem('psxWide')==='1'}catch(e){}
+  const set=v=>{on=v;document.body.classList.toggle('wide',v);b.classList.toggle('pri',v);b.innerHTML=v?'&#8596; Wide: on':'&#8596; Wide';try{localStorage.setItem('psxWide',v?'1':'0')}catch(e){}};
+  b.onclick=()=>set(!on);set(on)})();
 let TR={sym:null,side:'BUY',when:'now',info:null,held:0,seq:0,need:false};
 window.openBuy=s=>openTrade(s,'BUY','now');
 window.openTrade=async(s,side,when)=>{if(!S.pid)return toast('Create a profile first',true);

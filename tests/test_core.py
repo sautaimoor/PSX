@@ -4327,7 +4327,7 @@ class TestPriceOrders(Base):
     def test_the_trade_window_offers_a_price_choice(self):
         from pathlib import Path
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
-        for needle in ("/api/priceorders", "poConfirm", "At a price"):
+        for needle in ("/api/priceorders", "poConfirm", "At a price", "body.wide main", "psxWide"):
             self.assertIn(needle, html)
 
 
