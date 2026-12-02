@@ -104,13 +104,14 @@ def refresh_universe(force_history=False):
         for i, sym in enumerate(syms, 1):
             _set_status(message=f"Rating companies {i}/{len(syms)}", progress=i, total=len(syms))
             _classify_one(sym, kmiall_loaded)
-        if not config.demo_mode():      # match every company to its Investing.com page now, so links and signals are ready
+        if not config.demo_mode() and signals.signal_source_mode() != "psx":      # match every company to its Investing.com page when enabled
             try:
                 from . import investing
                 _set_status(message="Matching companies to Investing.com pages...")
                 investing.auto_map_all()
             except Exception as e:      # blocked / offline: lazy matching on first signal still works
-                errors.append(f"investing match: {str(e)[:100]}")
+                if db.get_setting("show_investing_warnings"):
+                    errors.append(f"investing match: {str(e)[:100]}")
         hist_fail = sum(1 for sym in syms if (db.row("SELECT bars FROM companies WHERE symbol=?", (sym,)) or {}).get("bars", 0) < 30)
         errors = errors + hs["errors"][:3]
         log.info("history sync: %s", hs)
@@ -191,7 +192,8 @@ def macro_strip():
             item.update(last=cached["last"], change_pct=cached["change_pct"], asof=cached.get("ts"),
                         stale=bool(age is None or age > 15))
         else:
-            item["error"] = db.get_kv("macro_err:" + label, None)
+            if db.get_setting("show_investing_warnings"):
+                item["error"] = db.get_kv("macro_err:" + label, None)
         out.append(item)
     return out
 

@@ -46,10 +46,10 @@ def is_blocked():
 
 
 def _set_blocked(minutes, why):
-    if not is_blocked():
+    if not is_blocked() and db.get_setting("show_investing_warnings"):
         db.log_event(0, "alert", f"Investing.com is limiting requests - pausing them for {minutes} minutes",
                      {"children": [{"t": str(why)[:160], "k": "warn"},
-                                   {"t": "Signals fall back to PSX-computed ones, which can trigger sells but never buys", "k": "info"}]})
+                                   {"t": "Signals fall back to PSX-computed ones", "k": "info"}]})
     db.set_kv("investing_blocked_until", iso(now_pkt() + timedelta(minutes=minutes)))
     db.set_kv("investing_block_reason", why)
 

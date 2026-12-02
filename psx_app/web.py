@@ -637,9 +637,14 @@ def create_app():
                     raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
             if k == "waha_url" and v and not re.match(r"^https?://", v):
                 raise ValueError("WAHA URL must start with http:// or https://")
+            if k == "signal_source":
+                if v not in signals.VALID_MODES:
+                    raise ValueError("Signal source must be auto, psx, or investing")
             if k in config.DEFAULT_SETTINGS:
                 dv = config.DEFAULT_SETTINGS[k]
-                if isinstance(dv, (int, float)) and not isinstance(dv, bool):
+                if isinstance(dv, bool):
+                    v = bool(v)
+                elif isinstance(dv, (int, float)):
                     v = type(dv)(v)
                 db.set_setting(k, v)
         return {"ok": True}
@@ -648,9 +653,12 @@ def create_app():
     @api
     def status():
         b = investing.blocked_until()
+        show_inv = bool(db.get_setting("show_investing_warnings"))
         return {"universe": universe.status(), "last_quotes": db.get_kv("last_quotes_at"),
-                "investing_blocked_until": iso(b) if b and investing.is_blocked() else None,
-                "investing_block_reason": db.get_kv("investing_block_reason", "") if investing.is_blocked() else "",
+                "signal_source": signals.signal_source_mode(),
+                "show_investing_warnings": show_inv,
+                "investing_blocked_until": iso(b) if show_inv and b and investing.is_blocked() else None,
+                "investing_block_reason": db.get_kv("investing_block_reason", "") if show_inv and investing.is_blocked() else "",
                 "investing_last_ok": db.get_kv("investing_last_ok"), "market_open": market.is_open(),
                 "demo": config.demo_mode(),
                 "companies": db.row("SELECT COUNT(*) n FROM companies")["n"]}

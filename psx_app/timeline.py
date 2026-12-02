@@ -117,6 +117,7 @@ def now_status(pid):
         head, tone = ("Autopilot is ON" + (f". Next check around {nxt.strftime('%H:%M')}." if nxt and nxt > now else ". Checking at the next minute."), "ok")
     status = universe.status()
     b = investing.blocked_until()
+    show_inv = bool(db.get_setting("show_investing_warnings"))
     return {
         "headline": head, "tone": tone, "profile": p["name"],
         "market_open": is_open, "next_open": iso(nopen) if nopen else None,
@@ -127,5 +128,5 @@ def now_status(pid):
         "scan": {"limit": cfg["budget"], "used": scan["used"], "open_positions": scan["open_positions"], "running": scan["running"],
                  "last": (scan["last"] or {}).get("ts")},
         "data": {"companies": db.row("SELECT COUNT(*) n FROM companies")["n"], "last_quotes": db.get_kv("last_quotes_at"),
-                 "discovery": status.get("message"), "investing_blocked": bool(b and investing.is_blocked())},
+                 "discovery": status.get("message"), "investing_blocked": bool(show_inv and b and investing.is_blocked())},
     }

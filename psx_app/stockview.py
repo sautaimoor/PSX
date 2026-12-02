@@ -183,24 +183,32 @@ def performance(symbol):
 def technical(symbol, refresh=False):
     bars, _ = xmlstore.load_history(symbol)
     closes = [b["c"] for b in bars]
-    out = {"verdict": None, "source": None, "asof": None, "rsi": None, "macd": None, "ma_buy": None, "ma_sell": None,
+    out = {"verdict": None, "source": None, "source_label": None, "asof": None, "rsi": None, "macd": None, "ma_buy": None, "ma_sell": None,
            "ind_buy": None, "ind_sell": None, "note": None, "own": {}}
     sig = None
     if refresh:
         try:
             sig = signals.get_signal(symbol, force=True)
         except Exception as e:
-            out["note"] = f"Could not refresh from Investing.com: {e}"
+            if db.get_setting("show_investing_warnings"):
+                out["note"] = f"Could not refresh signal: {e}"
     sig = signals.best(symbol) or (sig if isinstance(sig, dict) else None)
     if sig:
-        out.update(verdict=sig.get("verdict"), source=sig.get("source"), asof=sig.get("ts"), rsi=sig.get("rsi"), macd=sig.get("macd"),
+        src = sig.get("source") or ""
+        out.update(verdict=sig.get("verdict"), source=src, asof=sig.get("ts"), rsi=sig.get("rsi"), macd=sig.get("macd"),
                    ma_buy=sig.get("ma_buy"), ma_sell=sig.get("ma_sell"), ind_buy=sig.get("ind_buy"), ind_sell=sig.get("ind_sell"))
-        out["from_investing"] = (sig.get("source") or "").startswith("investing")
+        out["from_investing"] = src.startswith("investing")
+        out["source_label"] = "Investing.com" if out["from_investing"] else ("Demo" if src == "demo" else "PSX technical algorithm")
     own = {}
     if len(closes) >= 20:
         last = closes[-1]
+        tm = ind.evaluate_trend_momentum(bars)
+        tsig = tm["signal"]
         own = {"price": last, "sma20": ind.sma(closes, 20), "sma50": ind.sma(closes, 50), "sma200": ind.sma(closes, 200),
-               "rsi14": ind.rsi(closes), "support_20d": min(closes[-20:]), "resistance_20d": max(closes[-20:])}
+               "rsi14": ind.rsi(closes), "support_20d": min(closes[-20:]), "resistance_20d": max(closes[-20:]),
+               "adx": tsig.get("adx"), "atr_pct": tsig.get("atr_pct"), "vol_ratio": tsig.get("vol_ratio"),
+               "algo_action": tm["action"], "algo_score": tm["score"], "algo_reasons": tm["reasons"],
+               "indicators": tsig.get("indicators", {})}
         s50, s200 = own["sma50"], own["sma200"]
         if s50 and s200:
             own["trend"] = "Uptrend" if last > s50 > s200 else "Downtrend" if last < s50 < s200 else "Mixed"

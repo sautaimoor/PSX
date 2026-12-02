@@ -127,7 +127,13 @@ def _features(sym):
     return mom
 
 
-def _candidates(pid, cfg, p, need_investing=True):
+def _need_investing():
+    return signals.signal_source_mode() == "investing"
+
+
+def _candidates(pid, cfg, p, need_investing=None):
+    if need_investing is None:
+        need_investing = _need_investing()
     tiers = RISK_TIERS[cfg["risk"]]
     held = {h["symbol"] for h in db.rows("SELECT symbol FROM holdings WHERE profile_id=?", (pid,))}
     today = now_pkt().date().isoformat()
@@ -193,6 +199,7 @@ def _scan(pid, force=False, log=True):
             if not cands:
                 res["notes"].append("No stock passed the first filters (risk level, Shariah, circuit, cooldown, weak local indicators)")
             started, strong = time.time(), []
+            strict_inv = _need_investing()
             for pre, sym, comp, mom in cands:
                 if time.time() - started > MAX_SCAN_SECONDS:
                     res["notes"].append("Stopped early: scan time limit reached; the rest are checked next time")
@@ -202,7 +209,7 @@ def _scan(pid, force=False, log=True):
                 if sig.get("verdict") != "STRONG BUY":
                     row["result"] = f"verdict {sig.get('verdict')}"
                 elif not signals.may_trigger_buy(sig):
-                    row["result"] = "no fresh Investing.com verdict"
+                    row["result"] = "no fresh Investing.com verdict" if strict_inv else "signal not fresh or reliable"
                 else:
                     sc = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, comp["volatility"], comp["change_pct"])
                     row.update(score=sc, rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
@@ -219,7 +226,7 @@ def _scan(pid, force=False, log=True):
                         else:
                             row["result"] = why_agent
                 res["considered"].append(row)
-                if investing.is_blocked():
+                if strict_inv and investing.is_blocked():
                     res["notes"].append("Investing.com is blocking requests; stopped. Remaining stocks are checked next time")
                     break
             strong.sort(key=lambda x: x[0], reverse=True)
@@ -246,7 +253,8 @@ def _scan(pid, force=False, log=True):
                     except trading.OrderError as e:
                         res["notes"].append(f"{sym}: buy blocked ({e})")
             elif cands:
-                res["notes"].append("No stock has a fresh Investing.com STRONG BUY with a high enough score right now")
+                res["notes"].append("No stock has a fresh Investing.com STRONG BUY with a high enough score right now" if strict_inv
+                                    else "No stock has a STRONG BUY with a high enough score right now")
     db.set_kv(f"scan_last:{pid}", res)
     if log:
         db.log_event(pid, "scan", scan_title(res), scan_detail(res))
@@ -264,7 +272,7 @@ def scan_detail(res):
     cons = res.get("considered") or []
     if cons:
         q = sum(1 for c in cons if c.get("result") == "qualified")
-        kids.append({"t": f"Checked the {len(cons)} best-looking stocks on Investing.com; {q} had a fresh STRONG BUY with a high enough score", "k": "info"})
+        kids.append({"t": f"Checked the {len(cons)} best-looking stocks; {q} had a STRONG BUY with a high enough score", "k": "info"})
     for b in res["bought"]:
         kids.append({"t": f"Picked {b['symbol']} (score {b['score']:g}): {b['why'].split(': ', 1)[-1]}", "k": "buy"})
     for c in cons:

@@ -184,7 +184,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
 </style></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
-  <span id="chipMarket" class="chip">market</span><span id="chipData" class="chip">data</span><span id="chipInv" class="chip">investing</span>
+  <span id="chipMarket" class="chip">market</span><span id="chipData" class="chip">data</span><span id="chipInv" class="chip">signals</span>
   <select id="profileSel"></select><a href="/logout" class="small mut">Sign out</a>
 </header>
 <main>
@@ -319,7 +319,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
           <div class="form" style="margin-top:8px"><label class="f">Stock<input type="text" id="rgSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label><datalist id="rgList"></datalist><button class="pri" id="btnRg">Show ranges</button></div>
           <div id="rgOut" class="small" style="margin-top:8px"></div></div>
         <div class="small mut" id="apInfo" style="margin-top:8px"></div>
-        <div class="small mut" style="margin-top:6px">Order of authority: guardrails &rarr; autopilot signals &rarr; manual. Paused profiles don't run automated actions; manual orders still work. Autopilot only <b>buys</b> on a fresh Investing.com STRONG BUY; locally computed verdicts can only trigger sells.</div>
+        <div class="small mut" style="margin-top:6px">Order of authority: guardrails &rarr; autopilot signals &rarr; manual. Paused profiles don't run automated actions; manual orders still work. Signal source (Auto, PSX Algorithm, or Investing.com strict) is configured under <b>Risk &amp; costs</b>.</div>
       </div>
       </div>
     </div>
@@ -454,6 +454,17 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
           <label class="f">Universe<select id="sUni"><option value="indices">Index constituents</option><option value="all">Whole market watch</option></select></label>
           <button class="pri" id="btnSSave">Save</button>
         </div></div>
+      <div class="panel"><h3>Signal source &amp; algorithm</h3>
+        <div class="small mut" style="margin-bottom:8px">Choose where buy/sell verdicts come from. <b>Auto</b> uses Investing.com when available and seamlessly switches to the built-in PSX OHLCV Trend + Momentum algorithm otherwise.</div>
+        <div class="form">
+          <label class="f" style="grid-column:1/-1">Signal source<select id="sSigSrc">
+            <option value="auto">Auto — Investing.com if available, else PSX Algorithm</option>
+            <option value="psx">PSX Algorithm only (local OHLCV indicators)</option>
+            <option value="investing">Investing.com required for buys (strict)</option>
+          </select></label>
+          <label class="chk" style="grid-column:1/-1"><input type="checkbox" id="sShowInvWarn"> Show Investing.com connection warnings on the website</label>
+          <button class="pri" id="btnSigSave">Save signal settings</button>
+        </div></div>
       </div>
     </div>
     <div class="spane" id="s-health">
@@ -548,7 +559,7 @@ async function api(path,body){
 function toast(m,bad){const t=$('toast');t.textContent=m;t.style.background=bad?'#b42318':'#1d2433';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5500)}
 async function act(fn,ok){try{const r=await fn();if(ok)toast(ok);return r}catch(e){toast(e.message,true)}}
 const vcls=v=>({'STRONG BUY':'v-SB','BUY':'v-B','NEUTRAL':'v-N','SELL':'v-S','STRONG SELL':'v-SS'}[v]||'v-N');
-const verdict=(v,src)=>v?`<span class="v-b ${vcls(v)}">${v}</span>${src&&src!=='investing'&&src!=='demo'?'<span class="tag src" title="Computed from PSX prices, not Investing.com">computed</span>':''}${src==='demo'?'<span class="tag src">demo</span>':''}`:'<span class="mut">-</span>';
+const verdict=(v,src)=>v?`<span class="v-b ${vcls(v)}">${v}</span>${src&&src!=='investing'&&src!=='demo'?'<span class="tag src" title="PSX technical algorithm">PSX</span>':''}${src==='demo'?'<span class="tag src">demo</span>':''}`:'<span class="mut">-</span>';
 const shTag=s=>s==='Islamic'?'<span class="tag isl">Islamic</span>':s==='Conventional'?'<span class="tag con">Conventional</span>':'<span class="tag unv" title="KMI list not loaded">Unverified</span>';
 const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,d)}</span>`;
 
@@ -756,6 +767,8 @@ async function loadAuto(){
   S.settings=st.settings;const s=st.settings;
   $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();loadDigest();
   $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
+  if($('sSigSrc'))$('sSigSrc').value=s.signal_source||'auto';
+  if($('sShowInvWarn'))$('sShowInvWarn').checked=!!s.show_investing_warnings;
   const p=S.profiles.find(x=>x.id==S.pid);$('apName').textContent=p?'- '+p.name:'';
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
@@ -763,10 +776,12 @@ async function loadAuto(){
   loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();renderHealthPane();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
+  const srcLabel={auto:'Auto (Investing.com if available, else PSX Algorithm)',psx:'PSX Algorithm only',investing:'Investing.com required for buys'}[se.signal_source||'auto']||'Auto';
   $('health').innerHTML=[`Market: ${se.market_open?'<b class="pos">open</b>':'closed'}`,`Companies discovered: <b>${se.companies}</b>`,
     `Discovery: ${esc(u.message||'not run yet')}${u.finished?' (finished '+u.finished.slice(0,16).replace('T',' ')+')':''}`,
     `Last quote refresh: ${se.last_quotes?se.last_quotes.slice(0,16).replace('T',' '):'never'}`,
-    `Investing.com: ${se.investing_blocked_until?`<b class="neg">blocked until ${se.investing_blocked_until.slice(11,16)} (${esc(se.investing_block_reason)}) - using computed fallback</b>`:(se.investing_last_ok?'last OK '+se.investing_last_ok.slice(0,16).replace('T',' '):'not contacted yet')}`,
+    `Signal engine: <b>${esc(srcLabel)}</b>`,
+    se.show_investing_warnings?`Investing.com: ${se.investing_blocked_until?`<b class="neg">blocked until ${se.investing_blocked_until.slice(11,16)} (${esc(se.investing_block_reason)}) - using computed fallback</b>`:(se.investing_last_ok?'last OK '+se.investing_last_ok.slice(0,16).replace('T',' '):'not contacted yet')}`:'',
     se.demo?'<b class="neg">DEMO MODE - synthetic data</b>':''].filter(Boolean).map(x=>`<div style="margin:3px 0">${x}</div>`).join('');
 }
 
@@ -842,6 +857,7 @@ $('btnRg').onclick=()=>rgLoad(false);$('rgSym').onkeydown=e=>{if(e.key==='Enter'
 $('apMaxP').oninput=$('apMaxL').oninput=rgDebounce;
 $('apKeep').onchange=()=>{$('apTrailBox').style.opacity=$('apKeep').checked?1:.45};
 $('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
+$('btnSigSave').onclick=()=>act(()=>api('/api/settings',{signal_source:$('sSigSrc').value,show_investing_warnings:$('sShowInvWarn').checked}),'Signal settings saved').then(()=>{chips();loadAuto()});
 
 // ---------- mobile API page ----------
 const MB={cat:null};
@@ -965,7 +981,7 @@ async function loadScan(){
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
     (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
-  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Investing verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
 function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
@@ -1006,8 +1022,8 @@ function stkDraw(r){
     <div class="kv" style="margin-top:8px"><span>Below its 52-week high</span><span>${pf.from_high_pct==null?'-':fmt(pf.from_high_pct,1)+'%'}</span><span>Worst fall from a peak (1 year)</span><span>${pf.drawdown_pct==null?'-':fmt(pf.drawdown_pct,1)+'%'}</span><span>Daily swing (volatility)</span><span>${pf.volatility_pct==null?'-':fmt(pf.volatility_pct,2)+'%'}</span>
     ${pf.psx_1y_pct==null?'':`<span>PSX 1-year change</span><span>${signedPct(pf.psx_1y_pct)}</span>`}${pf.psx_ytd_pct==null?'':`<span>PSX year to date</span><span>${signedPct(pf.psx_ytd_pct)}</span>`}</div>
     <div class="small mut" style="margin-top:6px">Returns are not adjusted for dividends.</div></div>`;
-  h+=`<div class="panel"><h3>Technical</h3>${t.verdict?`<div><span class="tag ${/BUY/.test(t.verdict)?'isl':/SELL/.test(t.verdict)?'unv':'con'}" style="font-size:14px">${esc(t.verdict)}</span> <span class="small mut">${t.from_investing?'Investing.com':'computed from your stored prices'}${t.asof?', '+esc(String(t.asof).slice(0,16).replace('T',' ')):''}</span></div>
-    <div class="kv" style="margin-top:8px"><span>RSI (14)</span><span>${fmt(t.rsi,1)}</span><span>MACD</span><span>${fmt(t.macd,2)}</span><span>Moving averages</span><span>${t.ma_buy==null?'-':t.ma_buy+' buy / '+t.ma_sell+' sell'}</span><span>Indicators</span><span>${t.ind_buy==null?'-':t.ind_buy+' buy / '+t.ind_sell+' sell'}</span></div>`:'<div class="mut">No verdict yet. Press Refresh data, or map the Investing.com page.</div>'}
+  h+=`<div class="panel"><h3>Technical</h3>${t.verdict?`<div><span class="tag ${/BUY/.test(t.verdict)?'isl':/SELL/.test(t.verdict)?'unv':'con'}" style="font-size:14px">${esc(t.verdict)}</span> <span class="small mut">${esc(t.source_label||(t.from_investing?'Investing.com':'PSX technical algorithm'))}${t.asof?', '+esc(String(t.asof).slice(0,16).replace('T',' ')):''}</span></div>
+    <div class="kv" style="margin-top:8px"><span>RSI (14)</span><span>${fmt(t.rsi,1)}</span><span>MACD</span><span>${fmt(t.macd,2)}</span><span>Moving averages</span><span>${t.ma_buy==null?'-':t.ma_buy+' buy / '+t.ma_sell+' sell'}</span><span>Indicators</span><span>${t.ind_buy==null?'-':t.ind_buy+' buy / '+t.ind_sell+' sell'}</span>${own.adx!=null?`<span>ADX (14)</span><span>${fmt(own.adx,1)}</span>`:''}${own.atr_pct!=null?`<span>ATR % (daily)</span><span>${fmt(own.atr_pct,2)}%</span>`:''}${own.vol_ratio!=null?`<span>Volume vs 20d avg</span><span>${fmt(own.vol_ratio,2)}x</span>`:''}${own.algo_action?`<span>Trend + Momentum algo</span><span><b>${esc(own.algo_action)}</b> (${fmt(own.algo_score,1)}/100)</span>`:''}</div>`:'<div class="mut">No verdict yet. Press Refresh data.</div>'}
     ${t.note?`<div class="small neg" style="margin-top:6px">${esc(t.note)}</div>`:''}
     ${own.trend?`<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>From your stored prices:</b> ${esc(own.trend)}${own.rsi_zone?', RSI '+esc(own.rsi_zone):''}<div class="kv" style="margin-top:6px"><span>Average of 20 / 50 / 200 days</span><span>${fmt(own.sma20)} / ${fmt(own.sma50)} / ${own.sma200==null?'-':fmt(own.sma200)}</span><span>20-day low (support)</span><span>${fmt(own.support_20d)}</span><span>20-day high (resistance)</span><span>${fmt(own.resistance_20d)}</span></div></div>`:''}</div>`;
   const fin=(tb,title)=>tb&&tb.rows&&tb.rows.length?`<div class="small mut" style="margin:10px 0 2px">${title}</div><table style="width:100%;font-size:12px"><tr><th class="l"></th>${tb.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${tb.rows.map(x=>`<tr><td class="l">${esc(x.label)}</td>${x.values.map(v=>`<td class="${v<0?'neg':''}">${v==null?'-':fmt(v,/eps|margin|growth|peg|%/i.test(x.label)?2:0)}</td>`).join('')}</tr>`).join('')}</table>`:'';
@@ -1234,7 +1250,11 @@ $('btnAutofill').onclick=async()=>{$('btnAutofill').disabled=true;const r=await 
 async function chips(){try{const s=await api('/api/status');
   $('chipMarket').textContent=s.market_open?'Market open':'Market closed';$('chipMarket').className='chip '+(s.market_open?'ok':'');
   const u=s.universe||{};$('chipData').textContent=u.running?'Discovering…':(s.companies+' companies');$('chipData').className='chip '+(u.running?'warn':s.companies?'ok':'bad');
-  $('chipInv').textContent=s.investing_blocked_until?'Investing.com blocked - fallback':'Investing.com ok';$('chipInv').className='chip '+(s.investing_blocked_until?'warn':'');
+  const sigChip=s.show_investing_warnings&&s.investing_blocked_until?['Investing.com blocked - fallback','warn']
+    :s.signal_source==='psx'?['Signals: PSX Algo','ok']
+    :s.signal_source==='investing'?['Signals: Investing.com','ok']
+    :['Signals: Auto (PSX)','ok'];
+  $('chipInv').textContent=sigChip[0];$('chipInv').className='chip '+sigChip[1];
   if(s.demo)$('chipData').textContent+=' (DEMO)'}catch(e){}loadAlerts()}
 (async()=>{await loadProfiles();await loadOpp();chips();
   try{S.settings=(await api('/api/settings')).settings}catch(e){}

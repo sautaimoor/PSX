@@ -57,6 +57,8 @@ DEFAULT_SETTINGS = {
     "history_days": 300,        # calendar days of PSX daily files to keep (about 205 trading days, enough for MA200)
     "signal_ttl_min": 50,       # reuse an Investing.com verdict younger than this
     "buy_signal_max_age_min": 180,
+    "signal_source": "auto",    # "auto" (Investing.com if available, else PSX algorithm), "psx" (local only), "investing" (strict)
+    "show_investing_warnings": False,  # keep Investing.com rate-limit/missing warnings off the website unless enabled in Settings
     "cooldown_days": 2,         # no autopilot re-buy after an automated sell
     "review_days": 180,         # long-term WhatsApp review
     "universe": "indices",      # "indices" (index constituents) or "all" (whole market watch)

@@ -32,16 +32,38 @@ def _hpath(symbol):
     return config.HISTORY_DIR / f"{safe_symbol(symbol)}.xml"
 
 
+def _bar_attrs(b):
+    attrs = {"d": b["d"], "c": repr(float(b["c"])), "v": str(int(b.get("v") or 0)),
+             "provisional": "1" if b.get("provisional") else "0"}
+    for k in ("o", "h", "l"):
+        val = b.get(k)
+        if val is not None:
+            try:
+                f = float(val)
+                if f > 0:
+                    attrs[k] = repr(f)
+            except (TypeError, ValueError):
+                pass
+    return attrs
+
+
 def load_history(symbol):
-    """Return (bars, meta). bars: [{'d','c','v','provisional'}] sorted ascending."""
+    """Return (bars, meta). bars: [{'d','c','v','provisional', optional 'o','h','l'}] sorted ascending."""
     root = _read(_hpath(symbol))
     if root is None:
         return [], {}
     bars = []
     for b in root.findall("bar"):
         try:
-            bars.append({"d": b.get("d"), "c": float(b.get("c")), "v": int(float(b.get("v") or 0)),
-                         "provisional": b.get("provisional") == "1"})
+            row = {"d": b.get("d"), "c": float(b.get("c")), "v": int(float(b.get("v") or 0)),
+                   "provisional": b.get("provisional") == "1"}
+            for k in ("o", "h", "l"):
+                raw = b.get(k)
+                if raw is not None:
+                    f = float(raw)
+                    if f > 0:
+                        row[k] = f
+            bars.append(row)
         except (TypeError, ValueError):
             continue
     bars.sort(key=lambda x: x["d"])
@@ -54,29 +76,47 @@ def save_history(symbol, bars, source, eod_fetched=False):
     root = ET.Element("history", symbol=safe_symbol(symbol), source=source, updated=iso(),
                       eod_updated=iso() if eod_fetched else meta.get("eod_updated", ""))
     for b in bars:
-        ET.SubElement(root, "bar", d=b["d"], c=repr(float(b["c"])), v=str(int(b.get("v") or 0)),
-                      provisional="1" if b.get("provisional") else "0")
+        ET.SubElement(root, "bar", **_bar_attrs(b))
     _write(_hpath(symbol), root)
 
 
-def upsert_bar(symbol, date, close, volume=None):
+def upsert_bar(symbol, date, close, volume=None, open_=None, high=None, low=None):
     """Record a live price as today's provisional bar (builds our own history over time)."""
     bars, meta = load_history(symbol)
+    close_f = float(close)
     for b in bars:
         if b["d"] == date:
             if not b["provisional"]:
                 return False  # a final EOD bar already exists; don't overwrite
-            b["c"] = float(close)
+            b["c"] = close_f
             if volume:
                 b["v"] = int(volume)
+            if open_ is not None and float(open_) > 0:
+                b["o"] = float(open_)
+            elif "o" not in b:
+                b["o"] = close_f
+            if high is not None and float(high) > 0:
+                b["h"] = max(float(high), b.get("h", close_f), close_f)
+            else:
+                b["h"] = max(b.get("h", close_f), close_f)
+            if low is not None and float(low) > 0:
+                b["l"] = min(float(low), b.get("l", close_f), close_f)
+            else:
+                b["l"] = min(b.get("l", close_f), close_f)
             break
     else:
-        bars.append({"d": date, "c": float(close), "v": int(volume or 0), "provisional": True})
+        nb = {"d": date, "c": close_f, "v": int(volume or 0), "provisional": True}
+        if open_ is not None and float(open_) > 0:
+            nb["o"] = float(open_)
+        if high is not None and float(high) > 0:
+            nb["h"] = max(float(high), close_f)
+        if low is not None and float(low) > 0:
+            nb["l"] = min(float(low), close_f)
+        bars.append(nb)
     root = ET.Element("history", symbol=safe_symbol(symbol), source=meta.get("source", "live-quotes"),
                       updated=iso(), eod_updated=meta.get("eod_updated", ""))
     for b in sorted(bars, key=lambda x: x["d"])[-MAX_BARS:]:
-        ET.SubElement(root, "bar", d=b["d"], c=repr(float(b["c"])), v=str(b["v"]),
-                      provisional="1" if b["provisional"] else "0")
+        ET.SubElement(root, "bar", **_bar_attrs(b))
     _write(_hpath(symbol), root)
     return True
 

@@ -467,6 +467,7 @@ class TestAutopilot(Base):
         self.assertEqual(autopilot.run_cycle(self.pid)["actions"], [])
 
     def test_computed_signal_cannot_buy(self):
+        db.set_setting("signal_source", "investing")
         trading.watch(self.pid, "DEM02")
         self._patch_signal("STRONG BUY", source="computed")
         r = autopilot.run_cycle(self.pid)
@@ -603,10 +604,18 @@ class TestSignals(Base):
         self.addCleanup(setattr, investing, "http_get", orig)
         db.row("SELECT 1")
         investing.set_mapping("DEM01", "demo-slug")
+        # Default 'auto' mode: silently switches to PSX algorithm, no warning note, allowed to trigger buys
         s = signals.get_signal("DEM01", force=True)
         self.assertEqual(s["source"], "computed")
-        self.assertIn("blocked", s["note"].lower())
-        self.assertFalse(signals.may_trigger_buy(s))
+        self.assertNotIn("note", s)
+        self.assertTrue(signals.may_trigger_buy(s))
+        # Strict 'investing' mode + warnings enabled: preserves legacy block note and blocks buys
+        db.set_setting("signal_source", "investing")
+        db.set_setting("show_investing_warnings", True)
+        s2 = signals.get_signal("DEM01", force=True)
+        self.assertEqual(s2["source"], "computed")
+        self.assertIn("blocked", s2["note"].lower())
+        self.assertFalse(signals.may_trigger_buy(s2))
 
     def test_investing_success_path(self):
         os.environ["PSX_DEMO"] = "0"
@@ -1303,6 +1312,7 @@ class TestScanner(Base):
         self.assertEqual(scanner.get_cfg(self.pid)["agent"], "")
 
     def test_stale_or_computed_signals_do_not_buy(self):
+        db.set_setting("signal_source", "investing")
         scanner.set_cfg(self.pid, {"budget": 300000})
         orig = signals.get_signal
         signals.get_signal = lambda s, **k: {"symbol": s, "verdict": "STRONG BUY", "source": "computed", "reliable": 1, "ts": util.iso()}
@@ -1766,6 +1776,8 @@ class TestNoInvestingPage(Base):
         self.sym = "DEM01"
         db.set_kv("map_rejected:DEM01", investing.guess_slugs(psx_source.company_name("DEM01")))   # guessed pages already tried and refused
         self.pid = trading.create_profile("NoPage", 1_000_000)
+        db.set_setting("signal_source", "investing")
+        db.set_setting("show_investing_warnings", True)
         os.environ["PSX_DEMO"] = "0"                                                     # the real (non-demo) code path; no network is used
         self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
         orig = signals.best
@@ -2451,8 +2463,9 @@ class TestKeepIfStrong(Base):
         self.assertEqual(db.rows("SELECT key FROM kv WHERE key LIKE 'hold_peak:%'"), [])   # peak forgotten after the sale
 
     def test_computed_or_stale_verdict_does_not_keep_the_stock(self):
+        db.set_setting("signal_source", "investing")
         self._pl(12)
-        self.src = "computed"                                                            # not Investing.com: cannot justify holding
+        self.src = "computed"                                                            # not Investing.com: cannot justify holding in strict mode
         c = self._run()
         self.assertEqual(self._held(), 0)
         self.assertTrue(any("no fresh Investing.com STRONG BUY" in a or "Max profit" in a for a in c["actions"]), c)
@@ -2613,6 +2626,7 @@ class TestMacroStrip(Base):
     def test_last_known_value_kept_when_stale_or_fetch_fails(self):
         from datetime import timedelta
         from psx_app.util import now_pkt, iso
+        db.set_setting("show_investing_warnings", True)
         old = iso(now_pkt() - timedelta(hours=20))
         db.set_kv("macro:KSE-100", {"last": 177843.34, "change_pct": 0.5, "ts": old})
         m = {x["label"]: x for x in universe.macro_strip()}
@@ -2627,6 +2641,7 @@ class TestMacroStrip(Base):
     def test_refresh_records_error_and_keeps_old(self):
         os.environ["PSX_DEMO"] = "0"
         self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        db.set_setting("show_investing_warnings", True)
         orig = investing.fetch_index_value
         investing.fetch_index_value = lambda src: (_ for _ in ()).throw(investing.Blocked("HTTP 429"))
         self.addCleanup(setattr, investing, "fetch_index_value", orig)
@@ -3092,6 +3107,10 @@ class TestHealthAlerts(Base):
     def test_investing_limit_is_explained_with_what_it_affects(self):
         self.live()
         investing._set_blocked(30, "HTTP 429 rate limit")
+        # Hidden on website by default when show_investing_warnings is False
+        self.assertNotIn("investing_blocked", self.ids())
+        # Shown when explicitly enabled in Settings
+        db.set_setting("show_investing_warnings", True)
         a = self.ids()["investing_blocked"]
         self.assertEqual(a["level"], "warn")
         self.assertIn("Auto-buy is paused", a["impact"])
@@ -3099,6 +3118,7 @@ class TestHealthAlerts(Base):
 
     def test_holdings_without_a_price_or_an_investing_page_are_named(self):
         self.live()
+        db.set_setting("show_investing_warnings", True)
         trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "")
         trading.place_order(self.pid, "DEM02", "BUY", 10, "MANUAL", "")
         with db.tx() as c:
@@ -4309,6 +4329,149 @@ class TestPriceOrders(Base):
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
         for needle in ("/api/priceorders", "poConfirm", "At a price"):
             self.assertIn(needle, html)
+
+
+class TestPsxAlgorithmAndSettings(Base):
+    def _ohlcv_bars(self, n=120, slope=0.6, start=100.0):
+        from datetime import date, timedelta
+        bars = []
+        d = date(2025, 1, 1)
+        px = start
+        for i in range(n):
+            while d.weekday() >= 5:
+                d += timedelta(days=1)
+            # Gentle oscillation around trend so RSI stays in healthy zone when slope > 0
+            wave = 1.2 if (i % 5 in (1, 2, 3)) else -0.8
+            c = max(5.0, px + slope + wave)
+            o = max(5.0, px)
+            h = max(o, c) + 1.5
+            l = max(1.0, min(o, c) - 1.2)
+            bars.append({"d": d.isoformat(), "o": round(o, 2), "h": round(h, 2), "l": round(l, 2),
+                         "c": round(c, 2), "v": 150000 + (i % 7) * 15000, "provisional": False})
+            px = c
+            d += timedelta(days=1)
+        return bars
+
+    def test_ohlcv_roundtrip_and_corporate_action_rescaling(self):
+        from psx_app import history
+        bars = [
+            {"d": "2026-01-01", "o": 99.0, "h": 102.0, "l": 98.0, "c": 100.0, "v": 50000, "provisional": False},
+            {"d": "2026-01-02", "o": 100.0, "h": 104.0, "l": 99.0, "c": 102.0, "v": 60000, "provisional": False},
+        ]
+        # 2-for-1 split: ldcp is 51.0 (half of previous close 102.0)
+        added, adj = history.merge_day(bars, {"d": "2026-01-05", "open": 51.5, "high": 53.0, "low": 50.5, "close": 52.0, "volume": 90000, "ldcp": 51.0})
+        self.assertEqual((added, adj), (1, 1))
+        self.assertAlmostEqual(bars[0]["c"], 50.0, places=2)
+        self.assertAlmostEqual(bars[0]["h"], 51.0, places=2)
+        self.assertAlmostEqual(bars[0]["l"], 49.0, places=2)
+        self.assertAlmostEqual(bars[-1]["h"], 53.0, places=2)
+        xmlstore.save_history("OHLC", bars, "psx-summary", eod_fetched=True)
+        got, _ = xmlstore.load_history("OHLC")
+        self.assertEqual(len(got), 3)
+        self.assertAlmostEqual(got[-1]["o"], 51.5, places=2)
+        self.assertAlmostEqual(got[-1]["h"], 53.0, places=2)
+        self.assertAlmostEqual(got[-1]["l"], 50.5, places=2)
+
+    def test_full_ohlcv_indicators_and_trend_momentum_algo(self):
+        up_bars = self._ohlcv_bars(120, slope=0.5, start=100.0)
+        s = ind.compute_signal(up_bars)
+        self.assertTrue(s["ohlc"])
+        self.assertEqual(s["reliable"], 1)
+        for key in ("RSI", "MACD", "STOCHRSI", "ROC", "STOCH", "ADX", "WILLIAMS", "CCI", "UO", "BBP", "ATR"):
+            self.assertIn(key, s["indicators"], f"missing indicator {key}")
+        self.assertIsNotNone(s["adx"])
+        self.assertIsNotNone(s["atr_pct"])
+        self.assertIsNotNone(s["vol_ratio"])
+        self.assertIn(s["verdict"], ("STRONG BUY", "BUY"))
+
+        tm_up = ind.evaluate_trend_momentum(up_bars)
+        self.assertGreater(tm_up["score"], 50.0)
+        self.assertTrue(tm_up["reasons"])
+
+        dn_bars = self._ohlcv_bars(120, slope=-0.7, start=300.0)
+        tm_dn = ind.evaluate_trend_momentum(dn_bars)
+        self.assertEqual(tm_dn["action"], "SELL")
+
+    def test_psx_only_mode_never_contacts_investing(self):
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        db.set_setting("signal_source", "psx")
+        xmlstore.save_history("OGDC", self._ohlcv_bars(120, slope=0.5), "psx-summary", eod_fetched=True)
+        orig = investing.http_get
+        investing.http_get = lambda url: (_ for _ in ()).throw(AssertionError("Investing.com must not be called in psx mode"))
+        self.addCleanup(setattr, investing, "http_get", orig)
+        sig = signals.get_signal("OGDC", force=True)
+        self.assertEqual(sig["source"], "computed")
+        self.assertEqual(sig["reliable"], 1)
+        self.assertNotIn("note", sig)
+        self.assertTrue(signals.may_trigger_buy(sig))
+
+    def test_settings_api_and_hidden_investing_warnings(self):
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        investing._set_blocked(60, "Cloudflare challenge")
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as sess:
+            hdr = {"X-CSRF": sess["csrf"]}
+        # Default: website hides Investing.com warnings
+        st = c.get("/api/status").get_json()
+        self.assertEqual(st["signal_source"], "auto")
+        self.assertFalse(st["show_investing_warnings"])
+        self.assertIsNone(st["investing_blocked_until"])
+        al = c.get("/api/alerts").get_json()["alerts"]
+        self.assertFalse(any("investing" in a["id"] for a in al), al)
+        # Settings update validation + persistence
+        bad = c.post("/api/settings", json={"signal_source": "invalid"}, headers=hdr)
+        self.assertEqual(bad.status_code, 400)
+        ok = c.post("/api/settings", json={"signal_source": "psx", "show_investing_warnings": True}, headers=hdr)
+        self.assertEqual(ok.status_code, 200)
+        st2 = c.get("/api/status").get_json()
+        self.assertEqual(st2["signal_source"], "psx")
+        self.assertTrue(st2["show_investing_warnings"])
+        self.assertIsNotNone(st2["investing_blocked_until"])
+        # Dashboard exposes the new signal source settings controls
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ("sSigSrc", "sShowInvWarn", "btnSigSave"):
+            self.assertIn(needle, html)
+
+    def test_backtester_trend_and_consensus(self):
+        from psx_app import backtest
+        from datetime import date, timedelta
+        # Flat base -> steady healthy uptrend (RSI ~58-65) -> sharp drop so both entry and exit fire
+        base = self._ohlcv_bars(55, slope=0.0, start=100.0)
+        up = []
+        px = base[-1]["c"]
+        d = date.fromisoformat(base[-1]["d"]) + timedelta(days=1)
+        for i in range(60):
+            while d.weekday() >= 5:
+                d += timedelta(days=1)
+            step = 1.6 if (i % 3 != 2) else -1.8
+            c = max(5.0, px + step)
+            o = px
+            up.append({"d": d.isoformat(), "o": round(o, 2), "h": round(max(o, c) + 1.0, 2),
+                       "l": round(max(1.0, min(o, c) - 1.0), 2), "c": round(c, 2), "v": 200000, "provisional": False})
+            px = c
+            d += timedelta(days=1)
+        dn = self._ohlcv_bars(40, slope=-1.5, start=px)
+        for b in dn:
+            while d.weekday() >= 5:
+                d += timedelta(days=1)
+            b["d"] = d.isoformat()
+            d += timedelta(days=1)
+        bars = base + up + dn
+        for strat in ("trend", "consensus"):
+            r = backtest.run_bars(bars, symbol="TEST", strategy=strat, start_cash=500000, fee_bps=15, min_avg_vol=0)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["strategy"], strat)
+            self.assertGreaterEqual(r["trade_count"], 1)
+            self.assertGreater(r["total_fees"], 0)
+            self.assertLessEqual(r["max_drawdown_pct"], 0)
+        # Too few bars fails cleanly
+        short = backtest.run_bars(bars[:20], symbol="SHORT")
+        self.assertFalse(short["ok"])
 
 
 if __name__ == "__main__":

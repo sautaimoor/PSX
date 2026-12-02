@@ -112,19 +112,25 @@ def _run_cycle(pid, force=False, notify=True):
             if keep:
                 sig = signals.get_signal(sym)
                 strong = sig.get("verdict") == "STRONG BUY" and signals.may_trigger_buy(sig)
+                src_name = "Investing.com" if sig.get("source") == "investing" else "technical signal"
+                strict_inv = signals.signal_source_mode() == "investing"
                 if strong and peak is not None and h["pl_pct"] <= peak - trail:
                     why = f"Gain protection: profit fell to {h['pl_pct']:+.2f}% from its high of {peak:+.2f}% (limit {trail:g} points)"
                 elif strong:
                     peak = max(peak if peak is not None else h["pl_pct"], h["pl_pct"])
                     _set_peak(pid, sym, opened.get(sym), peak)
-                    kids.append({"t": f"{sym}: {why}, but Investing.com still says STRONG BUY, so it is kept. "
+                    kids.append({"t": f"{sym}: {why}, but {src_name} still says STRONG BUY, so it is kept. "
                                       f"It will be sold when the verdict weakens or profit falls to {peak - trail:+.2f}% (high {peak:+.2f}% minus {trail:g})",
                                  "k": "ok"})
                     continue
                 else:
                     now_v = sig.get("verdict") or "no verdict"
-                    why += (f" and Investing.com no longer says STRONG BUY ({now_v})" if sig.get("verdict")
-                            else " and there is no fresh Investing.com STRONG BUY")
+                    if strict_inv:
+                        why += (f" and Investing.com no longer says STRONG BUY ({now_v})" if sig.get("verdict") and sig.get("source") in signals.INVESTING_SOURCES
+                                else " and there is no fresh Investing.com STRONG BUY")
+                    else:
+                        why += (f" and the signal no longer says STRONG BUY ({now_v})" if sig.get("verdict")
+                                else " and there is no fresh STRONG BUY")
         elif keep and peak is not None and h["pl_pct"] <= peak - trail and h["pl_pct"] > -p["max_loss_pct"]:
             why = f"Gain protection: profit fell to {h['pl_pct']:+.2f}% from its high of {peak:+.2f}% (limit {trail:g} points)"
         elif h["pl_pct"] <= -p["max_loss_pct"]:
@@ -187,8 +193,11 @@ def _run_cycle(pid, force=False, notify=True):
             kids.append({"t": f"Watching {sym}: {sig.get('verdict') or 'no verdict'} - no entry", "k": "skip"})
             continue
         if not signals.may_trigger_buy(sig):
-            notes.append(f"{sym}: STRONG BUY ignored - needs a fresh Investing.com verdict (have {sig.get('source')})")
-            kids.append({"t": f"Watching {sym}: STRONG BUY ignored - needs a fresh Investing.com verdict (have {sig.get('source')})", "k": "skip"})
+            msg = (f"STRONG BUY ignored - needs a fresh Investing.com verdict (have {sig.get('source')})"
+                   if signals.signal_source_mode() == "investing"
+                   else f"STRONG BUY ignored - signal not fresh or not enough history (have {sig.get('source')})")
+            notes.append(f"{sym}: {msg}")
+            kids.append({"t": f"Watching {sym}: {msg}", "k": "skip"})
             continue
         cash_p = trading.get_profile(pid)["cash_p"]
         budget_p = min(int(equity * 100 * p["max_alloc_pct"] / 100.0), cash_p)

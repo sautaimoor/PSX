@@ -43,9 +43,17 @@ def merge_day(bars, row):
             for b in bars:
                 if b["d"] < ds:
                     b["c"] = round(b["c"] * f, 4)
+                    for k in ("o", "h", "l"):
+                        if b.get(k) is not None:
+                            b[k] = round(b[k] * f, 4)
             adjusted = 1
     bars[:] = [b for b in bars if b["d"] != ds]
-    bars.append({"d": ds, "c": row["close"], "v": row["volume"], "provisional": False})
+    nb = {"d": ds, "c": row["close"], "v": row["volume"], "provisional": False}
+    for src_k, dst_k in (("open", "o"), ("high", "h"), ("low", "l")):
+        val = row.get(src_k)
+        if val is not None and val > 0:
+            nb[dst_k] = val
+    bars.append(nb)
     bars.sort(key=lambda b: b["d"])
     return 1, adjusted
 

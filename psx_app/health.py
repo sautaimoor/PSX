@@ -60,9 +60,16 @@ def _hhmm(s):
     return (s or "")[11:16] or "unknown"
 
 
+def _show_investing_alerts():
+    return bool(db.get_setting("show_investing_warnings"))
+
+
 def _recorded():
     out = []
+    show_inv = _show_investing_alerts()
     for src, (level, title, impact, action) in SOURCES.items():
+        if src == "investing" and not show_inv:
+            continue
         r = _rec(src)
         if not r.get("count"):
             continue
@@ -80,9 +87,10 @@ def _market_checks(recorded_ids):
     demo = config.demo_mode()
     if demo:
         return out
-    # Investing.com limiting requests
+    show_inv = _show_investing_alerts()
+    # Investing.com limiting requests (only shown if enabled in Settings)
     from . import investing
-    if investing.is_blocked():
+    if show_inv and investing.is_blocked():
         until = investing.blocked_until()
         out.append(_alert("investing_blocked", "warn", "Investing.com is limiting requests",
                           f"{db.get_kv('investing_block_reason', '') or 'Rate limit'}. Requests are paused until {_hhmm(iso(until))}.",
@@ -109,13 +117,14 @@ def _market_checks(recorded_ids):
                           "PSX daily files for these companies could not be loaded, or the companies are new.",
                           "Their risk rating and computed signals are limited. Stocks with too little history show as Not rated.",
                           "No action needed unless it lasts for days: the history fills in at the next daily refresh."))
-    # the index strip at the top of Opportunities
-    bad = [lbl for lbl, _c, _s in config.MACRO_INDICES
-           if not (db.get_kv("macro:" + lbl) or {}).get("last") and db.get_kv("macro_err:" + lbl)]
-    if bad:
-        out.append(_alert("macro", "warn", "Market indices could not be read", ", ".join(bad),
-                          "The index strip on Opportunities is empty for these. Trading is not affected.",
-                          "Usually caused by the Investing.com limit above; it clears by itself."))
+    # the index strip at the top of Opportunities (only warn when Investing.com warnings are enabled)
+    if show_inv:
+        bad = [lbl for lbl, _c, _s in config.MACRO_INDICES
+               if not (db.get_kv("macro:" + lbl) or {}).get("last") and db.get_kv("macro_err:" + lbl)]
+        if bad:
+            out.append(_alert("macro", "warn", "Market indices could not be read", ", ".join(bad),
+                              "The index strip on Opportunities is empty for these. Trading is not affected.",
+                              "Usually caused by the Investing.com limit above; it clears by itself."))
     return out
 
 
@@ -132,7 +141,7 @@ def _profile_checks(pid):
                           "Their value, profit and loss and the guardrails (max profit, max loss) cannot be worked out correctly.",
                           "Press Retry now. If it stays, the symbol may have been renamed or delisted: check it on the PSX website.",
                           tab="port"))
-    if not demo:
+    if not demo and _show_investing_alerts():
         nomap = [r["symbol"] for r in rows if r["symbol"] not in nop and investing.no_page_known(r["symbol"])]
         if nomap:
             out.append(_alert("holding_mapping", "warn", f"No Investing.com page for {', '.join(nomap)}",

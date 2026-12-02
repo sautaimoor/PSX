@@ -4,7 +4,8 @@
   python psx_cli.py check              syntax + import + self-test of the offline logic (no network)
   python psx_cli.py selftest           live connectivity test of PSX and Investing.com (saves raw samples)
   python psx_cli.py discover [--islamic] [--refresh]   discover companies, print the 3 risk tiers
-  python psx_cli.py signal OGDC        show the Investing.com (or computed) verdict for one symbol
+  python psx_cli.py signal OGDC        show the technical verdict for one symbol
+  python psx_cli.py backtest OGDC      backtest our PSX algorithm on stored history (or --all)
   python psx_cli.py parse-file page.html   test the Investing.com parser on a saved page
   python psx_cli.py serve [--host 127.0.0.1] [--port 5000] [--prod]   dashboard + autopilot scheduler
   python psx_cli.py run-cycle <profile_id>   run one autopilot cycle now
@@ -167,6 +168,49 @@ def cmd_signal(a):
     print(json.dumps(signals.get_signal(a.symbol.upper(), force=True), indent=2, default=str))
 
 
+def cmd_backtest(a):
+    from psx_app import db, backtest, universe
+    db.init()
+    if a.all and not db.row("SELECT 1 FROM companies LIMIT 1") and os.environ.get("PSX_DEMO") == "1":
+        universe.refresh_universe()
+    kw = dict(strategy=a.strategy, start_cash=a.cash, max_profit_pct=a.max_profit, max_loss_pct=a.max_loss,
+              trail_pct=a.trail, fee_bps=a.fee_bps, min_avg_vol=a.min_vol)
+    if a.all or not a.symbol:
+        res = backtest.run_universe(limit=a.top, **kw)
+        if a.json:
+            print(json.dumps(res, indent=2, default=str))
+            return 0
+        print(f"\nBacktest ({a.strategy}) across {res['tested']} stocks | Avg return: {res['avg_return_pct']:+.2f}% vs Buy&Hold: {res['avg_buy_hold_pct']:+.2f}% | Beat B&H: {res['beat_buy_hold']}/{res['tested']}")
+        print(f"{'SYMBOL':<9}{'RET%':>8}{'B&H%':>8}{'MAXDD%':>8}{'TRADES':>7}{'WIN%':>7}{'PF':>6}  PERIOD")
+        for r in res["results"]:
+            pf = f"{r['profit_factor']:.2f}" if r["profit_factor"] is not None else "-"
+            print(f"{r['symbol']:<9}{r['total_return_pct']:>+8.2f}{r['buy_hold_pct']:>+8.2f}{r['max_drawdown_pct']:>8.2f}"
+                  f"{r['trade_count']:>7}{r['win_rate_pct']:>7.1f}{pf:>6}  {r['period'][0]}..{r['period'][1]}")
+        return 0
+    r = backtest.run_symbol(a.symbol.upper(), **kw)
+    if a.json:
+        print(json.dumps(r, indent=2, default=str))
+        return 0 if r.get("ok") else 1
+    if not r.get("ok"):
+        print(f"Cannot backtest {r['symbol']}: {r.get('error')}")
+        return 1
+    print(f"\nBacktest {r['symbol']} ({r['strategy']}) | {r['period'][0]} to {r['period'][1]} ({r['bars']} bars)")
+    print(f"  Start cash:   PKR {r['start_cash']:>12,.2f}")
+    print(f"  End equity:   PKR {r['end_equity']:>12,.2f}")
+    print(f"  Return:           {r['total_return_pct']:>+8.2f}%  (Buy & Hold: {r['buy_hold_pct']:+.2f}%, Excess: {r['excess_return_pct']:+.2f}%)")
+    print(f"  Max drawdown:     {r['max_drawdown_pct']:>8.2f}%")
+    print(f"  Trades:           {r['trade_count']} ({r['wins']}W / {r['losses']}L, Win rate {r['win_rate_pct']:.1f}%, PF {r['profit_factor'] if r['profit_factor'] is not None else '-'})")
+    print(f"  Fees paid:    PKR {r['total_fees']:>12,.2f}")
+    if r["open_position"]:
+        op = r["open_position"]
+        print(f"  Open pos:     {op['shares']} sh @ {op['entry']:,.2f} since {op['entry_date']} (last {op['last']:,.2f}, {op['unrealized_pct']:+.2f}%)")
+    if r["trades"]:
+        print("\n  Recent trades:")
+        for t in r["trades"][-10:]:
+            print(f"    {t['entry_date']} -> {t['exit_date']}  {t['shares']:>6} sh  {t['entry']:>8,.2f} -> {t['exit']:>8,.2f}  {t['return_pct']:>+6.2f}%  ({t['reason']})")
+    return 0
+
+
 def cmd_cycle(a):
     from psx_app import db, autopilot
     db.init()
@@ -220,6 +264,12 @@ def main():
     sub.add_parser("selftest").set_defaults(fn=cmd_selftest)
     p = sub.add_parser("parse-file"); p.add_argument("file"); p.set_defaults(fn=cmd_parse)
     s = sub.add_parser("signal"); s.add_argument("symbol"); s.set_defaults(fn=cmd_signal)
+    bt = sub.add_parser("backtest"); bt.add_argument("symbol", nargs="?"); bt.add_argument("--all", action="store_true")
+    bt.add_argument("--strategy", choices=("trend", "consensus"), default="trend")
+    bt.add_argument("--cash", type=float, default=1_000_000.0); bt.add_argument("--max-profit", type=float, default=20.0)
+    bt.add_argument("--max-loss", type=float, default=10.0); bt.add_argument("--trail", type=float, default=3.0)
+    bt.add_argument("--fee-bps", type=float, default=None); bt.add_argument("--min-vol", type=int, default=10000)
+    bt.add_argument("--top", type=int, default=20); bt.add_argument("--json", action="store_true"); bt.set_defaults(fn=cmd_backtest)
     r = sub.add_parser("run-cycle"); r.add_argument("profile_id", type=int); r.set_defaults(fn=cmd_cycle)
     sub.add_parser("set-password").set_defaults(fn=cmd_password)
     v = sub.add_parser("serve"); v.add_argument("--host", default=os.environ.get("PSX_HOST", "127.0.0.1"))
