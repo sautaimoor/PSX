@@ -1,0 +1,457 @@
+"""Daily short-term score and its backtest ("Score Lab"). Read-only: nothing here places or changes an order.
+
+The score (0-100) is for short-term, high-risk trading with a daily outcome. A stock can only be bought when its verdict
+is STRONG BUY or BUY (NEUTRAL, SELL and STRONG SELL score nothing and are not eligible), and the points are:
+
+  signal 25 / 15 (STRONG BUY / BUY)   moving-average agreement 15   indicator agreement 10   RSI 10
+  MACD and trend strength 10   20-day momentum 10   volume confirmation 10   entry location (near support) 10
+
+The test replays every stored day of a stock's history using only what was known at the close of that day, then plays the
+trade forward with the agreed rules: buy the next day's open (the close if no open is stored), stop at 1x the stock's average
+daily range (never under 2% or over 4%), target 1.5x the stop, stop moved to the entry price once the gain equals the stop
+distance, exit on a SELL / STRONG SELL verdict, and always out at the close of the third day. PSX charges and an assumed
+slippage are taken off every trade. History is split: the first 65% is the "tuning" part and the last 35% is the "test" part
+that the first part never saw. A stock "fits" only if it passes the rules on both.
+
+Honest limits (also shown on the page): the verdict used here is the one our own indicators compute from stored prices, because
+Investing.com's past verdicts were never saved; days without a stored high/low are judged on the close; news and announcements
+cannot be tested yet; results on ~3 years of one stock's history are evidence, not proof.
+"""
+import logging
+import statistics
+import threading
+import time
+from . import charges, config, db, indicators as ind, xmlstore
+from .util import iso, now_pkt, safe_symbol
+
+log = logging.getLogger("psx")
+
+# ---- the score ----
+WEIGHTS = {"verdict": 25, "ma": 15, "ind": 10, "rsi": 10, "trend": 10, "momentum": 10, "volume": 10, "location": 10}
+VERDICT_POINTS = {"STRONG BUY": 25.0, "BUY": 15.0}
+SELL_VERDICTS = ("SELL", "STRONG SELL")
+NO_CHASE_PCT = 5.0                 # not eligible when the stock is already up this much on the signal day
+GAP_SKIP_PCT = 2.0                 # skip the trade when the next open is this far above the signal day's close
+MIN_VOLUME = {"HIGH": 200_000, "MEDIUM": 50_000, "SAFE": 50_000}
+DEFAULT_MIN_SCORE = 60.0
+BUCKETS = [(40, 50), (50, 60), (60, 70), (70, 80), (80, 101)]
+BUCKET_MIN = 40.0
+
+# ---- the trade ----
+STOP_MIN, STOP_MAX, TARGET_MULT, MAX_HOLD_DAYS = 2.0, 4.0, 1.5, 3
+SLIPPAGE = {"HIGH": 0.30, "MEDIUM": 0.15, "SAFE": 0.05}       # assumed, whole round trip, percent
+LOCK_PCT = 7.2                                                 # a close this far below the previous close is a locked lower circuit
+
+# ---- the test ----
+WARM, WINDOW = 200, 260            # the first bars only feed the 200-day average; each day looks at the 260 bars up to it
+TEST_FRAC = 0.35
+MIN_BARS_TOTAL = 320
+BASELINE_STEP = 3
+MIN_TRAIN, MIN_TEST = 15, 6
+FIT = {"win_rate": 55.0, "avg_net": 0.5, "profit_factor": 1.3, "top_share": 30.0}
+MAX_STOCKS = 600
+
+ASSUMPTIONS = [
+    "Verdicts are computed by our own indicators from stored prices (Investing.com's past verdicts were never saved), so live Auto-buy, which reads Investing.com, can differ.",
+    "A signal is read at the close of a day. The buy is the next day's open, or that day's close when no open is stored. A buy is skipped if the open is more than %g%% above the signal close." % GAP_SKIP_PCT,
+    "Stop = the stock's 14-day average daily range, never under %g%% or over %g%%. Target = %g times the stop. Once the gain equals the stop distance, the stop moves to the entry price." % (STOP_MIN, STOP_MAX, TARGET_MULT),
+    "Always out at the close of day %d (the buy day is day 1), or earlier on a SELL / STRONG SELL verdict." % MAX_HOLD_DAYS,
+    "If one day's high and low would have touched both the stop and the target, the stop counts. A gap through the stop exits at the open.",
+    "A stop or signal exit on a day that closes locked at the lower circuit cannot be sold that day, so it exits at the next day's close.",
+    "Days without a stored high and low are judged on the close only, which hides moves inside the day.",
+    "Costs: PSX charges both ways plus assumed slippage (High %.2f%%, Medium %.2f%%, Safe %.2f%% for the round trip)." % (SLIPPAGE["HIGH"], SLIPPAGE["MEDIUM"], SLIPPAGE["SAFE"]),
+    "Stocks need an average volume of at least %s (High) or %s (others) shares a day to be eligible." % (f"{MIN_VOLUME['HIGH']:,}", f"{MIN_VOLUME['MEDIUM']:,}"),
+    "No news or announcement rule is tested: that history was never saved. Results from these are only a start.",
+]
+
+_state = {"running": False, "done": 0, "total": 0, "message": ""}
+_lock = threading.Lock()
+
+
+# ---------------- features ----------------
+def _pivots(b):
+    h, l, c = b.get("h"), b.get("l"), b["c"]
+    if h and l and h >= l > 0:
+        p = (h + l + c) / 3.0
+        return {"s1": 2 * p - h, "p": p, "r1": 2 * p - l}
+    return None
+
+
+def feature_at(bars, i):
+    """Everything the score needs about day i, from bars up to and including i only. None while there is too little history."""
+    if i < WARM or i >= len(bars):
+        return None
+    sig = ind.compute_signal(bars[max(0, i - WINDOW + 1): i + 1])
+    if not sig.get("reliable"):
+        return None
+    c, prev = bars[i]["c"], bars[i - 1]["c"]
+    mom = (c / bars[i - 20]["c"] - 1) * 100 if bars[i - 20]["c"] else None
+    vv = [b.get("v") or 0 for b in bars[max(0, i - 19): i + 1]]
+    vv = [v for v in vv if v > 0]
+    atr_pct, atr_guess = sig.get("atr_pct"), False
+    if not atr_pct:
+        rets = [(bars[k]["c"] / bars[k - 1]["c"] - 1) * 100 for k in range(i - 13, i + 1) if bars[k - 1]["c"]]
+        atr_pct, atr_guess = (statistics.pstdev(rets) if len(rets) > 3 else 3.0), True
+    return {"verdict": sig["verdict"], "ma_buy": sig["ma_buy"], "ma_sell": sig["ma_sell"], "ind_buy": sig["ind_buy"], "ind_sell": sig["ind_sell"],
+            "rsi": sig["rsi"], "macd": sig["macd"], "adx": sig["adx"], "plus_di": sig["plus_di"], "minus_di": sig["minus_di"],
+            "vol_ratio": sig["vol_ratio"], "atr_pct": float(atr_pct), "atr_guess": atr_guess, "mom20": mom,
+            "chg_pct": (c / prev - 1) * 100 if prev else 0.0, "avg_vol": sum(vv) / len(vv) if len(vv) >= 5 else None,
+            "close": c, "pivots": _pivots(bars[i]), "has_hl": "h" in bars[i] and "l" in bars[i]}
+
+
+def features(bars):
+    return [feature_at(bars, i) for i in range(len(bars))]
+
+
+# ---------------- the score ----------------
+def _rsi_points(r):
+    if r is None:
+        return 5.0
+    if 45 <= r <= 65:
+        return 10.0
+    if r < 45:
+        return 10.0 * max(0.0, (r - 25) / 20)
+    return 10.0 * max(0.0, (75 - r) / 10) if r <= 75 else 0.0
+
+
+def score_parts(f):
+    """{part: points} for one day's features. The verdict part is 0 for a verdict that cannot be bought."""
+    mt = f["ma_buy"] + f["ma_sell"]
+    it = f["ind_buy"] + f["ind_sell"]
+    trend = 5.0 if (f["macd"] is not None and f["macd"] > 0) else 0.0
+    if f["adx"] is None or f["plus_di"] is None or f["minus_di"] is None:
+        trend += 2.5                                               # no high/low history: ADX unknown, count it as half
+    elif f["plus_di"] > f["minus_di"]:
+        trend += 5.0 * min(f["adx"], 30.0) / 30.0
+    vr = f["vol_ratio"]
+    volume = 5.0 if vr is None else 10.0 * min(max(vr - 0.5, 0.0), 1.0)
+    pv = f["pivots"]
+    if pv and pv["r1"] > pv["s1"]:
+        location = 10.0 * (1.0 - min(max((f["close"] - pv["s1"]) / (pv["r1"] - pv["s1"]), 0.0), 1.0))
+    else:
+        location = 5.0
+    mom = f["mom20"]
+    return {"verdict": VERDICT_POINTS.get(f["verdict"], 0.0),
+            "ma": 15.0 * f["ma_buy"] / mt if mt else 7.5,
+            "ind": 10.0 * f["ind_buy"] / it if it else 5.0,
+            "rsi": _rsi_points(f["rsi"]), "trend": trend,
+            "momentum": 0.0 if (mom is None or mom <= 0) else 10.0 * min(mom, 15.0) / 15.0,
+            "volume": volume, "location": location}
+
+
+def evaluate(f, tier):
+    """{score, parts, eligible, why_not} for one day. Eligible = a buyable verdict, not chasing, and enough volume."""
+    if not f:
+        return {"score": None, "parts": {}, "eligible": False, "why_not": ["not enough history"]}
+    parts = score_parts(f)
+    why = []
+    if f["verdict"] not in VERDICT_POINTS:
+        why.append(f"verdict {f['verdict']} cannot be bought")
+    if f["chg_pct"] >= NO_CHASE_PCT:
+        why.append(f"already up {f['chg_pct']:.1f}% today")
+    need = MIN_VOLUME.get(tier, 50_000)
+    if f["avg_vol"] is None or f["avg_vol"] < need:
+        why.append(f"average volume under {need:,} shares")
+    return {"score": round(sum(parts.values()), 1), "parts": {k: round(v, 1) for k, v in parts.items()}, "eligible": not why, "why_not": why}
+
+
+# ---------------- one trade ----------------
+def cost_pct(tier):
+    return 2 * charges.all_in_rate() * 100.0 + SLIPPAGE.get(tier, 0.30)
+
+
+def simulate(bars, F, i, tier, score=None):
+    """Play the trade signalled at the close of day i. Returns a dict, or None when it could not have been made."""
+    n, e = len(bars), i + 1
+    if e >= n or not F[i]:
+        return None
+    be = bars[e]
+    has_open = be.get("o") is not None
+    entry = be["o"] if has_open else be["c"]
+    if has_open and entry > bars[i]["c"] * (1 + GAP_SKIP_PCT / 100.0):
+        return None
+    s = min(max(F[i]["atr_pct"], STOP_MIN), STOP_MAX)
+    cur_stop, target = entry * (1 - s / 100.0), entry * (1 + TARGET_MULT * s / 100.0)
+    guessed = (not has_open) or F[i]["atr_guess"]
+    last = min(e + MAX_HOLD_DAYS - 1, n - 1)
+    exit_px = reason = None
+    j = e
+    while j <= last:
+        b = bars[j]
+        hl = "h" in b and "l" in b
+        if not (j == e and not has_open):                              # bought at the close: nothing can happen that same day
+            if j > e and b.get("o") is not None and b["o"] <= cur_stop:
+                exit_px, reason = b["o"], "stop"
+            elif j > e and b.get("o") is not None and b["o"] >= target:
+                exit_px, reason = b["o"], "target"
+            elif hl:
+                if b["l"] <= cur_stop:
+                    exit_px, reason = cur_stop, ("stop" if cur_stop < entry else "break-even")
+                elif b["h"] >= target:
+                    exit_px, reason = target, "target"
+            else:
+                guessed = True
+                if b["c"] <= cur_stop:
+                    exit_px, reason = b["c"], ("stop" if cur_stop < entry else "break-even")
+                elif b["c"] >= target:
+                    exit_px, reason = b["c"], "target"
+        if reason:
+            break
+        if (b["h"] if hl else b["c"]) >= entry * (1 + s / 100.0):
+            cur_stop = max(cur_stop, entry)
+        if F[j] and F[j]["verdict"] in SELL_VERDICTS:
+            exit_px, reason = b["c"], "signal"
+            break
+        if j == last:
+            exit_px, reason = b["c"], "time"
+            break
+        j += 1
+    locked = False
+    if reason in ("stop", "break-even", "signal") and j > 0 and bars[j]["c"] <= bars[j - 1]["c"] * (1 - LOCK_PCT / 100.0):
+        locked = True                                                  # closed locked down: it could not be sold today
+        if j + 1 < n:
+            j, exit_px = j + 1, bars[j + 1]["c"]
+    gross = (exit_px / entry - 1) * 100.0
+    return {"i": i, "signal_date": bars[i]["d"], "entry_date": be["d"], "exit_date": bars[j]["d"], "entry": round(entry, 4), "exit": round(exit_px, 4),
+            "gross_pct": round(gross, 3), "net_pct": round(gross - cost_pct(tier), 3), "reason": reason + (" (locked)" if locked else ""),
+            "days": j - e + 1, "stop_pct": round(s, 2), "score": score, "guessed": guessed, "locked": locked, "exit_i": j}
+
+
+# ---------------- numbers about a set of trades ----------------
+def metrics(trades):
+    nets = [t["net_pct"] for t in trades]
+    n = len(nets)
+    if not n:
+        return {"n": 0, "win_rate": None, "avg_net": None, "profit_factor": None, "top_share": None, "avg_days": None, "exits": {}}
+    gains = sum(x for x in nets if x > 0)
+    losses = -sum(x for x in nets if x < 0)
+    total = sum(nets)
+    exits = {}
+    for t in trades:
+        key = t["reason"].split(" ")[0]
+        exits[key] = exits.get(key, 0) + 1
+    return {"n": n, "win_rate": round(100.0 * sum(1 for x in nets if x > 0) / n, 1), "avg_net": round(total / n, 3),
+            "profit_factor": round(min(gains / losses, 99.0), 2) if losses > 0 else (99.0 if gains > 0 else None),
+            "top_share": round(100.0 * max(nets) / total, 1) if total > 0 else None,
+            "avg_days": round(sum(t["days"] for t in trades) / n, 2), "exits": exits}
+
+
+def passes(m):
+    """(ok, [what failed]) for the fit rules. Needs trades in m."""
+    bad = []
+    if m["n"] == 0:
+        return False, ["no trades"]
+    if (m["win_rate"] or 0) < FIT["win_rate"]:
+        bad.append(f"win rate {m['win_rate']}% under {FIT['win_rate']:g}%")
+    if (m["avg_net"] if m["avg_net"] is not None else -99) < FIT["avg_net"]:
+        bad.append(f"average net {m['avg_net']}% under {FIT['avg_net']:g}%")
+    if (m["profit_factor"] or 0) < FIT["profit_factor"]:
+        bad.append(f"profit factor {m['profit_factor']} under {FIT['profit_factor']:g}")
+    if m["top_share"] is None or m["top_share"] > FIT["top_share"]:
+        bad.append("one trade makes most of the profit" if m["top_share"] else "no net profit")
+    return not bad, bad
+
+
+def status_for(train, test):
+    if train["n"] < MIN_TRAIN or test["n"] < MIN_TEST:
+        return "not enough evidence", f"{train['n']} trades in the tuning part (need {MIN_TRAIN}), {test['n']} in the test part (need {MIN_TEST})"
+    ok_tr, bad_tr = passes(train)
+    ok_te, bad_te = passes(test)
+    if ok_tr and ok_te:
+        return "fits", "passes on both the tuning part and the unseen test part"
+    return "no fit", ("tuning part: " + "; ".join(bad_tr) if bad_tr else "") + (" | " if bad_tr and bad_te else "") + ("test part: " + "; ".join(bad_te) if bad_te else "")
+
+
+# ---------------- one stock ----------------
+def _usable(symbol):
+    bars, _ = xmlstore.load_history(symbol)
+    return [b for b in bars if not b["provisional"]], bars
+
+
+def analyse(symbol, tier, min_score=DEFAULT_MIN_SCORE, with_trades=False):
+    """Replay one stock. Returns its row plus the raw lists the report adds up."""
+    bars, all_bars = _usable(symbol)
+    row = {"symbol": symbol, "tier": tier, "bars": len(bars)}
+    out = {"row": row, "independent": [], "baseline": []}
+    if len(bars) < MIN_BARS_TOTAL:
+        row.update(status="not enough history", reason=f"{len(bars)} finished days stored (need {MIN_BARS_TOTAL})", train=metrics([]), test=metrics([]), today=None)
+        return out
+    F = features(bars)
+    n = len(bars)
+    split = WARM + int((n - WARM) * (1 - TEST_FRAC))
+    evals = [evaluate(f, tier) if f else None for f in F]
+    trades, free = [], 0
+    for i in range(WARM, n - 1):
+        ev = evals[i]
+        if ev and ev["eligible"] and ev["score"] >= BUCKET_MIN:
+            t = simulate(bars, F, i, tier, ev["score"])
+            if t:
+                out["independent"].append((ev["score"], t["net_pct"], i >= split))
+                if ev["score"] >= min_score and i >= free:
+                    t["test"] = i >= split
+                    trades.append(t)
+                    free = t["exit_i"]
+        if (i - WARM) % BASELINE_STEP == 0:
+            b = simulate(bars, F, i, tier)
+            if b:
+                out["baseline"].append((b["net_pct"], i >= split))
+    train, test = [t for t in trades if not t["test"]], [t for t in trades if t["test"]]
+    mt, me = metrics(train), metrics(test)
+    st, why = status_for(mt, me)
+    now_f = feature_at(all_bars, len(all_bars) - 1) if len(all_bars) > WARM else None
+    today = evaluate(now_f, tier) if now_f else None
+    if today:
+        today.update(verdict=now_f["verdict"], rsi=now_f["rsi"], ma_buy=now_f["ma_buy"], ma_sell=now_f["ma_sell"], date=all_bars[-1]["d"],
+                     intraday=bool(all_bars[-1]["provisional"]))
+    row.update(status=st, reason=why, train=mt, test=me, guessed=sum(1 for t in trades if t["guessed"]), locked=sum(1 for t in trades if t["locked"]),
+               train_ok=passes(mt)[0] if mt["n"] >= MIN_TRAIN else None, test_ok=passes(me)[0] if me["n"] >= MIN_TEST else None, today=today)
+    if with_trades:
+        out["trades"] = trades
+    return out
+
+
+# ---------------- the report ----------------
+def _stats(vals):
+    n = len(vals)
+    if not n:
+        return {"n": 0, "win_rate": None, "avg_net": None, "profit_factor": None}
+    g, l = sum(v for v in vals if v > 0), -sum(v for v in vals if v < 0)
+    return {"n": n, "win_rate": round(100.0 * sum(1 for v in vals if v > 0) / n, 1), "avg_net": round(sum(vals) / n, 3),
+            "profit_factor": round(min(g / l, 99.0), 2) if l > 0 else (99.0 if g > 0 else None)}
+
+
+def _bucket_stats(rows):
+    """rows: (score, net_pct, in_test_part). One line per score band."""
+    out = []
+    for lo, hi in BUCKETS:
+        sel = [r for r in rows if lo <= r[0] < hi]
+        out.append({"from": lo, "to": min(hi, 100), "all": _stats([r[1] for r in sel]), "test": _stats([r[1] for r in sel if r[2]])})
+    return out
+
+
+def _persistence(rows):
+    """Do stocks that fitted the tuning part also do well on the part they never saw?"""
+    elig = [r for r in rows if r.get("train_ok") is not None and r.get("test_ok") is not None]
+    a = [r for r in elig if r["train_ok"]]
+    b = [r for r in elig if not r["train_ok"]]
+
+    def pool(rs):
+        n = sum(r["test"]["n"] for r in rs)
+        return round(sum(r["test"]["avg_net"] * r["test"]["n"] for r in rs) / n, 3) if n else None
+    return {"fitted_on_tuning": len(a), "of_them_pass_test": sum(1 for r in a if r["test_ok"]), "avg_net_test_of_them": pool(a),
+            "not_fitted_on_tuning": len(b), "of_them_pass_test_anyway": sum(1 for r in b if r["test_ok"]), "avg_net_test_of_others": pool(b)}
+
+
+def pick_symbols(tiers=("HIGH", "MEDIUM"), limit=200, symbols=None):
+    if symbols:
+        syms = [safe_symbol(s) for s in symbols]
+        found = {r["symbol"]: r["tier"] for r in db.rows("SELECT symbol,tier FROM companies WHERE symbol IN (%s)" % ",".join("?" * len(syms)), syms)} if syms else {}
+        return [(s, found.get(s) or "HIGH") for s in dict.fromkeys(syms)]
+    marks = ",".join("?" * len(tiers))
+    rs = db.rows("SELECT symbol,tier FROM companies WHERE tier IN (%s) AND price_p>0 ORDER BY COALESCE(volume,0) DESC, symbol LIMIT ?" % marks, (*tiers, limit))
+    return [(r["symbol"], r["tier"]) for r in rs]
+
+
+def check_params(p):
+    p = dict(p or {})
+    tiers = [t.upper() for t in (p.get("tiers") or ["HIGH", "MEDIUM"])]
+    if not tiers or any(t not in ("HIGH", "MEDIUM", "SAFE") for t in tiers):
+        raise ValueError("Tiers must be HIGH, MEDIUM or SAFE")
+    try:
+        min_score, limit = float(p.get("min_score", DEFAULT_MIN_SCORE)), int(p.get("limit", 200))
+    except (TypeError, ValueError):
+        raise ValueError("Minimum score and the number of stocks must be numbers")
+    if not 40 <= min_score <= 100:
+        raise ValueError("Minimum score must be between 40 and 100")
+    if not 1 <= limit <= MAX_STOCKS:
+        raise ValueError(f"Number of stocks must be 1 to {MAX_STOCKS}")
+    syms = p.get("symbols") or []
+    if isinstance(syms, str):
+        syms = [x for x in syms.replace(",", " ").split() if x]
+    if len(syms) > 100:
+        raise ValueError("At most 100 typed symbols")
+    return {"tiers": tiers, "min_score": min_score, "limit": limit, "symbols": [safe_symbol(s) for s in syms]}
+
+
+def run_report(params=None, progress=None):
+    p = check_params(params)
+    t0 = time.time()
+    todo = pick_symbols(p["tiers"], p["limit"], p["symbols"])
+    if not todo:
+        raise ValueError("No stocks to test. Run discovery first, or type the symbols")
+    names = {r["symbol"]: r["name"] for r in db.rows("SELECT symbol,name FROM companies")}
+    rows, indep, base = [], [], []
+    for k, (sym, tier) in enumerate(todo):
+        if progress:
+            progress(k, len(todo), sym)
+        try:
+            r = analyse(sym, tier, p["min_score"])
+        except Exception as e:                                       # one odd history must not stop the run
+            log.exception("score lab %s", sym)
+            r = {"row": {"symbol": sym, "tier": tier, "bars": 0, "status": "error", "reason": type(e).__name__, "train": metrics([]), "test": metrics([]), "today": None},
+                 "independent": [], "baseline": []}
+        r["row"]["name"] = names.get(sym)
+        rows.append(r["row"])
+        indep += r["independent"]
+        base += r["baseline"]
+    counts = {}
+    for r in rows:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    bl = [b[0] for b in base]
+    bt = [b[0] for b in base if b[1]]
+    rep = {"generated": iso(), "seconds": round(time.time() - t0, 1), "params": p, "assumptions": ASSUMPTIONS, "weights": WEIGHTS, "fit_rules": FIT,
+           "split": {"test_fraction": TEST_FRAC, "min_train": MIN_TRAIN, "min_test": MIN_TEST},
+           "counts": counts, "stocks": len(rows), "persistence": _persistence(rows), "buckets": _bucket_stats(indep),
+           "baseline": {"all": _stats(bl), "test": _stats(bt)},
+           "rows": sorted(rows, key=lambda r: ({"fits": 0, "no fit": 1, "not enough evidence": 2}.get(r["status"], 3),
+                                                -(r["test"]["avg_net"] if r["test"]["avg_net"] is not None else -99)))}
+    db.set_kv("dayscore_report", rep)
+    return rep
+
+
+def stock_detail(symbol, min_score=DEFAULT_MIN_SCORE):
+    symbol = safe_symbol(symbol)
+    c = db.row("SELECT symbol,name,tier FROM companies WHERE symbol=?", (symbol,))
+    if not c:
+        raise ValueError(f"{symbol} is not in the discovered universe")
+    r = analyse(symbol, c["tier"] or "HIGH", float(min_score), with_trades=True)
+    r["row"]["name"] = c["name"]
+    trades = r.get("trades", [])
+    return {"row": r["row"], "trades": [{k: v for k, v in t.items() if k not in ("i", "exit_i")} for t in trades[-40:]][::-1],
+            "weights": WEIGHTS}
+
+
+def get_report():
+    return db.get_kv("dayscore_report", None)
+
+
+# ---------------- background run ----------------
+def status(include_report=True):
+    with _lock:
+        st = dict(_state)
+    err = db.get_kv("dayscore_error", None)
+    return {"running": st["running"], "progress": st, "report": get_report() if include_report else None, "error": err}
+
+
+def start(params=None):
+    p = check_params(params)
+    with _lock:
+        if _state["running"]:
+            raise ValueError("A Score Lab run is already going")
+        _state.update(running=True, done=0, total=0, message="Starting...")
+
+    def progress(k, n, s):
+        with _lock:
+            _state.update(done=k, total=n, message=f"Testing {s} ({k + 1} of {n})")
+
+    def work():
+        try:
+            run_report(p, progress)
+        except Exception as e:
+            log.exception("score lab run")
+            db.set_kv("dayscore_error", {"at": iso(), "message": str(e)[:300]})
+        finally:
+            with _lock:
+                _state.update(running=False, message="")
+    threading.Thread(target=work, daemon=True, name="score-lab").start()
+    return {"started": True}

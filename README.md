@@ -91,6 +91,16 @@ messages a day. A review message is also sent every 180 days. "Send to WhatsApp 
 * Simulated trading, technical indicators only. Not investment advice.
 
 
+## Score Lab (daily short-term score, test only)
+
+Tab "Score Lab" (or `python psx_cli.py score-lab run|stock`). **Nothing trades from it.** It answers one question before anything is built on top of it: does a 0-100 score for daily, short-term, high-risk trading actually predict results on this market?
+
+- Points: signal 25 (STRONG BUY 25, BUY 15, NEUTRAL/SELL/STRONG SELL cannot be bought), moving averages agreeing (MA buy/sell) 15, indicators agreeing 10, RSI 10, MACD and trend strength 10, 20-day momentum 10, volume 10, closeness to support 10. Also blocked: up 5% or more today, and average volume under 200,000 (High risk) or 50,000 (others).
+- Each stock's stored history is replayed day by day using only the days before. Trade: buy next open (close if no open stored); stop 1x ATR% (2-4%); target 1.5x the stop; stop moves to the entry after a gain equal to the stop; out on SELL/STRONG SELL or at the close of day 3; stop wins if both are touched the same day; a gap through the stop sells at the open; a day locked at the lower circuit sells next day. PSX charges both ways plus assumed slippage (High 0.30%, Medium 0.15%, Safe 0.05%) are paid.
+- The first 65% of each stock's history is the tuning part and the last 35% is kept unseen. A stock **fits** only if it passes on both: win rate 55%+, average net +0.5%+, profit factor 1.3+, no single trade over 30% of the profit, with at least 15 and 6 trades.
+- The report shows whether higher scores gave better results, how that compares with entering on any day, and how many stocks that fitted the tuning part also passed the unseen part.
+- Limits: signals are recomputed from stored daily bars (Investing.com's past verdicts were never saved); some days lack open/high/low and are judged on closes (marked ~); about three years per stock is thin; news is not tested. Demo data has no edge, so run it on the real data on the production machine.
+
 ## Investing.com engine (built-in or Scrapling)
 By default the app downloads Investing.com pages with its built-in engine (curl_cffi). The URL Manager tab has an
 **Investing.com engine** panel where you can switch to [Scrapling](https://github.com/D4Vinci/Scrapling) instead.
@@ -122,6 +132,12 @@ allocation per stock". Autopilot then manages them like any other position (max 
 "Scan & buy now" runs it immediately. The score (0-100) rewards broad moving-average agreement, RSI between 45 and 65,
 positive MACD, 20-day momentum and volatility, and penalises stocks already near their daily limit. It is a rule-based
 ranking, not a forecast: it can't guarantee profit. All money is simulated.
+
+Four guards sit beside those settings (each is per profile, and 0 switches it off): **Minimum daily volume** (default 50,000
+shares: skips stocks whose last 20 sessions averaged less, or that lack volume history), **Max stocks per sector** (default 2:
+counts everything the profile holds, hand-bought stocks included, and a stock with no sector on record is not limited),
+**Max new buys per day** (default 3) and **Stop buying after a loss of X%** (default off: stops buying for the day once
+today's realized sales losses exceed X% of the profile's value). A scan says in its notes what each guard left out.
 
 ## Auto-sell, hand-over and the Timeline
 In the Auto-buy panel, **Auto-buy** and **Auto-sell** are separate switches. With auto-sell ON the autopilot sells on your

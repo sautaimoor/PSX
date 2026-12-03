@@ -5409,5 +5409,394 @@ class TestInvestingEngine(Base):
             self.ie.start_update(["DEM01"])
 
 
+class TestAutoBuyGuards(Base):
+    """Volume, sector, daily-buy and daily-loss guards of the auto-buy scanner."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Guard", 1_000_000)
+        self.strong = {"DEM01", "DEM02", "DEM09", "DEM10", "DEM11"}
+
+        def best(sym):
+            return {"symbol": sym, "verdict": "NEUTRAL", "reliable": 1, "ma_buy": 8, "ma_sell": 4, "rsi": 55.0, "macd": 0.5}
+
+        def get_signal(sym, **k):
+            v = "STRONG BUY" if sym in self.strong else "NEUTRAL"
+            return {"symbol": sym, "verdict": v, "source": "demo", "reliable": 1, "ts": util.iso(), "ma_buy": 9, "ma_sell": 3, "rsi": 58.0, "macd": 1.2}
+        for name, fn in (("best", best), ("get_signal", get_signal)):
+            orig = getattr(signals, name)
+            setattr(signals, name, fn)
+            self.addCleanup(setattr, signals, name, orig)
+
+    def set_sector(self, sector, *symbols):
+        with db.tx() as c:
+            for s in symbols:
+                c.execute("UPDATE companies SET sector=? WHERE symbol=?", (sector, s))
+
+    def set_volumes(self, sym, vol, n=25):
+        bars = [{"d": (_date(2026, 1, 1) + timedelta(days=i)).isoformat(), "c": 100.0 + i * 0.1, "v": vol, "provisional": False} for i in range(n)]
+        xmlstore.save_history(sym, bars, "test")
+
+    def bought(self, r):
+        return {b["symbol"] for b in r["bought"]}
+
+    def test_defaults_and_validation(self):
+        cfg = scanner.get_cfg(self.pid)
+        self.assertEqual((cfg["min_avg_volume"], cfg["max_per_sector"], cfg["max_buys_per_day"], cfg["stop_after_loss_pct"]), (50000, 2, 3, 0.0))
+        cfg = scanner.set_cfg(self.pid, {"min_avg_volume": 0, "max_per_sector": 0, "max_buys_per_day": 0, "stop_after_loss_pct": "2.5"})
+        self.assertEqual((cfg["min_avg_volume"], cfg["max_per_sector"], cfg["max_buys_per_day"], cfg["stop_after_loss_pct"]), (0, 0, 0, 2.5))
+        for bad in ({"min_avg_volume": -1}, {"max_per_sector": 2.5}, {"max_buys_per_day": 99}, {"stop_after_loss_pct": 80},
+                    {"max_per_sector": "x"}, {"max_buys_per_day": True}):
+            with self.assertRaises(trading.OrderError, msg=bad):
+                scanner.set_cfg(self.pid, bad)
+        self.assertEqual(scanner.get_cfg(self.pid)["max_buys_per_day"], 0)          # a refused value changes nothing
+
+    def test_thin_stocks_are_left_out_and_the_scan_says_so(self):
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 50000})
+        self.set_volumes("DEM01", 1000)
+        self.set_volumes("DEM02", 80000)
+        r = scanner.scan(self.pid, force=True)
+        self.assertNotIn("DEM01", self.bought(r))
+        self.assertIn("DEM02", self.bought(r))
+        self.assertTrue(any("average volume under 50,000" in n for n in r["notes"]), r["notes"])
+
+    def test_missing_volume_history_counts_as_unknown_and_zero_switches_the_guard_off(self):
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0})
+        self.set_volumes("DEM01", 80000, n=3)                                         # too few days to judge
+        r = scanner.scan(self.pid, force=True)
+        self.assertNotIn("DEM01", self.bought(r))
+        self.assertTrue(any("not enough volume history" in n for n in r["notes"]), r["notes"])
+        scanner.set_cfg(self.pid, {"min_avg_volume": 0})
+        syms = [x[1] for x in scanner._candidates(self.pid, scanner.get_cfg(self.pid), trading.get_profile(self.pid))]
+        self.assertIn("DEM01", syms)                                                    # guard off: it is a candidate again
+
+    def test_todays_unfinished_bar_does_not_count_as_volume(self):
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_per_sector": 0, "max_buys_per_day": 0})
+        bars = [{"d": (_date(2026, 1, 1) + timedelta(days=i)).isoformat(), "c": 100.0, "v": 90000, "provisional": False} for i in range(25)]
+        bars.append({"d": "2026-02-01", "c": 100.0, "v": 10, "provisional": True})
+        xmlstore.save_history("DEM01", bars, "test")
+        mom, avg = scanner._hist_stats("DEM01")
+        self.assertEqual(avg, 90000)
+
+    def test_sector_cap_counts_what_you_hold_and_what_one_scan_buys(self):
+        self.strong = {"DEM02", "DEM10", "DEM11", "DEM12"}
+        self.set_sector("0801", "DEM02", "DEM10", "DEM11")
+        scanner.set_cfg(self.pid, {"budget": 400000, "max_positions": 5, "min_avg_volume": 0, "max_buys_per_day": 0, "max_per_sector": 2})
+        r = scanner.scan(self.pid, force=True)
+        in_sector = self.bought(r) & {"DEM02", "DEM10", "DEM11"}
+        self.assertEqual(len(in_sector), 2, r)
+        self.assertTrue(any("sector limit" in (c.get("result") or "") for c in r["considered"]), r["considered"])
+        # holding one by hand also counts: a new profile that already has two in the sector buys none more
+        other = trading.create_profile("Hand", 1_000_000)
+        trading.place_order(other, "DEM02", "BUY", 10)
+        trading.place_order(other, "DEM11", "BUY", 10)
+        scanner.set_cfg(other, {"budget": 400000, "max_positions": 5, "min_avg_volume": 0, "max_buys_per_day": 0, "max_per_sector": 2})
+        r2 = scanner.scan(other, force=True)
+        self.assertNotIn("DEM10", self.bought(r2))
+        scanner.set_cfg(other, {"max_per_sector": 0})
+        self.assertIn("DEM10", self.bought(scanner.scan(other, force=True)))
+
+    def test_daily_buy_limit(self):
+        scanner.set_cfg(self.pid, {"budget": 800000, "max_positions": 5, "min_avg_volume": 0, "max_per_sector": 0, "max_buys_per_day": 2})
+        r = scanner.scan(self.pid, force=True)
+        self.assertEqual(len(r["bought"]), 2, r)
+        self.assertEqual(scanner.buys_today(self.pid), 2)
+        r = scanner.scan(self.pid, force=True)
+        self.assertEqual(r["bought"], [])
+        self.assertTrue(any("Daily buy limit reached (2 of 2" in n for n in r["notes"]), r["notes"])
+        scanner.set_cfg(self.pid, {"max_buys_per_day": 3})
+        self.assertEqual(len(scanner.scan(self.pid, force=True)["bought"]), 1)         # one more today, not two
+        # buys made by hand or by yesterday's scans never use today's allowance
+        with db.tx() as c:
+            c.execute("UPDATE trades SET ts=? WHERE profile_id=?", ("2026-01-01T10:00:00+05:00", self.pid))
+        self.assertEqual(scanner.buys_today(self.pid), 0)
+
+    def test_stop_buying_after_a_loss_today(self):
+        scanner.set_cfg(self.pid, {"budget": 500000, "max_positions": 5, "min_avg_volume": 0, "max_per_sector": 0, "max_buys_per_day": 0})
+        trading.place_order(self.pid, "DEM03", "BUY", 1000)
+        with db.tx() as c:                                                              # price falls 20%, then it is sold at a loss
+            c.execute("UPDATE companies SET price_p=price_p*8/10 WHERE symbol='DEM03'")
+        trading.place_order(self.pid, "DEM03", "SELL", 1000)
+        loss = -trading.realized_report(self.pid)["net_realized"]
+        self.assertGreater(loss, 0)
+        pct = loss / trading.portfolio(self.pid)["scorecard"]["equity"] * 100
+        scanner.set_cfg(self.pid, {"stop_after_loss_pct": 0})
+        self.assertGreater(len(scanner.scan(self.pid, force=True)["bought"]), 0)       # off: buys as usual
+        trading.reset_profile(self.pid)
+        trading.place_order(self.pid, "DEM03", "BUY", 1000)
+        trading.place_order(self.pid, "DEM03", "SELL", 1000)
+        loss = -trading.realized_report(self.pid)["net_realized"]
+        scanner.set_cfg(self.pid, {"stop_after_loss_pct": round(max(loss / trading.portfolio(self.pid)["scorecard"]["equity"] * 100 / 2, 0.01), 4)})
+        r = scanner.scan(self.pid, force=True)
+        self.assertEqual(r["bought"], [])
+        self.assertTrue(any("Buying stopped for today" in n for n in r["notes"]), r["notes"])
+        scanner.set_cfg(self.pid, {"stop_after_loss_pct": 50})                         # a loose limit lets it buy again
+        self.assertGreater(len(scanner.scan(self.pid, force=True)["bought"]), 0)
+
+    def test_page_and_mobile_show_the_guards(self):
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        html = c.get("/").get_data(as_text=True)
+        for needle in ('id="scVol"', 'id="scSec"', 'id="scDay"', 'id="scLoss"', "min_avg_volume"):
+            self.assertIn(needle, html)
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        r = c.post(f"/api/scan/{self.pid}/config", json={"min_avg_volume": 12345, "max_per_sector": 1}, headers=h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["config"]["min_avg_volume"], 12345)
+        self.assertEqual(c.post(f"/api/scan/{self.pid}/config", json={"max_per_sector": -3}, headers=h).status_code, 400)
+        tok = mobile.create_token("Phone", "read")
+        j = c.get(f"/api/m/v1/profiles/{self.pid}", headers={"Authorization": "Bearer " + tok["token"]}).get_json()
+        self.assertEqual((j["auto_buy"]["min_avg_volume"], j["auto_buy"]["max_per_sector"]), (12345, 1))
+
+
+class TestDayScore(Base):
+    """The daily short-term score, its trade simulation and the Score Lab report (test only: nothing here trades)."""
+
+    def setUp(self):
+        super().setUp()
+        from psx_app import dayscore
+        self.ds = dayscore
+
+    def feat(self, **kw):
+        f = dict(verdict="STRONG BUY", ma_buy=9, ma_sell=3, ind_buy=6, ind_sell=2, rsi=55.0, macd=1.0, adx=30.0, plus_di=30.0, minus_di=10.0,
+                 vol_ratio=1.5, atr_pct=3.0, atr_guess=False, mom20=15.0, chg_pct=1.0, avg_vol=300_000, close=100.0,
+                 pivots={"s1": 98.0, "p": 100.0, "r1": 102.0}, has_hl=True)
+        f.update(kw)
+        return f
+
+    # ---- the score ----
+    def test_weights_add_up_and_each_part_follows_its_rule(self):
+        self.assertEqual(sum(self.ds.WEIGHTS.values()), 100)
+        p = self.ds.score_parts(self.feat())
+        self.assertEqual((p["verdict"], p["ma"], p["ind"], p["rsi"], p["trend"], p["momentum"], p["volume"], p["location"]),
+                         (25.0, 11.25, 7.5, 10.0, 10.0, 10.0, 10.0, 5.0))
+        self.assertAlmostEqual(self.ds.evaluate(self.feat(), "HIGH")["score"], 88.8, delta=0.06)
+        self.assertEqual(self.ds.score_parts(self.feat(verdict="BUY"))["verdict"], 15.0)
+        for v in ("NEUTRAL", "SELL", "STRONG SELL"):
+            self.assertEqual(self.ds.score_parts(self.feat(verdict=v))["verdict"], 0.0)
+        self.assertEqual(self.ds.score_parts(self.feat(rsi=80.0))["rsi"], 0.0)                 # overbought earns nothing
+        self.assertEqual(self.ds.score_parts(self.feat(rsi=25.0))["rsi"], 0.0)
+        self.assertEqual(self.ds.score_parts(self.feat(close=98.0))["location"], 10.0)          # right on support
+        self.assertEqual(self.ds.score_parts(self.feat(close=102.0))["location"], 0.0)          # up at resistance
+        self.assertEqual(self.ds.score_parts(self.feat(vol_ratio=0.4))["volume"], 0.0)
+        self.assertEqual(self.ds.score_parts(self.feat(adx=None, plus_di=None, minus_di=None))["trend"], 7.5)   # no high/low: half credit
+        self.assertEqual(self.ds.score_parts(self.feat(mom20=-3.0))["momentum"], 0.0)
+
+    def test_only_strong_buy_and_buy_can_be_bought_and_the_guards_apply(self):
+        self.assertTrue(self.ds.evaluate(self.feat(), "HIGH")["eligible"])
+        self.assertTrue(self.ds.evaluate(self.feat(verdict="BUY"), "HIGH")["eligible"])
+        for v in ("NEUTRAL", "SELL", "STRONG SELL"):
+            r = self.ds.evaluate(self.feat(verdict=v), "HIGH")
+            self.assertFalse(r["eligible"], v)
+            self.assertTrue(any("cannot be bought" in w for w in r["why_not"]))
+        self.assertFalse(self.ds.evaluate(self.feat(chg_pct=5.0), "HIGH")["eligible"])         # no chasing
+        self.assertTrue(self.ds.evaluate(self.feat(chg_pct=4.9), "HIGH")["eligible"])
+        self.assertFalse(self.ds.evaluate(self.feat(avg_vol=150_000), "HIGH")["eligible"])      # High needs 200,000
+        self.assertTrue(self.ds.evaluate(self.feat(avg_vol=150_000), "MEDIUM")["eligible"])
+        self.assertFalse(self.ds.evaluate(self.feat(avg_vol=None), "MEDIUM")["eligible"])
+        self.assertEqual(self.ds.evaluate(None, "HIGH")["score"], None)
+        for k in range(200):                                                                    # whatever the inputs, 0 to 100
+            import random as _r
+            f = self.feat(ma_buy=_r.randint(0, 12), ma_sell=_r.randint(0, 12), ind_buy=_r.randint(0, 9), ind_sell=_r.randint(0, 9), rsi=_r.choice([None, _r.uniform(0, 100)]),
+                          macd=_r.choice([None, _r.uniform(-2, 2)]), vol_ratio=_r.choice([None, _r.uniform(0, 5)]), mom20=_r.choice([None, _r.uniform(-30, 40)]),
+                          close=_r.uniform(90, 110), verdict=_r.choice(["STRONG BUY", "BUY", "NEUTRAL", "SELL"]))
+            sc = self.ds.evaluate(f, "HIGH")["score"]
+            self.assertTrue(0 <= sc <= 100, sc)
+
+    # ---- one trade ----
+    def bar(self, i, o, h, l, c, v=500_000):
+        d = (_date(2026, 3, 2) + timedelta(days=i)).isoformat()
+        b = {"d": d, "c": c, "v": v, "provisional": False}
+        if o is not None:
+            b["o"] = o
+        if h is not None:
+            b["h"], b["l"] = h, l
+        return b
+
+    def run_sim(self, days, atr=3.0, tier="HIGH", verdicts=None, i=1):
+        """days: list of (o, h, l, c) after a signal bar. Entry is the first of them."""
+        bars = [self.bar(0, 100, 101, 99, 100), self.bar(1, 100, 101, 99, 100)] + [self.bar(2 + k, *d) for k, d in enumerate(days)]
+        F = [{"verdict": "BUY", "atr_pct": atr, "atr_guess": False} for _ in bars]
+        for k, v in (verdicts or {}).items():
+            F[k]["verdict"] = v
+        return self.ds.simulate(bars, F, i, tier, 70.0), self.ds.cost_pct(tier)
+
+    def test_target_stop_and_what_happens_when_both_are_touched(self):
+        t, cost = self.run_sim([(100, 105, 99, 104), (104, 105, 103, 104), (104, 105, 103, 104)])           # target is 104.5, stop 97
+        self.assertEqual((t["reason"], t["exit"], t["days"]), ("target", 104.5, 1))
+        self.assertAlmostEqual(t["net_pct"], 4.5 - cost, places=2)
+        t, _ = self.run_sim([(100, 105, 96, 100), (100, 101, 99, 100), (100, 101, 99, 100)])                # both touched: the stop counts
+        self.assertEqual((t["reason"], t["exit"]), ("stop", 97.0))
+        t, _ = self.run_sim([(100, 101, 99, 100), (95, 96, 94, 95), (95, 96, 94, 95)])                      # gaps through the stop: out at the open
+        self.assertEqual((t["reason"], t["exit"], t["days"]), ("stop", 95, 2))
+        t, _ = self.run_sim([(100, 101, 99, 100), (106, 107, 105, 106), (106, 107, 105, 106)])              # gaps over the target: out at the open
+        self.assertEqual((t["reason"], t["exit"]), ("target", 106))
+
+    def test_stop_moves_to_the_entry_price_and_the_time_limit_is_day_three(self):
+        t, cost = self.run_sim([(100, 103.1, 99.5, 102), (102, 103, 99.5, 101), (101, 102, 100.5, 101)])    # +3% reached on day 1, so the stop is 100
+        self.assertEqual((t["reason"], t["exit"], t["days"]), ("break-even", 100.0, 2))
+        self.assertAlmostEqual(t["net_pct"], -cost, places=2)
+        t, _ = self.run_sim([(100, 101, 99, 100.5), (100.5, 102, 99, 101), (101, 102, 99, 101.5), (101.5, 120, 90, 110)])
+        self.assertEqual((t["reason"], t["exit"], t["days"]), ("time", 101.5, 3))                          # day 4 is never reached
+
+    def test_a_sell_verdict_exits_at_that_days_close(self):
+        t, _ = self.run_sim([(100, 101, 99, 100), (100, 101, 99, 100.8), (100, 101, 99, 100)], verdicts={3: "SELL"})
+        self.assertEqual((t["reason"], t["exit"], t["days"]), ("signal", 100.8, 2))
+        t, _ = self.run_sim([(100, 101, 99, 100), (100, 101, 99, 100.8), (100, 101, 99, 100)], verdicts={3: "NEUTRAL"})
+        self.assertEqual(t["reason"], "time")                                                                # neutral does not force a sale
+
+    def test_a_day_locked_at_the_lower_circuit_cannot_be_sold_that_day(self):
+        t, _ = self.run_sim([(100, 101, 99, 100), (96, 96, 92, 92.5), (92, 93, 90, 91)])                    # day 2: through the stop, closes -7.5%
+        self.assertTrue(t["locked"])
+        self.assertEqual((t["exit"], t["days"], t["reason"]), (91, 3, "stop (locked)"))
+
+    def test_missing_open_or_high_low_is_flagged_and_judged_on_the_close(self):
+        t, _ = self.run_sim([(None, None, None, 100), (None, None, None, 105), (None, None, None, 101)])    # no open: bought at the close, close-only days
+        self.assertEqual((t["entry"], t["reason"], t["exit"], t["guessed"]), (100, "target", 105, True))
+        t, _ = self.run_sim([(100, 101, 99, 100), (100, None, None, 96), (100, 101, 99, 100)])
+        self.assertEqual((t["reason"], t["exit"], t["guessed"]), ("stop", 96, True))
+
+    def test_gap_up_skip_stop_range_and_costs(self):
+        self.assertIsNone(self.run_sim([(102.5, 103, 102, 102.5), (102, 103, 101, 102), (102, 103, 101, 102)])[0])      # opened 2.5% above the signal close
+        self.assertIsNotNone(self.run_sim([(101.9, 103, 101, 102), (102, 103, 101, 102), (102, 103, 101, 102)])[0])
+        self.assertEqual(self.run_sim([(100, 101, 99, 100)] * 3, atr=0.8)[0]["stop_pct"], 2.0)                         # never under 2%
+        self.assertEqual(self.run_sim([(100, 101, 99, 100)] * 3, atr=9.0)[0]["stop_pct"], 4.0)                         # never over 4%
+        self.assertEqual(self.run_sim([(100, 101, 99, 100)] * 3, atr=3.3)[0]["stop_pct"], 3.3)
+        self.assertGreater(self.ds.cost_pct("HIGH"), self.ds.cost_pct("SAFE"))
+        self.assertAlmostEqual(self.ds.cost_pct("HIGH"), 2 * charges.all_in_rate() * 100 + 0.30, places=6)
+        self.assertIsNone(self.run_sim([], i=1)[0])                                                                    # nothing after the signal bar
+
+    # ---- no peeking, and the split ----
+    def series(self, n=520, seed=5, drift=0.0006):
+        import random as _r
+        rnd = _r.Random(seed)
+        bars, c = [], 100.0
+        for k in range(n):
+            o = c * (1 + rnd.gauss(0, 0.004))
+            c = o * (1 + rnd.gauss(drift, 0.02))
+            h, l = max(o, c) * (1 + abs(rnd.gauss(0, 0.008))), min(o, c) * (1 - abs(rnd.gauss(0, 0.008)))
+            bars.append({"d": (_date(2024, 1, 1) + timedelta(days=k)).isoformat(), "o": round(o, 3), "h": round(h, 3), "l": round(l, 3), "c": round(c, 3),
+                         "v": int(400_000 + rnd.random() * 300_000), "provisional": False})
+        return bars
+
+    def test_a_days_features_never_depend_on_later_days(self):
+        bars = self.series()
+        base = self.ds.feature_at(bars, 350)
+        altered = [dict(b) for b in bars]
+        for b in altered[351:]:
+            b.update(c=1.0, h=500.0, l=0.5, o=400.0, v=1)
+        self.assertEqual(self.ds.feature_at(altered, 350), base)
+        self.assertIsNone(self.ds.feature_at(bars, self.ds.WARM - 1))
+        self.assertIsNone(self.ds.feature_at(bars, len(bars)))
+
+    def test_trades_do_not_overlap_and_the_split_is_respected(self):
+        bars = self.series(drift=0.001)
+        xmlstore.save_history("SIM01", bars, "test")
+        with db.tx() as c:
+            c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier) VALUES('SIM01','Sim',10000,'HIGH')")
+        r = self.ds.analyse("SIM01", "HIGH", min_score=40, with_trades=True)
+        t = r["trades"]
+        self.assertGreater(len(t), 3)
+        for a, b in zip(t, t[1:]):
+            self.assertGreaterEqual(b["i"], a["exit_i"])                                         # one position at a time
+        split = self.ds.WARM + int((len(bars) - self.ds.WARM) * (1 - self.ds.TEST_FRAC))
+        self.assertTrue(all(x["test"] == (x["i"] >= split) for x in t))
+        self.assertEqual(r["row"]["train"]["n"], sum(1 for x in t if not x["test"]))
+        self.assertEqual(r["row"]["test"]["n"], sum(1 for x in t if x["test"]))
+        self.assertTrue(all(0 <= (x["score"] or 0) <= 100 for x in t))
+        self.assertTrue(r["independent"] and r["baseline"])
+        short = self.ds.analyse("SHORT", "HIGH")                                                  # a stock with no stored history
+        self.assertEqual(short["row"]["status"], "not enough history")
+
+    # ---- numbers and the fit rules ----
+    def mk(self, nets, days=2, reason="time"):
+        return [{"net_pct": x, "days": days, "reason": reason} for x in nets]
+
+    def test_metrics_and_fit_rules(self):
+        m = self.ds.metrics(self.mk([2, 2, -1, 1, -1, 2, 1, 1, -1, 1]))
+        self.assertEqual((m["n"], m["win_rate"], m["avg_net"], m["profit_factor"]), (10, 70.0, 0.7, 3.33))
+        self.assertEqual(m["top_share"], 28.6)
+        self.assertTrue(self.ds.passes(m)[0])
+        self.assertEqual(self.ds.metrics([])["n"], 0)
+        bad = self.ds.metrics(self.mk([9, -1, -1, -1, -1, -1, 1, 1, -1, -1]))                    # one lucky trade carries it: win rate and top share fail
+        ok, why = self.ds.passes(bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("win rate" in w for w in why))
+        self.assertEqual(self.ds.metrics(self.mk([1, 2]))["profit_factor"], 99.0)                 # no losing trade at all
+        self.assertFalse(self.ds.passes(self.ds.metrics(self.mk([-1, -2])))[0])
+
+    def test_status_needs_evidence_and_both_parts(self):
+        good = lambda n: self.ds.metrics(self.mk(([2.0, 1.0, -1.0, 1.5] * n)[:n]))
+        self.assertEqual(self.ds.status_for(good(20), good(5))[0], "not enough evidence")
+        self.assertEqual(self.ds.status_for(good(10), good(20))[0], "not enough evidence")
+        self.assertEqual(self.ds.status_for(good(20), good(20))[0], "fits")
+        losing = self.ds.metrics(self.mk([-1.0, 1.0, -2.0] * 7))
+        st, why = self.ds.status_for(good(20), losing)
+        self.assertEqual(st, "no fit")
+        self.assertIn("test part", why)
+        self.assertEqual(self.ds.status_for(losing, good(20))[0], "no fit")                       # fitting only the unseen part is not enough
+
+    def test_persistence_compares_fitted_stocks_with_the_rest_on_unseen_days(self):
+        def row(tr_ok, te_ok, n, avg):
+            return {"train_ok": tr_ok, "test_ok": te_ok, "test": {"n": n, "avg_net": avg}}
+        p = self.ds._persistence([row(True, True, 10, 1.0), row(True, False, 10, -1.0), row(False, True, 10, 0.5), row(False, False, 30, -0.5), row(None, None, 0, None)])
+        self.assertEqual((p["fitted_on_tuning"], p["of_them_pass_test"], p["avg_net_test_of_them"]), (2, 1, 0.0))
+        self.assertEqual((p["not_fitted_on_tuning"], p["of_them_pass_test_anyway"], p["avg_net_test_of_others"]), (2, 1, -0.25))
+
+    # ---- the report, the page and the command ----
+    def test_parameters_are_checked(self):
+        self.assertEqual(self.ds.check_params({})["tiers"], ["HIGH", "MEDIUM"])
+        for bad in ({"tiers": ["X"]}, {"min_score": 10}, {"min_score": "a"}, {"limit": 0}, {"limit": 9999}, {"symbols": ["../x"]}, {"symbols": ["A"] * 101}):
+            with self.assertRaises(ValueError, msg=bad):
+                self.ds.check_params(bad)
+
+    def test_report_runs_on_the_demo_universe_and_is_saved(self):
+        self.seed()
+        rep = self.ds.run_report({"tiers": ["HIGH", "MEDIUM", "SAFE"], "limit": 25, "min_score": 50})
+        self.assertEqual(rep["stocks"], 25)
+        self.assertEqual(sum(rep["counts"].values()), 25)
+        self.assertEqual(len(rep["buckets"]), 5)
+        self.assertEqual(set(rep["persistence"]), {"fitted_on_tuning", "of_them_pass_test", "avg_net_test_of_them", "not_fitted_on_tuning", "of_them_pass_test_anyway", "avg_net_test_of_others"})
+        self.assertGreater(rep["baseline"]["all"]["n"], 0)
+        self.assertEqual(self.ds.get_report()["generated"], rep["generated"])
+        self.assertTrue(rep["assumptions"] and rep["fit_rules"] and rep["weights"])
+        with self.assertRaises(ValueError):
+            self.ds.stock_detail("NOPE1")
+        d = self.ds.stock_detail("DEM01", 50)
+        self.assertEqual(d["row"]["symbol"], "DEM01")
+        self.assertEqual(d["weights"], self.ds.WEIGHTS)
+
+    def test_web_routes_and_page(self):
+        self.seed()
+        app = web.create_app()
+        c = app.test_client()
+        self.assertEqual(c.get("/api/dayscore").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        self.assertFalse(c.get("/api/dayscore").get_json()["running"])
+        self.assertEqual(c.post("/api/dayscore/run", json={"min_score": 5}, headers=h).status_code, 400)
+        self.assertEqual(c.post("/api/dayscore/run", json={"tiers": ["HIGH", "MEDIUM", "SAFE"], "limit": 10, "min_score": 55}, headers=h).get_json(), {"started": True})
+        for _ in range(200):
+            if not c.get("/api/dayscore?brief=1").get_json()["running"]:
+                break
+            time.sleep(0.05)
+        brief = c.get("/api/dayscore?brief=1").get_json()
+        self.assertIsNone(brief["report"])
+        full = c.get("/api/dayscore").get_json()
+        self.assertEqual(full["report"]["stocks"], 10)
+        r = c.get("/api/dayscore/stock/DEM01?min_score=55").get_json()
+        self.assertEqual(r["row"]["symbol"], "DEM01")
+        self.assertEqual(c.get("/api/dayscore/stock/..%2Fx").status_code, 404)
+        self.assertEqual(c.get("/api/dayscore/stock/NOPE1").status_code, 400)
+        self.assertEqual(c.get("/api/dayscore/stock/DEM01?min_score=abc").status_code, 400)
+        html = c.get("/").get_data(as_text=True)
+        for needle in ("Score Lab", 'id="labRun"', 'id="labOut"', "/api/dayscore/run", 'data-t="lab"'):
+            self.assertIn(needle, html)
+
+
 if __name__ == "__main__":
     unittest.main()

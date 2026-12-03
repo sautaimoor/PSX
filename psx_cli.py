@@ -239,6 +239,36 @@ def cmd_ieng(a):
         return 1
 
 
+def cmd_lab(a):
+    from psx_app import db, dayscore
+    db.init()
+    try:
+        if a.action == "stock":
+            r = dayscore.stock_detail(a.symbols.split()[0] if a.symbols.split() else "", a.min_score)
+            row = r["row"]
+            print(f"{row['symbol']}: {row['status']} - {row['reason']}")
+            t = row.get("today")
+            if t and t.get("score") is not None:
+                print(f"Score today {t['score']} ({t['verdict']}), {'can be bought' if t['eligible'] else 'cannot be bought: ' + '; '.join(t['why_not'])}")
+                print("  " + ", ".join(f"{k} {v}" for k, v in t["parts"].items()))
+            for tr in r["trades"][:15]:
+                print(f"  {tr['signal_date']} -> {tr['entry_date']}..{tr['exit_date']}  {tr['net_pct']:+.2f}%  {tr['reason']}  score {tr['score']}")
+            return 0
+        rep = dayscore.run_report({"tiers": [x.strip() for x in a.tiers.split(",") if x.strip()], "min_score": a.min_score, "limit": a.limit,
+                                   "symbols": a.symbols}, lambda k, n, s: print(f"\r{k + 1}/{n} {s}      ", end="", flush=True))
+    except ValueError as e:
+        print("Score Lab:", e)
+        return 1
+    print(f"\n{rep['stocks']} stocks in {rep['seconds']} s: {rep['counts']}")
+    for b in rep["buckets"]:
+        print(f"  score {b['from']}-{b['to']}: {b['all']['n']} trades, win {b['all']['win_rate']}%, avg net {b['all']['avg_net']}%")
+    print(f"  any day (no signal): {rep['baseline']['all']['n']} trades, win {rep['baseline']['all']['win_rate']}%, avg net {rep['baseline']['all']['avg_net']}%")
+    print("  persistence:", rep["persistence"])
+    for r in [x for x in rep["rows"] if x["status"] == "fits"][:30]:
+        print(f"  FITS {r['symbol']:<8} test: {r['test']['n']} trades, win {r['test']['win_rate']}%, avg net {r['test']['avg_net']}%")
+    return 0
+
+
 def cmd_password(a):
     import getpass
     from werkzeug.security import generate_password_hash
@@ -294,6 +324,9 @@ def main():
     bt.add_argument("--top", type=int, default=20); bt.add_argument("--json", action="store_true"); bt.set_defaults(fn=cmd_backtest)
     r = sub.add_parser("run-cycle"); r.add_argument("profile_id", type=int); r.set_defaults(fn=cmd_cycle)
     sub.add_parser("set-password").set_defaults(fn=cmd_password)
+    lb = sub.add_parser("score-lab", help="test the daily short-term score on stored history (nothing trades)")
+    lb.add_argument("action", choices=["run", "stock"]); lb.add_argument("--tiers", default="HIGH,MEDIUM"); lb.add_argument("--min-score", dest="min_score", type=float, default=60.0)
+    lb.add_argument("--limit", type=int, default=200); lb.add_argument("--symbols", default="", help="run: only these; stock: the symbol"); lb.set_defaults(fn=cmd_lab)
     ie = sub.add_parser("investing-engine", help="status, test or update Investing.com signals with the built-in or Scrapling engine")
     ie.add_argument("action", choices=["status", "test", "update"]); ie.add_argument("--engine", choices=["builtin", "scrapling"]); ie.add_argument("--mode", choices=["http", "browser"])
     ie.add_argument("--symbols", default="", help="update only; blank = stocks you hold or watch"); ie.set_defaults(fn=cmd_ieng)

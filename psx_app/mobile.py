@@ -87,7 +87,8 @@ def profile_detail(pid):
             "limits": {"max_profit_pct": p["max_profit_pct"], "max_loss_pct": p["max_loss_pct"], "max_alloc_pct": p["max_alloc_pct"],
                        "keep_if_strong": bool(p["keep_if_strong"]), "trail_pct": p["trail_pct"]},
             "auto_buy": {"on": bool(cfg["on"]), "auto_sell": bool(cfg["auto_sell"]), "budget": cfg["budget"], "max_positions": cfg["max_positions"],
-                         "risk": cfg["risk"]},
+                         "risk": cfg["risk"], "min_avg_volume": cfg["min_avg_volume"], "max_per_sector": cfg["max_per_sector"],
+                         "max_buys_per_day": cfg["max_buys_per_day"], "stop_after_loss_pct": cfg["stop_after_loss_pct"]},
             "whatsapp_on": bool(p["whatsapp_on"])}
 
 
@@ -404,7 +405,8 @@ CATALOG = [
                    "overall_pl_pct": -0.48, "shariah_only": False, "paused": False, "created": "2026-11-02T10:00:00+05:00",
                    "autopilot": {"on": True, "interval_min": 60, "market_hours_only": True, "manage_manual": False, "last_run": None, "next_run": None},
                    "limits": {"max_profit_pct": 20.0, "max_loss_pct": 10.0, "max_alloc_pct": 20.0, "keep_if_strong": False, "trail_pct": 3.0},
-                   "auto_buy": {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced"}, "whatsapp_on": False}),
+                   "auto_buy": {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_avg_volume": 50000,
+                                "max_per_sector": 2, "max_buys_per_day": 3, "stop_after_loss_pct": 0.0}, "whatsapp_on": False}),
     dict(id="dashboard", group="Dashboard", method="GET", path="/profiles/{id}/dashboard", scope="read", title="Dashboard",
          desc="The four dashboard cards (invested, cash, profit, loss), the autopilot status line and the market indices.", params=[_P],
          response={"profile": {"id": 1, "name": "Long-term PKR 1M"}, "scorecard": {"total_invested": 650733.63, "available_cash": 499198.81, "equity": 1144532.68},

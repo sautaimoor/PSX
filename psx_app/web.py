@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import dayscore, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -653,6 +653,26 @@ def create_app():
     def wa_recipient_test():
         waha.send_text("PSX Advisor: test message for this recipient.", only=body().get("id"))
         return {"sent": True}
+
+    # ---------- Score Lab (daily short-term score, test only) ----------
+    @app.get("/api/dayscore")
+    @api
+    def dayscore_status():
+        return dayscore.status(include_report=request.args.get("brief") != "1")
+
+    @app.post("/api/dayscore/run")
+    @api
+    def dayscore_run():
+        return dayscore.start(body())
+
+    @app.get("/api/dayscore/stock/<symbol>")
+    @api
+    def dayscore_stock(symbol):
+        try:
+            ms = float(request.args.get("min_score") or dayscore.DEFAULT_MIN_SCORE)
+        except ValueError:
+            raise ValueError("min_score must be a number")
+        return dayscore.stock_detail(safe_symbol(symbol), ms)
 
     # ---------- Investing.com engine (built-in or Scrapling) ----------
     @app.get("/api/investing-engine")

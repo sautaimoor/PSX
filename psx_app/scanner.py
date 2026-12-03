@@ -15,7 +15,9 @@ from .util import iso, now_pkt, age_minutes
 log = logging.getLogger("psx.scanner")
 RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE", "MEDIUM", "HIGH")}
 DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12,
-               "agent": "", "agent_min_score": 50.0}
+               "agent": "", "agent_min_score": 50.0,
+               # guards (0 switches a guard off): thin stocks, one-sector portfolios, runaway buying
+               "min_avg_volume": 50000, "max_per_sector": 2, "max_buys_per_day": 3, "stop_after_loss_pct": 0.0}
 MAX_SCAN_SECONDS = 300
 _running = {}
 _lock = threading.Lock()
@@ -49,6 +51,21 @@ def set_cfg(pid, raw):
                 raise ValueError
     except (TypeError, ValueError):
         raise trading.OrderError("Budget must be a positive number, positions 1-20, minimum score 0-100")
+    for key, lo, hi, kind, label in (("min_avg_volume", 0, 100_000_000, int, "Minimum daily volume"),
+                                     ("max_per_sector", 0, 20, int, "Max stocks per sector"),
+                                     ("max_buys_per_day", 0, 50, int, "Max new buys per day"),
+                                     ("stop_after_loss_pct", 0, 50, float, "Stop after a loss of")):
+        if key in raw:
+            try:
+                v = raw[key]
+                if isinstance(v, bool) or (kind is int and float(v) != int(float(v))):
+                    raise ValueError
+                v = kind(float(v))
+                if not lo <= v <= hi:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise trading.OrderError(f"{label} must be a {'whole ' if kind is int else ''}number from {lo} to {hi:,} (0 switches it off)")
+            cfg[key] = v
     if "risk" in raw:
         if raw["risk"] not in RISK_TIERS:
             raise trading.OrderError("Risk must be safe, balanced or all")
@@ -121,21 +138,59 @@ def score(ma_buy, ma_sell, rsi, macd, mom20, vol, chg):
 
 
 def _features(sym):
+    return _hist_stats(sym)[0]
+
+
+def _hist_stats(sym):
+    """(20-day momentum %, average daily volume of the last 20 finished sessions). None where the history cannot say."""
     bars, _ = xmlstore.load_history(sym)
     closes = [b["c"] for b in bars]
     mom = (closes[-1] / closes[-21] - 1) * 100 if len(closes) > 21 and closes[-21] else None
-    return mom
+    vols = [b["v"] for b in bars if not b["provisional"] and b.get("v")][-20:]
+    avg = sum(vols) / len(vols) if len(vols) >= 5 else None          # a day still in progress is left out: its volume is partial
+    return mom, avg
+
+
+def sector_counts(pid):
+    """{sector: stocks held in the profile} for every position, bought by hand or by a robot."""
+    out = {}
+    for r in db.rows("SELECT c.sector s FROM holdings h JOIN companies c ON c.symbol=h.symbol WHERE h.profile_id=? AND c.sector IS NOT NULL AND c.sector<>''", (pid,)):
+        out[r["s"]] = out.get(r["s"], 0) + 1
+    return out
+
+
+def buys_today(pid):
+    """Auto-buy purchases made today (Pakistan date) in this profile's current run."""
+    p = trading.get_profile(pid)
+    r = db.row("SELECT COUNT(*) n FROM trades WHERE profile_id=? AND epoch=? AND side='BUY' AND reason LIKE 'AUTO-BUY%' AND substr(ts,1,10)=?",
+               (pid, p["epoch"], now_pkt().date().isoformat()))
+    return r["n"]
+
+
+def loss_stop_reason(pid, cfg):
+    """Text when today's realized loss is past the profile's limit (so no more buying today), else None."""
+    pct = cfg.get("stop_after_loss_pct") or 0
+    if pct <= 0:
+        return None
+    net = trading.realized_report(pid)["net_realized"]
+    equity = trading.portfolio(pid)["scorecard"]["equity"]
+    if equity > 0 and net < 0 and -net >= equity * pct / 100.0:
+        return f"Buying stopped for today: sales have lost PKR {-net:,.0f} today, which is past the {pct:g}% limit"
+    return None
 
 
 def _need_investing():
     return signals.signal_source_mode() == "investing"
 
 
-def _candidates(pid, cfg, p, need_investing=None):
+def _candidates(pid, cfg, p, need_investing=None, stats=None):
     if need_investing is None:
         need_investing = _need_investing()
+    stats = stats if stats is not None else {}
     tiers = RISK_TIERS[cfg["risk"]]
     held = {h["symbol"] for h in db.rows("SELECT symbol FROM holdings WHERE profile_id=?", (pid,))}
+    cap, in_sector = cfg.get("max_per_sector") or 0, sector_counts(pid)
+    min_vol = cfg.get("min_avg_volume") or 0
     today = now_pkt().date().isoformat()
     out = []
     for c in db.rows("SELECT * FROM companies WHERE price_p>0 AND tier IN (%s)" % ",".join("?" * len(tiers)), tiers):
@@ -153,7 +208,17 @@ def _candidates(pid, cfg, p, need_investing=None):
         sig = signals.best(s)
         if not sig or not sig.get("reliable") or sig.get("verdict") in ("SELL", "STRONG SELL"):
             continue
-        mom = _features(s)
+        if cap and c["sector"] and in_sector.get(c["sector"], 0) >= cap:
+            stats["sector_full"] = stats.get("sector_full", 0) + 1
+            continue
+        mom, avg_vol = _hist_stats(s)
+        if min_vol:
+            if avg_vol is None:
+                stats["no_volume"] = stats.get("no_volume", 0) + 1
+                continue
+            if avg_vol < min_vol:
+                stats["low_volume"] = stats.get("low_volume", 0) + 1
+                continue
         pre = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, c["volatility"], c["change_pct"])
         out.append((pre, s, c, mom))
     out.sort(key=lambda x: x[0], reverse=True)
@@ -190,12 +255,29 @@ def _scan(pid, force=False, log=True):
         remaining = cfg["budget"] - used
         slots = cfg["max_positions"] - n_open
         res.update(limit=cfg["budget"], used=round(used, 2), remaining=round(max(remaining, 0), 2))
+        today_n, day_cap, stop_why = buys_today(pid), cfg.get("max_buys_per_day") or 0, loss_stop_reason(pid, cfg)
+        if day_cap and slots > 0 and today_n >= day_cap:
+            res["notes"].append(f"Daily buy limit reached ({today_n} of {day_cap} new buys today)")
+            slots = 0
+        elif day_cap:
+            slots = min(slots, day_cap - today_n)
+        if stop_why:
+            res["notes"].append(stop_why)
+            slots = 0
         if remaining < 1:
             res["notes"].append(f"Spending limit reached (PKR {used:,.0f} of {cfg['budget']:,.0f} in use)")
         elif slots <= 0:
-            res["notes"].append(f"Already holding {n_open} auto-bought positions (maximum {cfg['max_positions']})")
+            if cfg["max_positions"] - n_open <= 0:
+                res["notes"].append(f"Already holding {n_open} auto-bought positions (maximum {cfg['max_positions']})")
         else:
-            cands = _candidates(pid, cfg, p)[:cfg["shortlist"]]
+            skipped, cap_sector = {}, cfg.get("max_per_sector") or 0
+            cands = _candidates(pid, cfg, p, stats=skipped)[:cfg["shortlist"]]
+            if skipped.get("low_volume"):
+                res["notes"].append(f"{skipped['low_volume']} stocks left out: average volume under {cfg['min_avg_volume']:,} shares a day")
+            if skipped.get("no_volume"):
+                res["notes"].append(f"{skipped['no_volume']} stocks left out: not enough volume history to check")
+            if skipped.get("sector_full"):
+                res["notes"].append(f"{skipped['sector_full']} stocks left out: their sector already has {cfg['max_per_sector']} of your stocks")
             if not cands:
                 res["notes"].append("No stock passed the first filters (risk level, Shariah, circuit, cooldown, weak local indicators)")
             started, strong = time.time(), []
@@ -230,7 +312,19 @@ def _scan(pid, force=False, log=True):
                     res["notes"].append("Investing.com is blocking requests; stopped. Remaining stocks are checked next time")
                     break
             strong.sort(key=lambda x: x[0], reverse=True)
-            picks = strong[:slots]
+            picks, taken = [], sector_counts(pid)
+            for item in strong:
+                if len(picks) >= slots:
+                    break
+                sec = item[2]["sector"]
+                if cap_sector and sec and taken.get(sec, 0) >= cap_sector:
+                    for r in res["considered"]:
+                        if r["symbol"] == item[1] and r.get("result") == "qualified":
+                            r["result"] = f"sector limit: {taken[sec]} of your stocks are already in sector {sec}"
+                    continue
+                picks.append(item)
+                if sec:
+                    taken[sec] = taken.get(sec, 0) + 1
             if picks:
                 equity = trading.portfolio(pid)["scorecard"]["equity"]
                 fee_mult = 1 + charges.all_in_rate()
