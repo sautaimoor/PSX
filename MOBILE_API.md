@@ -23,6 +23,7 @@ After 10 wrong tokens from one address, that address is locked for 15 minutes (H
 ## Endpoints (JSON)
 | Path | What it returns |
 |---|---|
+| `GET /health` | `{ok, api, time}`. **No token needed**, returns no data. Use it first: if it answers but `/ping` says 401, the address is right and the token is missing or wrong |
 | `GET /ping` | `{ok, api, time, scope, token_name}`. Use it to test the token and the address |
 | `GET /profiles/{id}` | One profile in detail: cash, limits, autopilot and auto-buy settings (read only) |
 | `GET /stocks?q=&limit=&offset=` | Search by symbol or name: symbol, name, sector, price, change_pct, volume, risk_tier, shariah. `limit` (max 100) with `offset` pages through all stocks; `total` is the count |

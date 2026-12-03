@@ -940,7 +940,7 @@ function mbDraw(){
   $('mbCount').textContent='('+(MB.cat.endpoints.length+1)+')';
   $('mbAll').innerHTML='<tr><th class="l">Method</th><th class="l">Address</th><th class="l">What it does</th><th class="l">Token</th><th class="l">Needs</th></tr>'+MB.cat.endpoints.concat([{method:'GET',path:'/openapi.json',title:'OpenAPI description of every endpoint',scope:'read',params:[],id:'openapi'}]).map(e=>{
     const need=e.params.filter(x=>x.in==='query').map(x=>x.name+(x.required?'':'?')).concat((e.body||[]).map(x=>x.name+(x.required?'':'?')));
-    return `<tr><td class="l"><span class="mth ${e.method}">${e.method}</span></td><td class="l"><code>${esc(MB.cat.base_path+e.path)}</code></td><td class="l">${esc(e.title)}</td><td class="l">${e.scope==='trade'?'trade':'view'}</td><td class="l small mut">${esc(need.join(', '))}</td></tr>`}).join('');
+    return `<tr><td class="l"><span class="mth ${e.method}">${e.method}</span></td><td class="l"><code>${esc(MB.cat.base_path+e.path)}</code></td><td class="l">${esc(e.title)}</td><td class="l">${e.scope==='trade'?'trade':e.scope==='none'?'none':'view'}</td><td class="l small mut">${esc(need.join(', '))}</td></tr>`}).join('');
   const tok='$TOKEN';
   const curl=e=>{let path=e.path.replace('{id}','1').replace('{symbol}','EFERT');const q=e.params.filter(x=>x.in==='query'&&x.required).map(x=>x.name+'='+x.example).join('&');
     path=path.replace('{alert_id}','7').replace('{name}','FILE_NAME').replace('{order_id}','3');

@@ -387,6 +387,10 @@ def po_create(pid, token, body):
 BASE_PATH = "/api/m/v1"
 _P = {"name": "id", "in": "path", "required": True, "desc": "Profile id from /profiles", "example": 1}
 CATALOG = [
+    dict(id="health", group="Connect", method="GET", path="/health", scope="none", title="Is the server reachable? (no token)",
+         desc="Needs no token and returns no data. Call it before anything else to tell a wrong address or a stopped server from a wrong token: "
+              "if this answers ok but /ping says 401, the address is right and the token is missing or wrong.", params=[],
+         response={"ok": True, "api": 1, "time": "2026-12-01T11:30:00+05:00"}),
     dict(id="ping", group="Connect", method="GET", path="/ping", scope="read", title="Test the address and token",
          desc="Returns ok when the address is reachable and the token is valid. Call it first.", params=[],
          response={"ok": True, "api": 1, "time": "2026-12-01T11:30:00+05:00", "scope": "trade", "token_name": "My phone"}),
@@ -628,6 +632,10 @@ def openapi(server_url="http://localhost:8501"):
               "responses": {"200": {"description": "OK", "content": {"application/json": {"example": e["response"]}} if e["response"] else {}},
                             "400": {"description": "Bad input: {\"error\": \"...\"}"}, "401": {"description": "Invalid or revoked token"},
                             "429": {"description": "Locked out after too many bad tokens"}}}
+        if e["scope"] == "none":
+            op["security"] = []
+            for code in ("401", "429"):
+                op["responses"].pop(code, None)
         if e["scope"] == "trade":
             op["description"] += " Requires a token of type trade."
             op["responses"]["403"] = {"description": "The token is view-only"}
@@ -691,7 +699,7 @@ def endpoint_rows(base_url="http://localhost:8501"):
         q = [("{}{}".format(p["name"], "" if p["required"] else "?")) for p in e["params"] if p["in"] == "query"]
         rows.append({
             "group": e["group"], "id": e["id"], "method": e["method"], "path": e["path"], "url": root + e["path"],
-            "title": e["title"], "token": "trade" if e["scope"] == "trade" else "view only or trade",
+            "title": e["title"], "token": "trade" if e["scope"] == "trade" else "none" if e["scope"] == "none" else "view only or trade",
             "query": ",".join(q), "body": ",".join(("{}{}".format(b["name"], "" if b["required"] else "?")) for b in (e.get("body") or [])),
             "description": e["desc"]})
     rows.append({"group": "Tools", "id": "openapi", "method": "GET", "path": "/openapi.json", "url": root + "/openapi.json",
@@ -787,6 +795,8 @@ def register(app):
         pass
     base = BASE_PATH
     add = lambda path, fn, ep, methods=("GET",), **kw: app.add_url_rule(base + path, view_func=guarded(fn, **kw), endpoint=ep, methods=list(methods))
+    app.add_url_rule(base + "/health", endpoint="m_health", methods=["GET"],
+                     view_func=lambda: jsonify({"ok": True, "api": API_VERSION, "time": iso()}))     # public on purpose: no token, no data
     add("/ping", lambda token: {"ok": True, "api": API_VERSION, "time": iso(), "scope": token.get("scope") or "read", "token_name": token["name"]}, "m_ping", pass_token=True)
     add("/profiles", lambda: {"profiles": profiles_summary()}, "m_profiles")
     add("/profiles/<int:pid>", lambda pid: profile_detail(pid), "m_profile")

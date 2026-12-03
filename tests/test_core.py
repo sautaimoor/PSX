@@ -2161,6 +2161,23 @@ class TestMobileTrading(Base):
         self.assertEqual(set(r.get_json()), set(o["response"]))
         self.assertEqual(set(r.get_json()["order"]), set(o["response"]["order"]))
 
+    def test_health_needs_no_token_and_leaks_nothing(self):
+        c = self.app.test_client()
+        for hdr in ({}, {"Authorization": "Bearer psx_wrong"}, {"Authorization": "junk"}):
+            r = c.get("/api/m/v1/health", headers=hdr)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(set(r.get_json()), {"ok", "api", "time"})
+            self.assertTrue(r.get_json()["ok"])
+        for _ in range(mobile.MAX_FAILS + 2):                       # asking if the server is up never counts as a failed login
+            self.assertEqual(c.get("/api/m/v1/health").status_code, 200)
+        self.assertEqual(self.get("/ping", self.trade).status_code, 200)
+        self.assertEqual(c.get("/api/m/v1/ping").status_code, 401)   # while ping still needs the token
+        spec = self.get("/openapi.json").get_json()
+        self.assertEqual(spec["paths"]["/health"]["get"]["security"], [])
+        self.assertTrue(spec["paths"]["/ping"]["get"]["security"])
+        row = next(r for r in mobile.endpoint_rows("http://x")  if r["id"] == "health")
+        self.assertEqual(row["token"], "none")
+
     def test_openapi_and_catalog_pages(self):
         spec = self.get("/openapi.json").get_json()
         self.assertEqual(spec["openapi"], "3.0.3")
