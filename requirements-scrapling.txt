@@ -1,0 +1,3 @@
+# Optional second engine for Investing.com pages (Scrapling). Needs Python 3.10 or newer.
+# Install:  pip install -r requirements-scrapling.txt        then, only for Browser mode, once:  scrapling install
+scrapling[fetchers]>=0.5

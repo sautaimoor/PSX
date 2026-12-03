@@ -217,6 +217,28 @@ def cmd_cycle(a):
     print(json.dumps(autopilot.run_cycle(a.profile_id, force=True), indent=2, default=str))
 
 
+def cmd_ieng(a):
+    from psx_app import db, investing_engine as ie
+    db.init()
+    try:
+        if a.action == "status":
+            st = ie.status()
+            print(f"Engine: {st['engine']} ({st['mode']}); Scrapling {st['scrapling_version'] or 'not installed'}; Python {st['python']}")
+            print("HTTP mode:", "ok" if st["scrapling_http"]["ok"] else st["scrapling_http"]["reason"])
+            print("Browser mode:", "ok" if st["scrapling_browser"]["ok"] else st["scrapling_browser"]["reason"])
+        elif a.action == "test":
+            print(ie.test(a.engine, a.mode)["message"])
+        else:
+            r = ie.update([x for x in (a.symbols or "").replace(",", " ").split() if x] or None)
+            print(r["message"])
+            for s, e in r["failed"].items():
+                print(f"  {s}: {e}")
+            return 0 if r["ok"] else 1
+    except ValueError as e:
+        print("Investing.com engine:", e)
+        return 1
+
+
 def cmd_password(a):
     import getpass
     from werkzeug.security import generate_password_hash
@@ -272,6 +294,9 @@ def main():
     bt.add_argument("--top", type=int, default=20); bt.add_argument("--json", action="store_true"); bt.set_defaults(fn=cmd_backtest)
     r = sub.add_parser("run-cycle"); r.add_argument("profile_id", type=int); r.set_defaults(fn=cmd_cycle)
     sub.add_parser("set-password").set_defaults(fn=cmd_password)
+    ie = sub.add_parser("investing-engine", help="status, test or update Investing.com signals with the built-in or Scrapling engine")
+    ie.add_argument("action", choices=["status", "test", "update"]); ie.add_argument("--engine", choices=["builtin", "scrapling"]); ie.add_argument("--mode", choices=["http", "browser"])
+    ie.add_argument("--symbols", default="", help="update only; blank = stocks you hold or watch"); ie.set_defaults(fn=cmd_ieng)
     v = sub.add_parser("serve"); v.add_argument("--host", default=os.environ.get("PSX_HOST", "127.0.0.1"))
     v.add_argument("--port", type=int, default=int(os.environ.get("PSX_PORT", "5000")))
     v.add_argument("--prod", action="store_true", help="use the waitress production server"); v.set_defaults(fn=cmd_serve)

@@ -91,6 +91,16 @@ messages a day. A review message is also sent every 180 days. "Send to WhatsApp 
 * Simulated trading, technical indicators only. Not investment advice.
 
 
+## Investing.com engine (built-in or Scrapling)
+By default the app downloads Investing.com pages with its built-in engine (curl_cffi). The URL Manager tab has an
+**Investing.com engine** panel where you can switch to [Scrapling](https://github.com/D4Vinci/Scrapling) instead.
+It needs Python 3.10 or newer: `pip install -r requirements-scrapling.txt`. **HTTP** mode is a Chrome-like request; **Browser**
+mode opens a hidden browser for pages that need JavaScript (run `scrapling install` once). Either engine waits 3 to 6 seconds
+between pages, pauses for an hour when Investing.com says no (HTTP 403/429 or a challenge page), and never tries to get past a
+challenge. **Test selected engine** checks one sample page without saving anything; **Update Investing.com signals now** reads
+the technical page of the stocks you hold or watch (or the symbols you type) and stores their verdicts. Nothing runs by itself.
+Command line: `python psx_cli.py investing-engine status|test|update [--engine scrapling --mode http] [--symbols OGDC,HBL]`.
+
 ## URL Manager (if a link stops working)
 Open the dashboard tab **URL Manager**. It lists every address the app reads (PSX index pages, screener, daily price
 file, company page; Investing.com technical/news/components/index pages). Edit a URL, press **Save**, then **Test**

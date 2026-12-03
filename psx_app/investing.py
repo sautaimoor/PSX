@@ -1,7 +1,7 @@
 """Investing.com access: technical verdicts, news, and PSX-symbol -> page mapping.
 
-Requests use curl_cffi browser impersonation when available, are throttled, cached, and back off
-automatically when blocked (HTTP 403/429 or a Cloudflare challenge).
+Requests use curl_cffi browser impersonation when available (or the optional Scrapling engine, see investing_scrapling.py),
+are throttled, cached, and back off automatically when blocked (HTTP 403/429 or a Cloudflare challenge).
 """
 import difflib
 import random
@@ -62,6 +62,37 @@ def _throttle():
     _last_call[0] = time.time()
 
 
+_override = threading.local()
+
+
+class use_engine:
+    """`with use_engine("scrapling", "http"):` makes this thread's Investing.com requests use that engine without changing the saved setting."""
+    def __init__(self, engine, mode="http"):
+        self.engine, self.mode = engine, mode
+
+    def __enter__(self):
+        self.prev = getattr(_override, "v", None)
+        _override.v = (self.engine, self.mode)
+
+    def __exit__(self, *a):
+        _override.v = self.prev
+
+
+def _download(url):
+    """One page download by the chosen engine. Returns (status, text)."""
+    engine, mode = getattr(_override, "v", None) or (db.get_setting("investing_engine"), db.get_setting("investing_engine_mode"))
+    if engine == "scrapling":
+        from . import investing_scrapling
+        return investing_scrapling.fetch(url, mode or "http")
+    try:
+        from curl_cffi import requests as cr
+        r = cr.get(url, impersonate="chrome", timeout=30, headers={"Accept-Language": "en-US,en;q=0.9"})
+    except ImportError:
+        import requests
+        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=30)
+    return r.status_code, r.text
+
+
 def http_get(url):
     urls.check_host(url)
     if is_blocked():
@@ -69,24 +100,18 @@ def http_get(url):
     with _lock:
         _throttle()
         try:
-            try:
-                from curl_cffi import requests as cr
-                r = cr.get(url, impersonate="chrome", timeout=30, headers={"Accept-Language": "en-US,en;q=0.9"})
-            except ImportError:
-                import requests
-                r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=30)
+            status, text = _download(url)
         except Exception as e:
             health.fail("investing", f"{url}: {e}")
             raise FetchError(f"{url}: {e}")
-    if r.status_code == 429:
+    if status == 429:
         _set_blocked(30, "HTTP 429 rate limit")
         raise Blocked("HTTP 429 from Investing.com")
-    if r.status_code in (403, 503):
-        _set_blocked(60, f"HTTP {r.status_code}")
-        raise Blocked(f"HTTP {r.status_code} from Investing.com")
-    if r.status_code != 200:
-        raise FetchError(f"{url}: HTTP {r.status_code}")
-    text = r.text
+    if status in (403, 503):
+        _set_blocked(60, f"HTTP {status}")
+        raise Blocked(f"HTTP {status} from Investing.com")
+    if status != 200:
+        raise FetchError(f"{url}: HTTP {status}")
     if "Just a moment" in text[:3000] or "cf-chl" in text[:5000]:
         _set_blocked(60, "Cloudflare challenge")
         raise Blocked("Cloudflare challenge page")

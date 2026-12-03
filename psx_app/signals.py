@@ -52,6 +52,16 @@ def best(symbol):
     return stored(symbol, "computed") or stored(symbol, "demo")
 
 
+def store_investing(symbol, p):
+    """Save a parsed Investing.com technical page as the stock's signal. Returns the stored row."""
+    sig = {"source": "investing", "verdict": p["verdict"], "rsi": p["rsi"], "macd": p["macd"],
+           "ma_buy": p["ma_buy"], "ma_sell": p["ma_sell"], "ind_buy": p["ind_buy"],
+           "ind_sell": p["ind_sell"], "reliable": 1}
+    save_signal(symbol, sig)
+    xmlstore.save_signal_snapshot(symbol, sig)
+    return stored(symbol, "investing")
+
+
 def get_signal(symbol, allow_fetch=True, force=False):
     """Return a signal row (dict). Uses Investing.com when configured & available, else PSX local algorithm.
 
@@ -73,12 +83,7 @@ def get_signal(symbol, allow_fetch=True, force=False):
     if allow_fetch and (mode == "investing" or not investing.is_blocked()):
         try:
             p = investing.technical_for(symbol)
-            sig = {"source": "investing", "verdict": p["verdict"], "rsi": p["rsi"], "macd": p["macd"],
-                   "ma_buy": p["ma_buy"], "ma_sell": p["ma_sell"], "ind_buy": p["ind_buy"],
-                   "ind_sell": p["ind_sell"], "reliable": 1}
-            save_signal(symbol, sig)
-            xmlstore.save_signal_snapshot(symbol, sig)
-            return stored(symbol, "investing")
+            return store_investing(symbol, p)
         except investing.Blocked as e:
             note = f"Investing.com blocked: {e}"
             quiet = not show_warn

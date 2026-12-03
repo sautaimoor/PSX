@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -654,6 +654,30 @@ def create_app():
         waha.send_text("PSX Advisor: test message for this recipient.", only=body().get("id"))
         return {"sent": True}
 
+    # ---------- Investing.com engine (built-in or Scrapling) ----------
+    @app.get("/api/investing-engine")
+    @api
+    def inv_engine_status():
+        return investing_engine.status()
+
+    @app.post("/api/investing-engine/set")
+    @api
+    def inv_engine_set():
+        b = body()
+        return investing_engine.set_engine(b.get("engine"), b.get("mode") or "http")
+
+    @app.post("/api/investing-engine/test")
+    @api
+    def inv_engine_test():
+        b = body()
+        return investing_engine.test(b.get("engine") or None, b.get("mode") or None)
+
+    @app.post("/api/investing-engine/update")
+    @api
+    def inv_engine_update():
+        syms = [x for x in re.split(r"[\s,;]+", str(body().get("symbols") or "")) if x]
+        return investing_engine.start_update(syms or None)
+
     # ---------- settings & mapping ----------
     SECRET = {"waha_api_key"}
 
@@ -684,6 +708,8 @@ def create_app():
                     raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
             if k == "waha_url" and v and not re.match(r"^https?://", v):
                 raise ValueError("WAHA URL must start with http:// or https://")
+            if k in ("investing_engine", "investing_engine_mode"):
+                continue                                  # changed only through /api/investing-engine/set, which checks Scrapling is installed
             if k == "signal_source":
                 if v not in signals.VALID_MODES:
                     raise ValueError("Signal source must be auto, psx, or investing")

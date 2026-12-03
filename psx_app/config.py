@@ -68,6 +68,8 @@ DEFAULT_SETTINGS = {
     "kmi_all_code": "KMIALLSHR",
     "quote_refresh_sec": 300,
     "psx_delay_sec": 0.25,
+    "investing_engine": "builtin",       # builtin (curl_cffi) or scrapling (optional, see the Investing.com engine panel)
+    "investing_engine_mode": "http",     # scrapling only: http or browser
     "investing_delay_min": 3.0,
     "investing_delay_max": 6.0,
     # weekday (0=Mon) -> [[start, end], ...] in PKT. Edit in Settings if PSX changes timings.

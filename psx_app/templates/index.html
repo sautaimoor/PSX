@@ -539,6 +539,17 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
   </section>
 
   <section class="tab" id="t-url">
+    <div class="panel"><h3>Investing.com engine</h3>
+      <div class="small mut">How the app downloads Investing.com pages. <b>Built-in</b> is the default and needs nothing. <b>Scrapling</b> is an optional second engine
+        (<a href="https://github.com/D4Vinci/Scrapling" target="_blank" rel="noopener">Scrapling</a>, needs Python 3.10+ and <code>pip install "scrapling[fetchers]"</code>). Its <i>Browser</i> mode opens a hidden browser so pages that need JavaScript work (run <code>scrapling install</code> once).
+        Both engines wait 3 to 6 seconds between pages and pause for an hour if Investing.com says no. Neither tries to get past a challenge page. Investing.com's terms restrict automated access, so use it lightly.</div>
+      <div class="form"><label class="f" style="min-width:200px">Engine<select id="ieEngine"><option value="builtin">Built-in</option><option value="scrapling">Scrapling</option></select></label>
+        <label class="f" style="min-width:200px">Scrapling mode<select id="ieMode"><option value="http">HTTP (fast, light)</option><option value="browser">Browser (slower, needs scrapling install)</option></select></label>
+        <button class="pri" id="ieSave">Use this engine</button><button id="ieTest" title="Downloads and reads one sample page with the engine selected above, without saving the choice">Test selected engine</button></div>
+      <div class="small mut" id="ieState" style="margin:6px 0"></div>
+      <div class="form"><label class="f" style="min-width:320px">Update signals for (blank = stocks you hold or watch)<input type="text" id="ieSyms" placeholder="OGDC, HBL, ..." spellcheck="false"></label>
+        <button class="pri" id="ieUpdate" title="Reads the technical page of each stock with the saved engine and stores the verdict">Update Investing.com signals now</button></div>
+      <div class="small" id="ieMsg" style="margin-top:6px"></div></div>
     <div class="panel"><h3>Data source URLs</h3>
       <div class="small mut">Every address the app reads. If one stops working (the site changed), edit it here and press Test. Placeholders such as <code>{code}</code>, <code>{slug}</code>, <code>{date}</code>, <code>{symbol}</code> must stay in the URL. Only dps.psx.com.pk and investing.com (https) are accepted.</div>
       <div class="row"><button class="pri" id="btnTestAll">Test all</button><span class="small mut" id="testAllMsg"></span></div>
@@ -597,7 +608,7 @@ const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()};
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()};
 
 // ---------- profiles / scorecard ----------
 async function loadProfiles(){
@@ -1336,6 +1347,20 @@ async function loadUrls(){
 window.saveUrl=async id=>{const r=await act(()=>api('/api/urls',{id,url:$('u-'+id).value}),'URL saved - press Test to confirm');if(r)loadUrls()};
 window.resetUrl=async id=>{await act(()=>api('/api/urls/reset',{id}),'Back to default');loadUrls()};
 window.testUrl=async(id,btn)=>{if(btn)btn.disabled=true;const r=await act(()=>api('/api/urls/test',{id}));if(btn)btn.disabled=false;if(r){toast((r.ok?'OK: ':'FAILED: ')+r.detail,!r.ok);loadUrls()}};
+let ieTimer=null;
+async function loadIe(){
+  const r=await act(()=>api('/api/investing-engine'));if(!r)return;
+  $('ieEngine').value=r.engine;$('ieMode').value=r.mode;
+  const sc=r.scrapling_http.ok?('Scrapling '+(r.scrapling_version||'')+' is installed on Python '+r.python+'.'):('Scrapling: '+r.scrapling_http.reason);
+  const br=r.scrapling_http.ok&&!r.scrapling_browser.ok?(' Browser mode: '+r.scrapling_browser.reason):'';
+  $('ieState').textContent='Saved engine: '+(r.engine==='scrapling'?'Scrapling ('+r.mode+')':'Built-in')+'. '+sc+br+(r.blocked_until?' Investing.com requests are paused until '+r.blocked_until.slice(0,16).replace('T',' ')+' ('+r.block_reason+').':'');
+  const l=r.last;if(!r.running&&l)$('ieMsg').textContent=(l.ok?'Last run OK: ':'Last run: ')+l.message+' ('+String(l.at||'').slice(0,16).replace('T',' ')+')';
+  if(r.running){$('ieMsg').textContent=(r.progress&&r.progress.message)||'Working...';clearTimeout(ieTimer);ieTimer=setTimeout(loadIe,2500)}
+  ['ieTest','ieUpdate'].forEach(i=>$(i).disabled=!!r.running);
+}
+$('ieSave').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/set',{engine:$('ieEngine').value,mode:$('ieMode').value}),'Investing.com engine saved');if(r)loadIe()};
+$('ieTest').onclick=async()=>{$('ieTest').disabled=true;$('ieMsg').textContent='Testing (this takes a few seconds)...';const r=await act(()=>api('/api/investing-engine/test',{engine:$('ieEngine').value,mode:$('ieMode').value}));$('ieTest').disabled=false;if(r)$('ieMsg').textContent=r.message;loadIe()};
+$('ieUpdate').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/update',{symbols:$('ieSyms').value}),'Update started');if(r)loadIe()};
 $('btnTestAll').onclick=async()=>{const ids=(await api('/api/urls')).urls.map(u=>u.id);$('btnTestAll').disabled=true;
   for(let i=0;i<ids.length;i++){$('testAllMsg').textContent=`Testing ${i+1}/${ids.length}... (Investing.com requests are spaced out on purpose)`;try{await api('/api/urls/test',{id:ids[i]})}catch(e){}}
   $('testAllMsg').textContent='Done.';$('btnTestAll').disabled=false;loadUrls()};

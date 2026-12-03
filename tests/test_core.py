@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import sys
 import threading
 import time
 import shutil
@@ -5164,6 +5165,248 @@ class TestPriceAlertsAndUploads(Base):
         j = self.send(self.t1, self.JPG).get_json()
         cr = next(e for e in mobile.CATALOG if e["id"] == "upload_create")
         self.assertEqual((set(j), set(j["file"])), (set(cr["response"]), set(cr["response"]["file"])))
+
+
+class TestInvestingEngine(Base):
+    """The optional Scrapling engine and the choice between it and the built-in one (the real Investing.com is never contacted)."""
+
+    class FakePage:
+        def __init__(self, status=200, body=b"<html>ok</html>", encoding="utf-8"):
+            self.status, self.body, self.encoding, self.html_content = status, body, encoding, body.decode("utf-8", "replace")
+
+    class FakeFetchers:
+        def __init__(self, page=None, exc=None, browser=True):
+            self.page, self.exc, self.calls = page, exc, []
+            outer = self
+
+            class Fetcher:
+                @staticmethod
+                def get(url, **kw):
+                    outer.calls.append(("http", url, kw))
+                    if outer.exc:
+                        raise outer.exc
+                    return outer.page
+
+            class StealthyFetcher:
+                @staticmethod
+                def fetch(url, **kw):
+                    outer.calls.append(("browser", url, kw))
+                    if outer.exc:
+                        raise outer.exc
+                    return outer.page
+            self.Fetcher = Fetcher
+            if browser:
+                self.StealthyFetcher = StealthyFetcher
+
+    URL = "https://www.investing.com/equities/oil---gas-development-technical"
+
+    def setUp(self):
+        super().setUp()
+        from psx_app import investing_scrapling, investing_engine
+        self.sc, self.ie = investing_scrapling, investing_engine
+        db.set_setting("investing_delay_min", 0.0)
+        db.set_setting("investing_delay_max", 0.0)
+        self._orig_get = investing.http_get
+
+    def fake(self, **kw):
+        import unittest.mock as um
+        f = self.FakeFetchers(**kw)
+        p = um.patch.object(self.sc, "_import_fetchers", return_value=f)
+        p.start()
+        self.addCleanup(p.stop)
+        return f
+
+    def real_mode(self):
+        os.environ["PSX_DEMO"] = "0"                       # real mode, but every download goes to the fakes
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+
+    def use_scrapling(self, mode="http"):
+        db.set_setting("investing_engine", "scrapling")
+        db.set_setting("investing_engine_mode", mode)
+
+    def test_default_is_the_builtin_engine_and_scrapling_is_never_needed(self):
+        self.assertEqual(db.get_setting("investing_engine"), "builtin")
+        import unittest.mock as um
+        resp = type("R", (), {"status_code": 200, "text": "<html>fine</html>"})()
+        try:
+            import curl_cffi.requests  # noqa: F401
+            target = "curl_cffi.requests.get"
+        except ImportError:                                   # no curl_cffi build on this Python: the app falls back to requests
+            target = "requests.get"
+        with um.patch.object(self.sc, "fetch", side_effect=AssertionError("must not be used")), um.patch(target, return_value=resp):
+            self.assertEqual(investing.http_get(self.URL), "<html>fine</html>")
+
+    def test_availability_tells_the_user_what_is_missing(self):
+        import unittest.mock as um
+        with um.patch.object(self.sc.sys, "version_info", (3, 9, 7, "final", 0)):
+            ok, why = self.sc.available()
+            self.assertFalse(ok)
+            self.assertIn("3.10", why)
+        with um.patch.dict("sys.modules", {"scrapling": None}):
+            if sys.version_info >= (3, 10):
+                ok, why = self.sc.available()
+                self.assertFalse(ok)
+                self.assertIn("not installed", why)
+        self.fake(browser=False)
+        self.assertEqual(self.sc.available("http"), (True, ""))
+        self.assertFalse(self.sc.available("browser")[0])
+        self.assertFalse(self.sc.available("nonsense")[0])
+
+    def test_http_mode_asks_scrapling_for_a_chrome_like_request_and_returns_the_raw_page(self):
+        f = self.fake(page=self.FakePage(200, "caf\u00e9 <b>x</b>".encode("utf-8")))
+        status, text = self.sc.fetch(self.URL, "http")
+        self.assertEqual((status, text), (200, "caf\u00e9 <b>x</b>"))
+        kind, url, kw = f.calls[0]
+        self.assertEqual((kind, url, kw["impersonate"]), ("http", self.URL, "chrome"))
+
+    def test_browser_mode_never_tries_to_solve_a_challenge(self):
+        f = self.fake(page=self.FakePage(200))
+        self.sc.fetch(self.URL, "browser")
+        kind, url, kw = f.calls[0]
+        self.assertEqual(kind, "browser")
+        self.assertIs(kw["solve_cloudflare"], False)
+        self.assertIs(kw["headless"], True)
+
+    def test_engine_errors_become_plain_messages(self):
+        self.fake(exc=RuntimeError("BrowserType.launch: Executable doesn't exist at /x"))
+        with self.assertRaises(self.sc.EngineError) as cm:
+            self.sc.fetch(self.URL, "browser")
+        self.assertIn("scrapling install", str(cm.exception))
+        self.fake(exc=ValueError("boom"))
+        with self.assertRaises(self.sc.EngineError):
+            self.sc.fetch(self.URL, "http")
+        self.fake(page=self.FakePage(0))
+        with self.assertRaises(self.sc.EngineError):
+            self.sc.fetch(self.URL, "http")
+        with self.assertRaises(self.sc.EngineError):
+            self.sc.fetch(self.URL, "weird")
+
+    def test_pages_from_scrapling_go_through_the_same_block_rules(self):
+        self.use_scrapling()
+        self.fake(page=self.FakePage(200, b"<html>technical</html>"))
+        self.assertEqual(investing.http_get(self.URL), "<html>technical</html>")
+        self.fake(page=self.FakePage(429))
+        with self.assertRaises(investing.Blocked):
+            investing.http_get(self.URL)
+        self.assertTrue(investing.is_blocked())
+        with self.assertRaises(investing.Blocked):                       # while paused nothing is downloaded, whatever the engine
+            investing.http_get(self.URL)
+        db.set_kv("investing_blocked_until", "")
+        self.fake(page=self.FakePage(200, b"<title>Just a moment...</title>"))
+        with self.assertRaises(investing.Blocked):
+            investing.http_get(self.URL)
+        db.set_kv("investing_blocked_until", "")
+        self.fake(page=self.FakePage(404))
+        with self.assertRaises(investing.FetchError):
+            investing.http_get(self.URL)
+        self.fake(exc=RuntimeError("down"))
+        with self.assertRaises(investing.FetchError) as cm:
+            investing.http_get(self.URL)
+        self.assertIn("down", str(cm.exception))
+
+    def test_a_missing_scrapling_does_not_fall_back_silently(self):
+        self.use_scrapling()
+        import unittest.mock as um
+        with um.patch.object(self.sc, "_import_fetchers", side_effect=self.sc.EngineError("Scrapling is not installed")):
+            with self.assertRaises(investing.FetchError) as cm:
+                investing.http_get(self.URL)
+        self.assertIn("not installed", str(cm.exception))
+
+    def test_the_test_button_uses_the_chosen_engine_without_saving_it(self):
+        self.real_mode()
+        self.fake(page=self.FakePage(200, fixtures.TECH_HTML.encode("utf-8")))
+        r = self.ie.test("scrapling", "http")
+        self.assertTrue(r["ok"])
+        self.assertIn("Works with scrapling", r["message"])
+        self.assertEqual(db.get_setting("investing_engine"), "builtin")          # a test never changes the saved choice
+        self.assertTrue(db.get_kv("investing_engine_last")["ok"])
+        self.fake(page=self.FakePage(403))
+        with self.assertRaises(ValueError) as cm:
+            self.ie.test("scrapling", "http")
+        self.assertIn("said no", str(cm.exception))
+        self.assertFalse(db.get_kv("investing_engine_last")["ok"])
+        with self.assertRaises(ValueError):
+            self.ie.test("other", "http")
+
+    def test_choosing_scrapling_needs_it_to_be_installed(self):
+        import unittest.mock as um
+        with um.patch.object(self.sc, "_import_fetchers", side_effect=self.sc.EngineError("Scrapling is not installed")):
+            with self.assertRaises(ValueError):
+                self.ie.set_engine("scrapling", "http")
+        self.assertEqual(db.get_setting("investing_engine"), "builtin")
+        self.fake()
+        st = self.ie.set_engine("scrapling", "browser")
+        self.assertEqual((st["engine"], st["mode"]), ("scrapling", "browser"))
+        self.assertEqual(self.ie.set_engine("builtin", "http")["engine"], "builtin")
+        with self.assertRaises(ValueError):
+            self.ie.set_engine("x", "http")
+
+    def test_update_stores_signals_stops_when_blocked_and_reports_failures(self):
+        self.seed()
+        import unittest.mock as um
+        parsed = investing.parse_technical(fixtures.TECH_HTML)
+        calls = []
+
+        def fake_tech(sym):
+            calls.append(sym)
+            if sym == "DEM02":
+                raise investing.ParseError("page changed")
+            if sym == "DEM04":
+                raise investing.Blocked("HTTP 403")
+            return dict(parsed)
+        with um.patch.object(investing, "technical_for", side_effect=fake_tech):
+            r = self.ie.update(["DEM01", "DEM02", "DEM03", "DEM04", "DEM05"])
+        self.assertEqual(calls, ["DEM01", "DEM02", "DEM03", "DEM04"])            # nothing is asked after a "no"
+        self.assertEqual((r["done"], list(r["failed"]), r["stopped"], r["ok"]), (["DEM01", "DEM03"], ["DEM02"], True, False))
+        self.assertEqual(signals.stored("DEM01", "investing")["verdict"], parsed["verdict"])
+        self.assertIsNone(signals.stored("DEM05", "investing"))
+        with self.assertRaises(ValueError):
+            self.ie.update([])
+        with self.assertRaises(ValueError):
+            self.ie.update(["bad symbol!"])
+        with self.assertRaises(ValueError):
+            self.ie.update(["S%02d" % i for i in range(self.ie.MAX_SYMBOLS + 1)])
+
+    def test_default_symbols_are_what_you_hold_or_watch(self):
+        self.seed()
+        pid = trading.create_profile("P", 1_000_000)
+        with db.tx() as c:
+            c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p) VALUES(?,?,?,?)", (pid, "DEM01", 5, 10000))
+            c.execute("INSERT INTO watchlist(profile_id,symbol) VALUES(?,?)", (pid, "DEM02"))
+        self.assertEqual(self.ie.default_symbols(), ["DEM01", "DEM02"])
+
+    def test_web_routes(self):
+        import unittest.mock as um
+        self.real_mode()
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/investing-engine").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        j = c.get("/api/investing-engine").get_json()
+        self.assertEqual((j["engine"], j["mode"]), ("builtin", "http"))
+        self.assertIn("scrapling_http", j)
+        with um.patch.object(self.sc, "_import_fetchers", side_effect=self.sc.EngineError("Scrapling is not installed")):
+            r = c.post("/api/investing-engine/set", json={"engine": "scrapling", "mode": "http"}, headers=h)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("not installed", r.get_json()["error"])
+        # the general settings endpoint cannot be used to skip that check
+        c.post("/api/settings", json={"investing_engine": "scrapling"}, headers=h)
+        self.assertEqual(db.get_setting("investing_engine"), "builtin")
+        self.fake(page=self.FakePage(200, fixtures.TECH_HTML.encode("utf-8")))
+        self.assertEqual(c.post("/api/investing-engine/set", json={"engine": "scrapling", "mode": "http"}, headers=h).get_json()["engine"], "scrapling")
+        self.assertTrue(c.post("/api/investing-engine/test", json={"engine": "scrapling", "mode": "http"}, headers=h).get_json()["ok"])
+        self.assertEqual(c.post("/api/investing-engine/update", json={"symbols": "../etc"}, headers=h).status_code, 400)
+        html = c.get("/").get_data(as_text=True)
+        for needle in ("Investing.com engine", 'id="ieEngine"', 'id="ieUpdate"', "/api/investing-engine/test"):
+            self.assertIn(needle, html)
+
+    def test_demo_mode_never_downloads(self):
+        os.environ["PSX_DEMO"] = "1"
+        with self.assertRaises(ValueError):
+            self.ie.test()
+        with self.assertRaises(ValueError):
+            self.ie.start_update(["DEM01"])
 
 
 if __name__ == "__main__":
