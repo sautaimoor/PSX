@@ -298,12 +298,12 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
         It then replays the stock's stored history day by day, makes the trade the rules would have made (buy next open, ATR stop, 1.5x target, out by day 3, charges and slippage paid) and checks whether the score worked. The last 35% of the history is kept unseen, and a stock <b>fits</b> only if it passes on both parts.</div>
       <div class="form" style="margin-top:8px">
         <label class="chk"><input type="checkbox" class="labTier" value="HIGH" checked> High risk</label>
-        <label class="chk"><input type="checkbox" class="labTier" value="MEDIUM" checked> Medium</label>
+        <label class="chk"><input type="checkbox" class="labTier" value="MEDIUM"> Medium</label>
         <label class="chk"><input type="checkbox" class="labTier" value="SAFE"> Safe</label>
         <label class="f" style="width:130px">Minimum score<input type="number" id="labMin" min="40" max="100" value="60"></label>
-        <label class="f" style="width:130px">Most liquid stocks<input type="number" id="labLimit" min="1" max="600" value="200"></label>
+        <label class="f" style="width:150px">Most traded stocks (max 600)<input type="number" id="labLimit" min="1" max="600" value="600"></label>
         <label class="f" style="min-width:240px">Or only these symbols<input type="text" id="labSyms" placeholder="OGDC, HBL, ..." spellcheck="false"></label>
-        <button class="pri" id="labRun">Run the test</button></div>
+        <button class="pri" id="labRun">Run again</button></div>
       <div class="small" id="labMsg" style="margin-top:6px"></div></div>
     <div id="labOut"></div>
   </section>
@@ -1381,16 +1381,25 @@ async function loadIe(){
 $('ieSave').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/set',{engine:$('ieEngine').value,mode:$('ieMode').value}),'Investing.com engine saved');if(r)loadIe()};
 $('ieTest').onclick=async()=>{$('ieTest').disabled=true;$('ieMsg').textContent='Testing (this takes a few seconds)...';const r=await act(()=>api('/api/investing-engine/test',{engine:$('ieEngine').value,mode:$('ieMode').value}));$('ieTest').disabled=false;if(r)$('ieMsg').textContent=r.message;loadIe()};
 $('ieUpdate').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/update',{symbols:$('ieSyms').value}),'Update started');if(r)loadIe()};
-let labTimer=null,labRep=null;
+let labTimer=null,labRep=null,labAuto=false;
 const labNum=(x,d=1,suf='')=>x==null?'-':fmt(x,d)+suf;
 function labStatusTag(st){return `<span class="tag ${st==='fits'?'isl':st==='no fit'?'con':'unv'}">${esc(st)}</span>`}
-async function loadLab(){
-  const r=await act(()=>api('/api/dayscore'+(labTimer?'?brief=1':'')));if(!r)return;
+async function loadLab(brief){
   clearTimeout(labTimer);labTimer=null;
+  const r=await act(()=>api('/api/dayscore'+(brief===true?'?brief=1':'')));if(!r)return;
   $('labRun').disabled=!!r.running;
-  if(r.running){const p=r.progress||{};$('labMsg').textContent=(p.message||'Working...');labTimer=setTimeout(loadLab,2000);return}
-  if(r.error&&(!r.report||r.error.at>r.report.generated))$('labMsg').textContent='The last run failed: '+r.error.message;
-  if(r.report){labRep=r.report;renderLab(r.report)}else if(!r.error)$('labMsg').textContent='No test has been run yet. Press Run the test.';
+  if(r.running){const p=r.progress||{};$('labMsg').textContent=(p.message||'Testing the stocks...');labTimer=setTimeout(()=>loadLab(true),2000);return}
+  if(brief===true)return loadLab(false);                       // the run just finished: fetch the full report (the short poll has none)
+  if(r.report){labRep=r.report;renderLab(r.report)}
+  if(r.error&&(!r.report||r.error.at>r.report.generated)){$('labMsg').textContent='The last run failed: '+r.error.message+' (press Run again)';return}
+  const stale=!r.report||(Date.now()-Date.parse(r.report.generated)>12*3600e3);
+  if(stale&&!labAuto){labAuto=true;labStart(true)}             // nothing yet, or older than half a day: test every high-risk stock now
+}
+async function labStart(auto){
+  const tiers=[...document.querySelectorAll('.labTier:checked')].map(x=>x.value);
+  $('labMsg').textContent=auto?'Testing all high-risk stocks (one to two minutes)...':'Starting...';
+  const r=await act(()=>api('/api/dayscore/run',{tiers,min_score:+$('labMin').value||60,limit:+$('labLimit').value||600,symbols:$('labSyms').value}));
+  if(r){$('labRun').disabled=true;clearTimeout(labTimer);labTimer=setTimeout(()=>loadLab(true),1200)}
 }
 function renderLab(rep){
   const c=rep.counts||{},pe=rep.persistence||{},bl=rep.baseline||{};
@@ -1403,18 +1412,24 @@ function renderLab(rep){
     rep.buckets.map(b=>`<tr><td class="l"><b>${b.from}-${b.to}</b></td><td>${b.all.n}</td><td>${labNum(b.all.win_rate,1,'%')}</td><td>${b.all.n?pl(b.all.avg_net,2)+'%':'-'}</td><td>${labNum(b.all.profit_factor,2)}</td><td>${b.test.n}</td><td>${labNum(b.test.win_rate,1,'%')}</td><td>${b.test.n?pl(b.test.avg_net,2)+'%':'-'}</td></tr>`).join('')+
     `<tr><td class="l"><i>Any day (no signal)</i></td><td>${bl.all?bl.all.n:0}</td><td>${bl.all?labNum(bl.all.win_rate,1,'%'):'-'}</td><td>${bl.all&&bl.all.n?pl(bl.all.avg_net,2)+'%':'-'}</td><td>${bl.all?labNum(bl.all.profit_factor,2):'-'}</td><td>${bl.test?bl.test.n:0}</td><td>${bl.test?labNum(bl.test.win_rate,1,'%'):'-'}</td><td>${bl.test&&bl.test.n?pl(bl.test.avg_net,2)+'%':'-'}</td></tr></table></div>
     <div class="small">Does fitting the past predict the future? Stocks that fitted the tuning part: <b>${pe.fitted_on_tuning||0}</b>, of which <b>${pe.of_them_pass_test||0}</b> also passed the unseen part (average net per trade there: ${pe.avg_net_test_of_them==null?'-':pl(pe.avg_net_test_of_them,2)+'%'}). Stocks that did not fit: ${pe.not_fitted_on_tuning||0}, of which ${pe.of_them_pass_test_anyway||0} passed by luck (average ${pe.avg_net_test_of_others==null?'-':pl(pe.avg_net_test_of_others,2)+'%'}).</div></div>`;
-  h+=`<div class="panel"><h3>Stocks</h3><div class="form"><label class="f" style="width:200px">Show<select id="labFilter"><option value="all">All</option><option value="fits">Fit</option><option value="no fit">No fit</option><option value="not enough evidence">Not enough evidence</option></select></label></div>
+  h+=`<div class="panel"><h3>Stocks</h3><div class="form"><label class="f" style="width:200px">Show<select id="labFilter"><option value="all">All</option><option value="fits">Fit</option><option value="no fit">No fit</option><option value="not enough evidence">Not enough evidence</option><option value="buyable">Can be bought today</option></select></label>
+    <label class="f" style="width:240px">Order<select id="labSort"><option value="best">Best record first</option><option value="today">Highest score today first</option><option value="sym">Symbol</option></select></label></div>
     <div class="wrap" style="margin:6px 0"><table id="labTable"></table></div><div id="labDetail"></div></div>
     <details class="howto"><summary>What this test assumes (read before trusting it)</summary><ul>${rep.assumptions.map(a=>'<li>'+esc(a)+'</li>').join('')}</ul>
     <div class="small mut">A stock fits when, on both parts: win rate at least ${rep.fit_rules.win_rate}%, average net at least ${rep.fit_rules.avg_net}% a trade, profit factor at least ${rep.fit_rules.profit_factor}, and no single trade more than ${rep.fit_rules.top_share}% of the profit; with at least ${rep.split.min_train} trades in the tuning part and ${rep.split.min_test} in the test part.</div></details>`;
   $('labOut').innerHTML=h;
-  $('labFilter').onchange=drawLabTable;drawLabTable();
+  $('labFilter').onchange=drawLabTable;$('labSort').onchange=drawLabTable;drawLabTable();
 }
 function drawLabTable(){
-  const f=$('labFilter').value;const rows=labRep.rows.filter(r=>f==='all'||r.status===f);
+  const f=$('labFilter').value,o=$('labSort').value;
+  let rows=labRep.rows.filter(r=>f==='all'||(f==='buyable'?(r.today&&r.today.eligible):r.status===f));
+  const ord={'fits':0,'no fit':1,'not enough evidence':2},num=x=>x==null?-1e9:x;
+  if(o==='best')rows=rows.slice().sort((a,b)=>(ord[a.status]??3)-(ord[b.status]??3)||num(b.test&&b.test.avg_net)-num(a.test&&a.test.avg_net));
+  else if(o==='today')rows=rows.slice().sort((a,b)=>num(b.today&&b.today.eligible?b.today.score:null)-num(a.today&&a.today.eligible?a.today.score:null)||num(b.today&&b.today.score)-num(a.today&&a.today.score));
+  else rows=rows.slice().sort((a,b)=>a.symbol<b.symbol?-1:1);
   const m=x=>x&&x.n?`${x.n} / ${labNum(x.win_rate,0,'%')} / ${pl(x.avg_net,2)}%`:'0';
-  $('labTable').innerHTML='<tr><th class="l">Stock</th><th>Risk</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l">Why</th></tr>'+
-    (rows.slice(0,300).map(r=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labStatusTag(r.status)}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td><td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="7">Nothing in this group</td></tr>');
+  $('labTable').innerHTML='<tr><th>#</th><th class="l">Stock</th><th>Risk</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l">Why</th></tr>'+
+    (rows.slice(0,600).map((r,i)=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td>${i+1}</td><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labStatusTag(r.status)}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td><td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="8">Nothing in this group</td></tr>');
 }
 window.showLabStock=async sym=>{
   const r=await act(()=>api('/api/dayscore/stock/'+sym+'?min_score='+(labRep?labRep.params.min_score:60)));if(!r)return;
@@ -1426,11 +1441,7 @@ window.showLabStock=async sym=>{
   h+=r.trades.length?`<div class="wrap" style="margin:6px 0"><table><tr><th class="l">Signal</th><th class="l">Bought</th><th class="l">Sold</th><th>Buy</th><th>Sell</th><th>Net</th><th class="l">Exit</th><th>Days</th><th>Score</th><th class="l">Part</th></tr>`+r.trades.map(x=>`<tr><td class="l">${x.signal_date}</td><td class="l">${x.entry_date}</td><td class="l">${x.exit_date}</td><td>${fmt(x.entry)}</td><td>${fmt(x.exit)}</td><td>${pl(x.net_pct,2)}%</td><td class="l">${esc(x.reason)}${x.guessed?' <span class="mut small" title="no stored high/low or open, judged on closes">~</span>':''}</td><td>${x.days}</td><td>${x.score}</td><td class="l">${x.test?'test':'tuning'}</td></tr>`).join('')+'</table></div>':'<div class="small mut">No trades at this minimum score.</div>';
   $('labDetail').innerHTML=h;$('labDetail').scrollIntoView({behavior:'smooth',block:'nearest'});
 };
-$('labRun').onclick=async()=>{
-  const tiers=[...document.querySelectorAll('.labTier:checked')].map(x=>x.value);
-  const r=await act(()=>api('/api/dayscore/run',{tiers,min_score:+$('labMin').value||60,limit:+$('labLimit').value||200,symbols:$('labSyms').value}),'Test started');
-  if(r){$('labRun').disabled=true;clearTimeout(labTimer);labTimer=setTimeout(loadLab,1200)}
-};
+$('labRun').onclick=()=>labStart(false);
 $('btnTestAll').onclick=async()=>{const ids=(await api('/api/urls')).urls.map(u=>u.id);$('btnTestAll').disabled=true;
   for(let i=0;i<ids.length;i++){$('testAllMsg').textContent=`Testing ${i+1}/${ids.length}... (Investing.com requests are spaced out on purpose)`;try{await api('/api/urls/test',{id:ids[i]})}catch(e){}}
   $('testAllMsg').textContent='Done.';$('btnTestAll').disabled=false;loadUrls()};

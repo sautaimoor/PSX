@@ -342,7 +342,7 @@ def _persistence(rows):
             "not_fitted_on_tuning": len(b), "of_them_pass_test_anyway": sum(1 for r in b if r["test_ok"]), "avg_net_test_of_others": pool(b)}
 
 
-def pick_symbols(tiers=("HIGH", "MEDIUM"), limit=200, symbols=None):
+def pick_symbols(tiers=("HIGH",), limit=MAX_STOCKS, symbols=None):
     if symbols:
         syms = [safe_symbol(s) for s in symbols]
         found = {r["symbol"]: r["tier"] for r in db.rows("SELECT symbol,tier FROM companies WHERE symbol IN (%s)" % ",".join("?" * len(syms)), syms)} if syms else {}
@@ -354,11 +354,11 @@ def pick_symbols(tiers=("HIGH", "MEDIUM"), limit=200, symbols=None):
 
 def check_params(p):
     p = dict(p or {})
-    tiers = [t.upper() for t in (p.get("tiers") or ["HIGH", "MEDIUM"])]
+    tiers = [t.upper() for t in (p.get("tiers") or ["HIGH"])]
     if not tiers or any(t not in ("HIGH", "MEDIUM", "SAFE") for t in tiers):
         raise ValueError("Tiers must be HIGH, MEDIUM or SAFE")
     try:
-        min_score, limit = float(p.get("min_score", DEFAULT_MIN_SCORE)), int(p.get("limit", 200))
+        min_score, limit = float(p.get("min_score", DEFAULT_MIN_SCORE)), int(p.get("limit", MAX_STOCKS))
     except (TypeError, ValueError):
         raise ValueError("Minimum score and the number of stocks must be numbers")
     if not 40 <= min_score <= 100:

@@ -5774,7 +5774,7 @@ class TestDayScore(Base):
 
     # ---- the report, the page and the command ----
     def test_parameters_are_checked(self):
-        self.assertEqual(self.ds.check_params({})["tiers"], ["HIGH", "MEDIUM"])
+        self.assertEqual((self.ds.check_params({})["tiers"], self.ds.check_params({})["limit"]), (["HIGH"], self.ds.MAX_STOCKS))      # every high-risk stock by default
         for bad in ({"tiers": ["X"]}, {"min_score": 10}, {"min_score": "a"}, {"limit": 0}, {"limit": 9999}, {"symbols": ["../x"]}, {"symbols": ["A"] * 101}):
             with self.assertRaises(ValueError, msg=bad):
                 self.ds.check_params(bad)
@@ -5820,7 +5820,7 @@ class TestDayScore(Base):
         self.assertEqual(c.get("/api/dayscore/stock/NOPE1").status_code, 400)
         self.assertEqual(c.get("/api/dayscore/stock/DEM01?min_score=abc").status_code, 400)
         html = c.get("/").get_data(as_text=True)
-        for needle in ("Score Lab", 'id="labRun"', 'id="labOut"', "/api/dayscore/run", 'data-t="lab"'):
+        for needle in ("Score Lab", 'id="labRun"', 'id="labOut"', "/api/dayscore/run", 'data-t="lab"', "labStart(true)", 'id="labSort"', "loadLab(false)"):
             self.assertIn(needle, html)
 
 
