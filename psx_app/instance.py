@@ -28,14 +28,18 @@ def acquire():
             import fcntl
             fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        f.seek(0)
-        other = (f.read() or "").strip()
+        # On Windows the locked byte (the first one) cannot be read by anyone else, so the process number is kept after it.
+        try:
+            f.seek(1)
+            other = (f.read() or "").strip()
+        except OSError:
+            other = ""
         f.close()
         raise AlreadyRunning(f"Another copy of PSX Smart Advisor is already using this folder"
                              f"{' (process ' + other + ')' if other.isdigit() else ''}. Close it first.")
     f.seek(0)
     f.truncate()
-    f.write(str(os.getpid()))
+    f.write("L" + str(os.getpid()))                    # "L" sits on the locked byte; the number follows it
     f.flush()
     _handle = f
 

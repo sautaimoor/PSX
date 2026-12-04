@@ -656,8 +656,10 @@ class TestInstanceAndThreads(Base):
                 "try:\n instance.acquire(); print('GOT')\n"
                 "except instance.AlreadyRunning as e: print('REFUSED', e)\n")
         env = dict(os.environ)
-        run = lambda: subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
-                                     cwd=str(config.BASE.parent if False else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))).stdout
+        def run():
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                               cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            return r.stdout + (("\n[child error] " + r.stderr[-600:]) if r.stderr.strip() else "")
         instance.acquire()
         try:
             out = run()
@@ -1956,13 +1958,19 @@ class TestPortableSyntax(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         bad = []
         for base, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if d not in (".venv", "venv", "__pycache__", ".git", "data", "backups")]
+            # only the app's own code: skip any virtual environment (whatever it is called), caches, data and hidden folders
+            dirs[:] = [d for d in dirs if d not in ("venv", "__pycache__", "data", "backups", "Uploads", "site-packages")
+                       and not d.startswith(".") and not os.path.exists(os.path.join(base, d, "pyvenv.cfg"))]
             for name in files:
                 if not name.endswith(".py"):
                     continue
                 path = os.path.join(base, name)
-                with open(path, encoding="utf-8") as fh:
-                    src = fh.read()
+                try:
+                    with open(path, encoding="utf-8") as fh:
+                        src = fh.read()
+                except UnicodeDecodeError:
+                    bad.append(f"{os.path.relpath(path, root)}: not UTF-8")           # reported by name instead of crashing the test
+                    continue
                 stack = []
                 for t in tokenize.generate_tokens(io.StringIO(src).readline):
                     if t.type == tokenize.FSTRING_START:
@@ -5112,6 +5120,7 @@ class TestPriceAlertsAndUploads(Base):
         g = self.c.get("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t1))
         self.assertEqual((g.status_code, g.data, g.mimetype), (200, self.JPG, "image/jpeg"))
         self.assertEqual(g.headers["X-Content-Type-Options"], "nosniff")
+        g.close()                                                       # Windows cannot delete a file that is still open
         other = self.c.get("/api/m/v1/uploads", headers=self.h(self.t2)).get_json()
         self.assertEqual((other["count"], other["mobile_id"]), (0, None))
         self.assertEqual(self.c.get("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t2)).status_code, 404)
@@ -5122,6 +5131,22 @@ class TestPriceAlertsAndUploads(Base):
         self.assertEqual(d.get_json()["deleted"], up["name"])
         self.assertFalse((self.up.root() / "phone-a" / up["name"]).exists())
         self.assertEqual(self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()["count"], 0)
+
+    def test_deleting_a_file_that_is_in_use_answers_busy_not_a_server_error(self):
+        from pathlib import Path
+        from unittest import mock
+        up = self.send(self.t1, self.JPG, mobile_id="phone-a").get_json()["file"]
+        real = Path.unlink
+        def locked(self, *a, **k):                                      # what Windows does while the file is still being sent
+            if self.name == up["name"]:
+                raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+            return real(self, *a, **k)
+        with mock.patch.object(Path, "unlink", locked):
+            d = self.c.delete("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t1))
+        self.assertEqual(d.status_code, 409)
+        self.assertIn("in use", d.get_json()["error"])
+        self.assertEqual(self.c.get("/api/m/v1/uploads", headers=self.h(self.t1)).get_json()["count"], 1)   # still listed: nothing was lost
+        self.assertEqual(self.c.delete("/api/m/v1/uploads/" + up["name"], headers=self.h(self.t1)).status_code, 200)   # works once it is free
 
     def test_a_file_removed_by_hand_drops_out_of_the_list(self):
         up = self.send(self.t1, self.JPG, mobile_id="phone-b").get_json()["file"]
@@ -5139,6 +5164,7 @@ class TestPriceAlertsAndUploads(Base):
         files = self.c.get("/api/uploads/phone-c").get_json()["files"]
         r = self.c.get("/api/uploads/phone-c/" + files[0]["name"])
         self.assertEqual((r.status_code, r.data), (200, self.JPG))
+        r.close()                                                       # an open file blocks cleanup on Windows
         self.assertEqual(self.c.get("/api/uploads/phone-c/nothing.jpg").status_code, 404)
         self.assertEqual(self.c.get("/api/uploads/..").status_code in (400, 404), True)
         html = self.c.get("/").get_data(as_text=True)

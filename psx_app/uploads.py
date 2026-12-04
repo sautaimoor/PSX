@@ -217,7 +217,11 @@ def file_path(mid, name):
 
 def delete(mid, name):
     p, f = file_path(mid, name)
-    p.unlink()
+    try:
+        p.unlink()
+    except PermissionError:
+        # Windows refuses to delete a file that is still open (a download in progress, a virus scan, a preview)
+        raise UploadError("The file is in use right now (maybe still downloading). Try again in a moment.", 409)
     with db.tx() as c:
         c.execute("UPDATE mobile_files SET deleted=1 WHERE id=?", (f["id"],))
     return {"deleted": name, "mobile_id": mid}
