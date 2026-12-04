@@ -64,7 +64,7 @@ Try everything with fake data first: add `--demo` to any command (uses ./demo_ho
 
 Order of authority: guardrails (max profit / max loss) > autopilot signals > manual orders. Manual buys are
 protected from signal sells unless you tick "Autopilot may sell my manual buys". After an automated sell a stock
-is on a 2-day cooldown. Fees (15 bps/side) and PSX circuit limits (+/-7.5%) are simulated. Reset keeps trade
+is on a 2-day cooldown (a stock sold by the robot at a loss waits 5 trading days instead; both are in Settings > Risk & costs). Fees (15 bps/side) and PSX circuit limits (+/-7.5%) are simulated. Reset keeps trade
 history (hidden unless you tick "include before last reset").
 
 ## Files
@@ -98,6 +98,7 @@ Tab "Score Lab" (or `python psx_cli.py score-lab run|stock`). **Nothing trades f
 - Points: signal 25 (STRONG BUY 25, BUY 15, NEUTRAL/SELL/STRONG SELL cannot be bought), moving averages agreeing (MA buy/sell) 15, indicators agreeing 10, RSI 10, MACD and trend strength 10, 20-day momentum 10, volume 10, closeness to support 10. Also blocked: up 5% or more today, and average volume under 200,000 (High risk) or 50,000 (others).
 - Each stock's stored history is replayed day by day using only the days before. Trade: buy next open (close if no open stored); stop 1x ATR% (2-4%); target 1.5x the stop; stop moves to the entry after a gain equal to the stop; out on SELL/STRONG SELL or at the close of day 3; stop wins if both are touched the same day; a gap through the stop sells at the open; a day locked at the lower circuit sells next day. PSX charges both ways plus assumed slippage (High 0.30%, Medium 0.15%, Safe 0.05%) are paid.
 - The first 65% of each stock's history is the tuning part and the last 35% is kept unseen. A stock **fits** only if it passes on both: win rate 55%+, average net +0.5%+, profit factor 1.3+, no single trade over 30% of the profit, with at least 15 and 6 trades.
+- The tab opens by testing every high-risk stock by itself. The stock list shows the Investing.com verdict (latest saved) and the app's own verdict side by side, and can be filtered and sorted STRONG BUY to STRONG SELL (or the reverse), by best record, or by today's score.
 - The report shows whether higher scores gave better results, how that compares with entering on any day, and how many stocks that fitted the tuning part also passed the unseen part.
 - Limits: signals are recomputed from stored daily bars (Investing.com's past verdicts were never saved); some days lack open/high/low and are judged on closes (marked ~); about three years per stock is thin; news is not tested. Demo data has no edge, so run it on the real data on the production machine.
 
@@ -133,7 +134,10 @@ allocation per stock". Autopilot then manages them like any other position (max 
 positive MACD, 20-day momentum and volatility, and penalises stocks already near their daily limit. It is a rule-based
 ranking, not a forecast: it can't guarantee profit. All money is simulated.
 
-Four guards sit beside those settings (each is per profile, and 0 switches it off): **Minimum daily volume** (default 50,000
+Eight guards sit beside those settings (each is per profile, and 0 switches it off). Four stop it chasing a stock that has already
+run, or opening a tiny position: **Highest RSI to buy** (default 70), **Biggest 20-day rise** (default 30%), **Biggest rise today**
+(default 5%) and **Smallest purchase** (default PKR 20,000: what is left of the spending limit can be too small to be worth the
+charges, so it is skipped). The other four: **Minimum daily volume** (default 50,000
 shares: skips stocks whose last 20 sessions averaged less, or that lack volume history), **Max stocks per sector** (default 2:
 counts everything the profile holds, hand-bought stocks included, and a stock with no sector on record is not limited),
 **Max new buys per day** (default 3) and **Stop buying after a loss of X%** (default off: stops buying for the day once

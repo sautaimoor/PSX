@@ -160,6 +160,9 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                           (shares, cost_part, held_fee - buy_fee, pid, symbol))
             if source != "MANUAL":
                 until = (now_pkt() + timedelta(days=db.get_setting("cooldown_days"))).date().isoformat()
+                loss_days = int(db.get_setting("loss_cooldown_days") or 0)
+                if realized < 0 and loss_days > 0:                    # a loser is not bought straight back: wait this many trading days
+                    until = max(until, add_trading_days(now_pkt().date(), loss_days).isoformat())
                 c.execute("INSERT INTO cooldowns(profile_id,symbol,until) VALUES(?,?,?) "
                           "ON CONFLICT(profile_id,symbol) DO UPDATE SET until=excluded.until", (pid, symbol, until))
         cur = c.execute(
@@ -196,6 +199,17 @@ def owners(pid):
                        (pid, h["symbol"], h["opened"] or "")))
         out[h["symbol"]] = "asad" if r and r["source"] == "ASAD" else "auto"
     return out
+
+
+def add_trading_days(start, n):
+    """The date n trading days after `start` (a date): Saturdays, Sundays and the holidays in Settings do not count."""
+    holidays = set(db.get_setting("holidays") or [])
+    d, left = start, int(n)
+    while left > 0:
+        d += timedelta(days=1)
+        if d.weekday() < 5 and d.isoformat() not in holidays:
+            left -= 1
+    return d
 
 
 def in_cooldown(pid, symbol):

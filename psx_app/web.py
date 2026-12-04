@@ -733,6 +733,13 @@ def create_app():
             if k == "signal_source":
                 if v not in signals.VALID_MODES:
                     raise ValueError("Signal source must be auto, psx, or investing")
+            if k in ("cooldown_days", "loss_cooldown_days"):
+                try:
+                    ok = 0 <= int(v) <= 30 and float(v) == int(v)
+                except (TypeError, ValueError):
+                    ok = False
+                if not ok:
+                    raise ValueError("Cooldown must be a whole number of days from 0 to 30")
             if k in config.DEFAULT_SETTINGS:
                 dv = config.DEFAULT_SETTINGS[k]
                 if isinstance(dv, bool):

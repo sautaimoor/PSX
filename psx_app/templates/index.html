@@ -375,6 +375,10 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
           <label class="f" title="Most stocks of one sector your profile may hold at once (counts hand-bought stocks too). 0 = no limit.">Max stocks per sector<input type="number" id="scSec" min="0" max="20" value="2"></label>
           <label class="f" title="Most new Auto-buy purchases in one day. 0 = no limit.">Max new buys per day<input type="number" id="scDay" min="0" max="50" value="3"></label>
           <label class="f" title="Stop buying for the rest of the day when today's sales have lost more than this % of the profile's value. 0 = off.">Stop buying after a loss of (%)<input type="number" id="scLoss" min="0" max="50" step="0.5" value="0"></label>
+          <label class="f" title="Don't buy a stock whose RSI is above this (already stretched). 0 = off.">Highest RSI to buy<input type="number" id="scRsi" min="0" max="100" step="1" value="70"></label>
+          <label class="f" title="Don't buy a stock that has risen more than this % in the last 20 days. 0 = off.">Biggest 20-day rise (%)<input type="number" id="scG20" min="0" max="500" step="1" value="30"></label>
+          <label class="f" title="Don't buy a stock that is already up this % or more today. 0 = off.">Biggest rise today (%)<input type="number" id="scGday" min="0" max="10" step="0.5" value="5"></label>
+          <label class="f" title="Skip a purchase smaller than this amount (what is left of the spending limit can be too small to be worth the charges). 0 = off.">Smallest purchase (PKR)<input type="number" id="scMinPos" min="0" step="1000" value="20000"></label>
           <label class="chk"><input type="checkbox" id="scOn"> Auto-buy on</label>
           <label class="chk"><input type="checkbox" id="scSell" checked> Auto-sell on</label>
           <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button><button id="btnScHand" title="Auto-buy ON, auto-sell ON, and manage the positions you bought by hand too">Hand everything over</button>
@@ -488,7 +492,8 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
           <label class="f">Sales tax on fees and commission (%)<input type="number" id="sTax" step="0.5"></label>
           <label class="f">CDC / other charges (bps, optional)<input type="number" id="sOth" step="0.1"></label>
           <div class="small mut" style="grid-column:1/-1">PSX trading fee (Rs 3.50 per Rs 100,000), SECP levy (Rs 0.65 per Rs 100,000), CVT and advance tax (0%) come from the PSX Schedule of Charges (Dec 18, 2024) and are added to every trade exactly. The regulatory fee was discontinued on 29 Aug 2025.</div>
-          <label class="f">Re-buy cooldown (days)<input type="number" id="sCool" step="1"></label>
+          <label class="f" title="After an automated sale, the robot will not buy the same stock again for this many calendar days.">Re-buy cooldown (days)<input type="number" id="sCool" step="1" min="0" max="30"></label>
+          <label class="f" title="After an automated sale at a loss, the robot waits this many trading days (weekends and holidays skipped) before buying the stock again. 0 = just the normal cooldown.">Re-buy cooldown after a loss (trading days)<input type="number" id="sLossCool" step="1" min="0" max="30"></label>
           <label class="f">Universe<select id="sUni"><option value="indices">Index constituents</option><option value="all">Whole market watch</option></select></label>
           <button class="pri" id="btnSSave">Save</button>
         </div></div>
@@ -844,7 +849,7 @@ async function loadAuto(){
   const [st,se]=await Promise.all([api('/api/settings'),api('/api/status')]);
   S.settings=st.settings;const s=st.settings;
   $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();loadDigest();
-  $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sMinSh').value=s.broker_min_per_share;$('sTax').value=s.sales_tax_pct;$('sOth').value=s.other_charges_bps;$('sCool').value=s.cooldown_days;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
+  $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sMinSh').value=s.broker_min_per_share;$('sTax').value=s.sales_tax_pct;$('sOth').value=s.other_charges_bps;$('sCool').value=s.cooldown_days;$('sLossCool').value=s.loss_cooldown_days??5;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
   if($('sSigSrc'))$('sSigSrc').value=s.signal_source||'auto';
   if($('sShowInvWarn'))$('sShowInvWarn').checked=!!s.show_investing_warnings;
   const p=S.profiles.find(x=>x.id==S.pid);$('apName').textContent=p?'- '+p.name:'';
@@ -934,7 +939,7 @@ function rgDraw(g){
 $('btnRg').onclick=()=>rgLoad(false);$('rgSym').onkeydown=e=>{if(e.key==='Enter')rgLoad(false)};
 $('apMaxP').oninput=$('apMaxL').oninput=rgDebounce;
 $('apKeep').onchange=()=>{$('apTrailBox').style.opacity=$('apKeep').checked?1:.45};
-$('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,broker_min_per_share:+$('sMinSh').value,sales_tax_pct:+$('sTax').value,other_charges_bps:+$('sOth').value,cooldown_days:+$('sCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
+$('btnSSave').onclick=()=>act(()=>api('/api/settings',{low_vol:+$('sLow').value,high_vol:+$('sHigh').value,fee_bps:+$('sFee').value,broker_min_per_share:+$('sMinSh').value,sales_tax_pct:+$('sTax').value,other_charges_bps:+$('sOth').value,cooldown_days:+$('sCool').value,loss_cooldown_days:+$('sLossCool').value,universe:$('sUni').value}),'Saved (tiers update at next refresh)');
 $('btnSigSave').onclick=()=>act(()=>api('/api/settings',{signal_source:$('sSigSrc').value,show_investing_warnings:$('sShowInvWarn').checked}),'Signal settings saved').then(()=>{chips();loadAuto()});
 
 // ---------- mobile API page ----------
@@ -1074,14 +1079,14 @@ async function loadScan(){
   const r=await api('/api/scan/'+S.pid);const c=r.config;S.scan=r;
   $('scName').textContent=S.profiles.find(x=>x.id==S.pid)?.name?'- '+S.profiles.find(x=>x.id==S.pid).name:'';
   if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
-  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scAgentMin').value=c.agent_min_score??50;$('scVol').value=c.min_avg_volume??50000;$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
+  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scAgentMin').value=c.agent_min_score??50;$('scVol').value=c.min_avg_volume??50000;$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;$('scRsi').value=c.max_rsi??70;$('scG20').value=c.max_gain_20d??30;$('scGday').value=c.max_gain_today??5;$('scMinPos').value=c.min_position??20000;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
     (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
   $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}</td><td class="l">${esc(x.result)}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
-function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_avg_volume:+$('scVol').value||0,max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
+function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_avg_volume:+$('scVol').value||0,max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
 $('btnScSave').onclick=async()=>{const r=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()),$('scOn').checked?'Saved. Auto-buy is on and autopilot is switched on':'Saved');if(r){await loadProfiles();loadScan()}};
 $('btnScHand').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const b=scBody();if(!(b.budget>0))return toast('Enter a spending limit first',true);
   if(!confirm('Hand everything over?\n\nThe autopilot will buy stocks within your limit, sell on your max profit / max loss rules and STRONG SELL signals, and also manage positions you bought by hand. (Simulated money.)'))return;
@@ -1392,7 +1397,7 @@ async function loadLab(brief){
   if(brief===true)return loadLab(false);                       // the run just finished: fetch the full report (the short poll has none)
   if(r.report){labRep=r.report;renderLab(r.report)}
   if(r.error&&(!r.report||r.error.at>r.report.generated)){$('labMsg').textContent='The last run failed: '+r.error.message+' (press Run again)';return}
-  const stale=!r.report||(Date.now()-Date.parse(r.report.generated)>12*3600e3);
+  const stale=!r.report||(Date.now()-Date.parse(r.report.generated)>12*3600e3)||!r.report.rows.length||!('own' in r.report.rows[0]);
   if(stale&&!labAuto){labAuto=true;labStart(true)}             // nothing yet, or older than half a day: test every high-risk stock now
 }
 async function labStart(auto){
@@ -1413,23 +1418,33 @@ function renderLab(rep){
     `<tr><td class="l"><i>Any day (no signal)</i></td><td>${bl.all?bl.all.n:0}</td><td>${bl.all?labNum(bl.all.win_rate,1,'%'):'-'}</td><td>${bl.all&&bl.all.n?pl(bl.all.avg_net,2)+'%':'-'}</td><td>${bl.all?labNum(bl.all.profit_factor,2):'-'}</td><td>${bl.test?bl.test.n:0}</td><td>${bl.test?labNum(bl.test.win_rate,1,'%'):'-'}</td><td>${bl.test&&bl.test.n?pl(bl.test.avg_net,2)+'%':'-'}</td></tr></table></div>
     <div class="small">Does fitting the past predict the future? Stocks that fitted the tuning part: <b>${pe.fitted_on_tuning||0}</b>, of which <b>${pe.of_them_pass_test||0}</b> also passed the unseen part (average net per trade there: ${pe.avg_net_test_of_them==null?'-':pl(pe.avg_net_test_of_them,2)+'%'}). Stocks that did not fit: ${pe.not_fitted_on_tuning||0}, of which ${pe.of_them_pass_test_anyway||0} passed by luck (average ${pe.avg_net_test_of_others==null?'-':pl(pe.avg_net_test_of_others,2)+'%'}).</div></div>`;
   h+=`<div class="panel"><h3>Stocks</h3><div class="form"><label class="f" style="width:200px">Show<select id="labFilter"><option value="all">All</option><option value="fits">Fit</option><option value="no fit">No fit</option><option value="not enough evidence">Not enough evidence</option><option value="buyable">Can be bought today</option></select></label>
-    <label class="f" style="width:240px">Order<select id="labSort"><option value="best">Best record first</option><option value="today">Highest score today first</option><option value="sym">Symbol</option></select></label></div>
-    <div class="wrap" style="margin:6px 0"><table id="labTable"></table></div><div id="labDetail"></div></div>
+    <label class="f" style="width:170px">Signal<select id="labSig"><option value="all">Any</option><option>STRONG BUY</option><option>BUY</option><option>NEUTRAL</option><option>SELL</option><option>STRONG SELL</option><option value="none">No signal yet</option></select></label>
+    <label class="f" style="width:190px">Signal from<select id="labSrc"><option value="inv">Investing.com</option><option value="own">Own (from stored prices)</option></select></label>
+    <label class="f" style="width:240px">Order<select id="labSort"><option value="best">Best record first</option><option value="today">Highest score today first</option><option value="buy">Signal: STRONG BUY to STRONG SELL</option><option value="sell">Signal: STRONG SELL to STRONG BUY</option><option value="sym">Symbol</option></select></label></div>
+    <div class="small mut" id="labCount"></div><div class="wrap" style="margin:6px 0"><table id="labTable"></table></div><div class="small mut">Investing.com shows the latest verdict saved for the stock (* = older than a day). Own is worked out from the stored daily prices and is the one the score uses.</div><div id="labDetail"></div></div>
     <details class="howto"><summary>What this test assumes (read before trusting it)</summary><ul>${rep.assumptions.map(a=>'<li>'+esc(a)+'</li>').join('')}</ul>
     <div class="small mut">A stock fits when, on both parts: win rate at least ${rep.fit_rules.win_rate}%, average net at least ${rep.fit_rules.avg_net}% a trade, profit factor at least ${rep.fit_rules.profit_factor}, and no single trade more than ${rep.fit_rules.top_share}% of the profit; with at least ${rep.split.min_train} trades in the tuning part and ${rep.split.min_test} in the test part.</div></details>`;
   $('labOut').innerHTML=h;
-  $('labFilter').onchange=drawLabTable;$('labSort').onchange=drawLabTable;drawLabTable();
+  $('labSrc').value=rep.rows.filter(r=>r.inv).length*2<rep.rows.length?'own':'inv';           // few saved Investing.com verdicts: sort by the own one instead
+  ['labFilter','labSort','labSig','labSrc'].forEach(k=>$(k).onchange=drawLabTable);drawLabTable();
 }
+const LAB_V=['STRONG BUY','BUY','NEUTRAL','SELL','STRONG SELL'];
+const labVTag=(v,old)=>v?`<span class="tag ${v.includes('BUY')?'isl':v.includes('SELL')?'con':'unv'}"${old?' title="older than a day"':''}>${v}${old?' *':''}</span>`:'<span class="mut">-</span>';
+const labAgeOld=ts=>!ts||(Date.now()-Date.parse(ts.replace(' ','T'))>24*3600e3);
 function drawLabTable(){
-  const f=$('labFilter').value,o=$('labSort').value;
-  let rows=labRep.rows.filter(r=>f==='all'||(f==='buyable'?(r.today&&r.today.eligible):r.status===f));
-  const ord={'fits':0,'no fit':1,'not enough evidence':2},num=x=>x==null?-1e9:x;
+  const f=$('labFilter').value,o=$('labSort').value,sg=$('labSig').value,src=$('labSrc').value;
+  const sigOf=r=>src==='inv'?(r.inv&&r.inv.verdict)||null:(r.own||null);
+  let rows=labRep.rows.filter(r=>(f==='all'||(f==='buyable'?(r.today&&r.today.eligible):r.status===f))&&(sg==='all'||(sg==='none'?!sigOf(r):sigOf(r)===sg)));
+  const ord={'fits':0,'no fit':1,'not enough evidence':2},num=x=>x==null?-1e9:x,vi=r=>{const v=sigOf(r);return v?LAB_V.indexOf(v):9};
   if(o==='best')rows=rows.slice().sort((a,b)=>(ord[a.status]??3)-(ord[b.status]??3)||num(b.test&&b.test.avg_net)-num(a.test&&a.test.avg_net));
   else if(o==='today')rows=rows.slice().sort((a,b)=>num(b.today&&b.today.eligible?b.today.score:null)-num(a.today&&a.today.eligible?a.today.score:null)||num(b.today&&b.today.score)-num(a.today&&a.today.score));
+  else if(o==='buy')rows=rows.slice().sort((a,b)=>vi(a)-vi(b)||num(b.today&&b.today.score)-num(a.today&&a.today.score)||(a.symbol<b.symbol?-1:1));
+  else if(o==='sell')rows=rows.slice().sort((a,b)=>(vi(a)===9?9:4-vi(a))-(vi(b)===9?9:4-vi(b))||num(b.today&&b.today.score)-num(a.today&&a.today.score)||(a.symbol<b.symbol?-1:1));
   else rows=rows.slice().sort((a,b)=>a.symbol<b.symbol?-1:1);
   const m=x=>x&&x.n?`${x.n} / ${labNum(x.win_rate,0,'%')} / ${pl(x.avg_net,2)}%`:'0';
-  $('labTable').innerHTML='<tr><th>#</th><th class="l">Stock</th><th>Risk</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l">Why</th></tr>'+
-    (rows.slice(0,600).map((r,i)=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td>${i+1}</td><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labStatusTag(r.status)}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td><td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="8">Nothing in this group</td></tr>');
+  $('labCount').textContent=rows.length+' of '+labRep.rows.length+' stocks shown';
+  $('labTable').innerHTML='<tr><th>#</th><th class="l">Stock</th><th>Risk</th><th class="l">Investing.com</th><th class="l">Own</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l">Why</th></tr>'+
+    (rows.map((r,i)=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td>${i+1}</td><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labVTag(r.inv&&r.inv.verdict,r.inv&&labAgeOld(r.inv.ts))}</td><td class="l">${labVTag(r.own)}</td><td class="l">${labStatusTag(r.status)}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td><td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="10">Nothing in this group</td></tr>');
 }
 window.showLabStock=async sym=>{
   const r=await act(()=>api('/api/dayscore/stock/'+sym+'?min_score='+(labRep?labRep.params.min_score:60)));if(!r)return;
@@ -1437,7 +1452,7 @@ window.showLabStock=async sym=>{
   let h=`<h3 style="margin-top:14px">${sym} <span class="mut small">${esc(r.row.name||'')}</span></h3>`;
   if(t&&t.score!=null){h+=`<div class="small">Score today (${esc(t.date||'')}${t.intraday?', day in progress':''}): <b>${t.score}</b> out of 100, verdict ${esc(t.verdict||'-')}, ${t.eligible?'<b>can be bought</b>':'<b>cannot be bought</b>: '+esc((t.why_not||[]).join('; '))}.</div>
     <div class="wrap" style="margin:6px 0"><table><tr><th class="l">Part</th><th>Points</th><th>Out of</th></tr>`+Object.keys(w).map(k=>`<tr><td class="l">${({verdict:'Signal',ma:'Moving averages agree (MA buy/sell)',ind:'Indicators agree',rsi:'RSI',trend:'MACD and trend strength',momentum:'20-day momentum',volume:'Volume',location:'Near support'})[k]}${k==='ma'?` <span class="mut small">${t.ma_buy} buy / ${t.ma_sell} sell</span>`:''}</td><td>${(t.parts||{})[k]??'-'}</td><td>${w[k]}</td></tr>`).join('')+'</table></div>'}
-  h+=`<div class="small mut">${esc(r.row.reason||'')}</div>`;
+  h+=`<div class="small">Investing.com signal: ${labVTag(r.row.inv&&r.row.inv.verdict,r.row.inv&&labAgeOld(r.row.inv.ts))} &nbsp; Own signal: ${labVTag(r.row.own)}</div><div class="small mut">${esc(r.row.reason||'')}</div>`;
   h+=r.trades.length?`<div class="wrap" style="margin:6px 0"><table><tr><th class="l">Signal</th><th class="l">Bought</th><th class="l">Sold</th><th>Buy</th><th>Sell</th><th>Net</th><th class="l">Exit</th><th>Days</th><th>Score</th><th class="l">Part</th></tr>`+r.trades.map(x=>`<tr><td class="l">${x.signal_date}</td><td class="l">${x.entry_date}</td><td class="l">${x.exit_date}</td><td>${fmt(x.entry)}</td><td>${fmt(x.exit)}</td><td>${pl(x.net_pct,2)}%</td><td class="l">${esc(x.reason)}${x.guessed?' <span class="mut small" title="no stored high/low or open, judged on closes">~</span>':''}</td><td>${x.days}</td><td>${x.score}</td><td class="l">${x.test?'test':'tuning'}</td></tr>`).join('')+'</table></div>':'<div class="small mut">No trades at this minimum score.</div>';
   $('labDetail').innerHTML=h;$('labDetail').scrollIntoView({behavior:'smooth',block:'nearest'});
 };

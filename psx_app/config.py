@@ -63,6 +63,7 @@ DEFAULT_SETTINGS = {
     "signal_source": "auto",    # "auto" (Investing.com if available, else PSX algorithm), "psx" (local only), "investing" (strict)
     "show_investing_warnings": False,  # keep Investing.com rate-limit/missing warnings off the website unless enabled in Settings
     "cooldown_days": 2,         # no autopilot re-buy after an automated sell
+    "loss_cooldown_days": 5,    # trading days (weekends and holidays skipped) before an automated sale at a loss can be bought again; 0 = same as cooldown_days
     "review_days": 180,         # long-term WhatsApp review
     "universe": "indices",      # "indices" (index constituents) or "all" (whole market watch)
     "kmi_all_code": "KMIALLSHR",

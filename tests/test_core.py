@@ -27,10 +27,17 @@ def fresh():
     db.init()
 
 
+REAL_SCAN_DEFAULTS = dict(scanner.DEFAULT_CFG)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         os.environ["PSX_DEMO"] = "1"
         fresh()
+        # Demo prices move with the date, so the don't-chase and smallest-purchase guards are off here unless a test switches them on.
+        saved = dict(scanner.DEFAULT_CFG)
+        self.addCleanup(lambda: (scanner.DEFAULT_CFG.clear(), scanner.DEFAULT_CFG.update(saved)))
+        scanner.DEFAULT_CFG.update(max_rsi=0.0, max_gain_20d=0.0, max_gain_today=0.0, min_position=0)
 
     def seed(self):
         universe.refresh_universe()
@@ -1985,6 +1992,64 @@ class TestPortableSyntax(unittest.TestCase):
                         if any(o == q for o in stack):
                             bad.append(f"{os.path.relpath(path, root)}:{t.start[0]}")
         self.assertEqual(bad, [], "f-string reuses its own quote (fails on Python before 3.12)")
+
+
+class TestLossCooldown(Base):
+    """A stock the robot sold at a loss is not bought straight back."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Cool", 1_000_000)
+
+    def until(self, sym):
+        return db.row("SELECT until FROM cooldowns WHERE profile_id=? AND symbol=?", (self.pid, sym))["until"]
+
+    def sell(self, sym, move_pct, source="AUTOPILOT"):
+        trading.place_order(self.pid, sym, "BUY", 100, source="AUTOPILOT", reason="seed")
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=CAST(price_p*(100+?)/100 AS INTEGER) WHERE symbol=?", (move_pct, sym))
+        return trading.place_order(self.pid, sym, "SELL", 100, source=source, reason="test")
+
+    def test_trading_days_skip_weekends_and_holidays(self):
+        fri = _date(2026, 12, 4)
+        self.assertEqual(trading.add_trading_days(fri, 5), _date(2026, 12, 11))
+        self.assertEqual(trading.add_trading_days(fri, 1), _date(2026, 12, 7))                # the next Monday
+        self.assertEqual(trading.add_trading_days(fri, 0), fri)
+        db.set_setting("holidays", ["2026-12-07", "2026-12-09"])
+        self.assertEqual(trading.add_trading_days(fri, 5), _date(2026, 12, 15))               # Mon 7 and Wed 9 are off: Tue, Thu, Fri, Mon, Tue
+        self.assertEqual(trading.add_trading_days(_date(2026, 12, 5), 1), _date(2026, 12, 8))  # from a Saturday
+
+    def test_a_loss_waits_five_trading_days_a_profit_only_the_normal_cooldown(self):
+        today = util.now_pkt().date()
+        self.sell("DEM03", -10)
+        self.assertEqual(self.until("DEM03"), trading.add_trading_days(today, 5).isoformat())
+        self.assertGreaterEqual(self.until("DEM03"), (today + timedelta(days=5)).isoformat())
+        self.assertTrue(trading.in_cooldown(self.pid, "DEM03"))
+        self.sell("DEM04", +10)
+        self.assertEqual(self.until("DEM04"), (today + timedelta(days=db.get_setting("cooldown_days"))).isoformat())
+
+    def test_setting_zero_goes_back_to_the_normal_cooldown_and_hand_sales_have_none(self):
+        today = util.now_pkt().date()
+        db.set_setting("loss_cooldown_days", 0)
+        self.sell("DEM03", -10)
+        self.assertEqual(self.until("DEM03"), (today + timedelta(days=db.get_setting("cooldown_days"))).isoformat())
+        db.set_setting("loss_cooldown_days", 5)
+        self.sell("DEM05", -10, source="MANUAL")                                          # your own sale never blocks anything
+        self.assertIsNone(db.row("SELECT until FROM cooldowns WHERE profile_id=? AND symbol='DEM05'", (self.pid,)))
+
+    def test_the_setting_is_validated_and_saved_from_the_page(self):
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        self.assertEqual(c.post("/api/settings", json={"loss_cooldown_days": 7}, headers=h).status_code, 200)
+        self.assertEqual(c.get("/api/settings").get_json()["settings"]["loss_cooldown_days"], 7)
+        for bad in (-1, 31, 2.5, "x"):
+            self.assertEqual(c.post("/api/settings", json={"loss_cooldown_days": bad}, headers=h).status_code, 400, bad)
+        self.assertEqual(db.get_setting("loss_cooldown_days"), 7)
+        html = c.get("/").get_data(as_text=True)
+        self.assertIn('id="sLossCool"', html)
 
 
 class TestMobileTrading(Base):
@@ -5443,13 +5508,14 @@ class TestAutoBuyGuards(Base):
         self.seed()
         self.pid = trading.create_profile("Guard", 1_000_000)
         self.strong = {"DEM01", "DEM02", "DEM09", "DEM10", "DEM11"}
+        self.saved_rsi, self.fresh_rsi = {}, {}
 
         def best(sym):
-            return {"symbol": sym, "verdict": "NEUTRAL", "reliable": 1, "ma_buy": 8, "ma_sell": 4, "rsi": 55.0, "macd": 0.5}
+            return {"symbol": sym, "verdict": "NEUTRAL", "reliable": 1, "ma_buy": 8, "ma_sell": 4, "rsi": self.saved_rsi.get(sym, 55.0), "macd": 0.5}
 
         def get_signal(sym, **k):
             v = "STRONG BUY" if sym in self.strong else "NEUTRAL"
-            return {"symbol": sym, "verdict": v, "source": "demo", "reliable": 1, "ts": util.iso(), "ma_buy": 9, "ma_sell": 3, "rsi": 58.0, "macd": 1.2}
+            return {"symbol": sym, "verdict": v, "source": "demo", "reliable": 1, "ts": util.iso(), "ma_buy": 9, "ma_sell": 3, "rsi": self.fresh_rsi.get(sym, 58.0), "macd": 1.2}
         for name, fn in (("best", best), ("get_signal", get_signal)):
             orig = getattr(signals, name)
             setattr(signals, name, fn)
@@ -5477,6 +5543,63 @@ class TestAutoBuyGuards(Base):
             with self.assertRaises(trading.OrderError, msg=bad):
                 scanner.set_cfg(self.pid, bad)
         self.assertEqual(scanner.get_cfg(self.pid)["max_buys_per_day"], 0)          # a refused value changes nothing
+
+    def test_chase_and_smallest_purchase_defaults_and_validation(self):
+        scanner.DEFAULT_CFG.update({k: REAL_SCAN_DEFAULTS[k] for k in ("max_rsi", "max_gain_20d", "max_gain_today", "min_position")})
+        cfg = scanner.get_cfg(self.pid)
+        self.assertEqual((cfg["max_rsi"], cfg["max_gain_20d"], cfg["max_gain_today"], cfg["min_position"]), (70.0, 30.0, 5.0, 20000))
+        cfg = scanner.set_cfg(self.pid, {"max_rsi": "65", "max_gain_20d": 0, "max_gain_today": 3.5, "min_position": 50000})
+        self.assertEqual((cfg["max_rsi"], cfg["max_gain_20d"], cfg["max_gain_today"], cfg["min_position"]), (65.0, 0.0, 3.5, 50000))
+        for bad in ({"max_rsi": 101}, {"max_rsi": -1}, {"max_gain_20d": 600}, {"max_gain_today": 11}, {"min_position": 1.5}, {"min_position": -5}, {"max_rsi": "x"}):
+            with self.assertRaises(trading.OrderError, msg=bad):
+                scanner.set_cfg(self.pid, bad)
+        self.assertEqual(scanner.get_cfg(self.pid)["min_position"], 50000)
+
+    def test_chase_reason_names_the_limit_that_stopped_it(self):
+        cfg = {"max_rsi": 70, "max_gain_20d": 30, "max_gain_today": 5}
+        self.assertIsNone(scanner.chase_reason(cfg, 70.0, 30.0, 4.9))                       # exactly on a limit is allowed
+        self.assertIn("RSI 72", scanner.chase_reason(cfg, 72.0, 5.0, 0.0))
+        self.assertIn("up 41% in 20 days", scanner.chase_reason(cfg, 60.0, 41.0, 0.0))
+        self.assertIn("up 5.0% today", scanner.chase_reason(cfg, 60.0, 5.0, 5.0))
+        self.assertIsNone(scanner.chase_reason(cfg, None, None, None))                     # unknown figures never block
+        self.assertIsNone(scanner.chase_reason({"max_rsi": 0, "max_gain_20d": 0, "max_gain_today": 0}, 95.0, 300.0, 9.0))   # 0 = off
+
+    def test_stocks_that_already_ran_are_left_out_and_the_scan_says_so(self):
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 0,
+                                   "max_rsi": 70, "max_gain_20d": 30, "max_gain_today": 5, "min_position": 0})
+        up = [{"d": (_date(2026, 1, 1) + timedelta(days=i)).isoformat(), "c": 100.0 * (1.0 + 0.4 * max(0, i - 4) / 21), "v": 90000, "provisional": False} for i in range(26)]
+        xmlstore.save_history("DEM01", up, "test")                                        # +40% over the last 20 sessions
+        self.saved_rsi["DEM02"] = 78.0                                                    # stretched
+        with db.tx() as c:
+            c.execute("UPDATE companies SET change_pct=6.2 WHERE symbol='DEM09'")         # already up 6% today
+        r = scanner.scan(self.pid, force=True)
+        self.assertTrue(self.bought(r).isdisjoint({"DEM01", "DEM02", "DEM09"}), self.bought(r))
+        self.assertTrue(self.bought(r) & {"DEM10", "DEM11"})
+        self.assertTrue(any("already ran too far" in n for n in r["notes"]), r["notes"])
+        scanner.set_cfg(self.pid, {"max_rsi": 0, "max_gain_20d": 0, "max_gain_today": 0})
+        syms = [x[1] for x in scanner._candidates(self.pid, scanner.get_cfg(self.pid), trading.get_profile(self.pid))]
+        self.assertTrue({"DEM01", "DEM02"} <= set(syms))                                 # guards off: back in the list
+
+    def test_a_fresh_verdict_with_a_stretched_rsi_is_not_bought(self):
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 0,
+                                   "max_rsi": 70, "max_gain_20d": 0, "max_gain_today": 0, "min_position": 0})
+        first = scanner.scan(self.pid, force=True)                                        # which stock would be bought today (the demo ranking moves with the date)
+        target = first["bought"][0]["symbol"]
+        other = trading.create_profile("Guard2", 1_000_000)
+        scanner.set_cfg(other, scanner.get_cfg(self.pid))
+        self.fresh_rsi[target] = 75.0                                                     # the saved RSI was fine, the fresh one is not
+        r = scanner.scan(other, force=True)
+        self.assertNotIn(target, self.bought(r))
+        row = next(c for c in r["considered"] if c["symbol"] == target)
+        self.assertEqual(row["result"], "not chasing: RSI 75 is above 70")
+
+    def test_a_leftover_too_small_to_be_worth_the_charges_is_skipped(self):
+        scanner.set_cfg(self.pid, {"budget": 30000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 0, "min_position": 20000})
+        r = scanner.scan(self.pid, force=True)                                            # 30,000 shared by five picks: PKR 6,000 each
+        self.assertEqual(r["bought"], [])
+        self.assertTrue(any("under the smallest purchase of PKR 20,000" in n for n in r["notes"]), r["notes"])
+        scanner.set_cfg(self.pid, {"min_position": 0})
+        self.assertGreater(len(scanner.scan(self.pid, force=True)["bought"]), 0)          # off: it buys them
 
     def test_thin_stocks_are_left_out_and_the_scan_says_so(self):
         scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 50000})
@@ -5779,6 +5902,25 @@ class TestDayScore(Base):
             with self.assertRaises(ValueError, msg=bad):
                 self.ds.check_params(bad)
 
+    def test_every_stock_shows_both_signals_even_with_short_history(self):
+        self.seed()
+        short = self.series(n=60, seed=9)
+        xmlstore.save_history("SHRT1", short, "test")
+        with db.tx() as c:
+            c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier) VALUES('SHRT1','Short','10000','HIGH')")
+        self.assertIn(self.ds.own_verdict(short), self.ds.VERDICTS)
+        self.assertIsNone(self.ds.own_verdict(short[:20]))                                           # too little to trust
+        rep = self.ds.run_report({"tiers": ["HIGH"], "symbols": ["SHRT1", "DEM01"]})
+        rows = {r["symbol"]: r for r in rep["rows"]}
+        self.assertEqual(rows["SHRT1"]["status"], "not enough history")
+        self.assertIn(rows["SHRT1"]["own"], self.ds.VERDICTS)                                      # still has a signal to sort by
+        self.assertIn(rows["DEM01"]["own"], self.ds.VERDICTS)
+        self.assertEqual(rows["DEM01"]["own"], rows["DEM01"]["today"]["verdict"])                   # the same verdict the score uses
+        self.assertIsNone(rows["SHRT1"]["inv"])
+        signals.save_signal("DEM01", {"source": "demo", "verdict": "STRONG SELL"})                 # demo mode: the demo signal stands in for Investing.com
+        self.assertEqual(self.ds.investing_verdicts({"DEM01", "SHRT1"}), {"DEM01": {"verdict": "STRONG SELL", "ts": self.ds.investing_verdicts({"DEM01"})["DEM01"]["ts"]}})
+        self.assertEqual(self.ds.stock_detail("DEM01")["row"]["inv"]["verdict"], "STRONG SELL")
+
     def test_report_runs_on_the_demo_universe_and_is_saved(self):
         self.seed()
         rep = self.ds.run_report({"tiers": ["HIGH", "MEDIUM", "SAFE"], "limit": 25, "min_score": 50})
@@ -5820,7 +5962,7 @@ class TestDayScore(Base):
         self.assertEqual(c.get("/api/dayscore/stock/NOPE1").status_code, 400)
         self.assertEqual(c.get("/api/dayscore/stock/DEM01?min_score=abc").status_code, 400)
         html = c.get("/").get_data(as_text=True)
-        for needle in ("Score Lab", 'id="labRun"', 'id="labOut"', "/api/dayscore/run", 'data-t="lab"', "labStart(true)", 'id="labSort"', "loadLab(false)"):
+        for needle in ("Score Lab", 'id="labRun"', 'id="labOut"', "/api/dayscore/run", 'data-t="lab"', "labStart(true)", 'id="labSort"', "loadLab(false)", 'id="labSig"', 'id="labSrc"', "STRONG SELL to STRONG BUY"):
             self.assertIn(needle, html)
 
 

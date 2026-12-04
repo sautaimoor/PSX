@@ -17,7 +17,9 @@ RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE",
 DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12,
                "agent": "", "agent_min_score": 50.0,
                # guards (0 switches a guard off): thin stocks, one-sector portfolios, runaway buying
-               "min_avg_volume": 50000, "max_per_sector": 2, "max_buys_per_day": 3, "stop_after_loss_pct": 0.0}
+               "min_avg_volume": 50000, "max_per_sector": 2, "max_buys_per_day": 3, "stop_after_loss_pct": 0.0,
+               # don't chase a stock that has already run (0 switches each limit off) and don't open tiny positions
+               "max_rsi": 70.0, "max_gain_20d": 30.0, "max_gain_today": 5.0, "min_position": 20000}
 MAX_SCAN_SECONDS = 300
 _running = {}
 _lock = threading.Lock()
@@ -54,7 +56,11 @@ def set_cfg(pid, raw):
     for key, lo, hi, kind, label in (("min_avg_volume", 0, 100_000_000, int, "Minimum daily volume"),
                                      ("max_per_sector", 0, 20, int, "Max stocks per sector"),
                                      ("max_buys_per_day", 0, 50, int, "Max new buys per day"),
-                                     ("stop_after_loss_pct", 0, 50, float, "Stop after a loss of")):
+                                     ("stop_after_loss_pct", 0, 50, float, "Stop after a loss of"),
+                                     ("max_rsi", 0, 100, float, "Highest RSI to buy"),
+                                     ("max_gain_20d", 0, 500, float, "Biggest 20-day rise to buy"),
+                                     ("max_gain_today", 0, 10, float, "Biggest rise today to buy"),
+                                     ("min_position", 0, 10_000_000, int, "Smallest purchase (PKR)")):
         if key in raw:
             try:
                 v = raw[key]
@@ -179,6 +185,20 @@ def loss_stop_reason(pid, cfg):
     return None
 
 
+def chase_reason(cfg, rsi, mom, chg):
+    """Text when the stock has already run too far to buy now (RSI, 20-day rise or today's rise past the profile's limits), else None."""
+    lim = cfg.get("max_rsi") or 0
+    if lim and rsi is not None and rsi > lim:
+        return f"RSI {rsi:.0f} is above {lim:g}"
+    lim = cfg.get("max_gain_20d") or 0
+    if lim and mom is not None and mom > lim:
+        return f"up {mom:.0f}% in 20 days (limit {lim:g}%)"
+    lim = cfg.get("max_gain_today") or 0
+    if lim and chg is not None and chg >= lim:
+        return f"up {chg:.1f}% today (limit {lim:g}%)"
+    return None
+
+
 def _need_investing():
     return signals.signal_source_mode() == "investing"
 
@@ -212,6 +232,9 @@ def _candidates(pid, cfg, p, need_investing=None, stats=None):
             stats["sector_full"] = stats.get("sector_full", 0) + 1
             continue
         mom, avg_vol = _hist_stats(s)
+        if chase_reason(cfg, sig.get("rsi"), mom, c["change_pct"]):
+            stats["chasing"] = stats.get("chasing", 0) + 1
+            continue
         if min_vol:
             if avg_vol is None:
                 stats["no_volume"] = stats.get("no_volume", 0) + 1
@@ -276,6 +299,8 @@ def _scan(pid, force=False, log=True):
                 res["notes"].append(f"{skipped['low_volume']} stocks left out: average volume under {cfg['min_avg_volume']:,} shares a day")
             if skipped.get("no_volume"):
                 res["notes"].append(f"{skipped['no_volume']} stocks left out: not enough volume history to check")
+            if skipped.get("chasing"):
+                res["notes"].append(f"{skipped['chasing']} stocks left out: already ran too far (RSI, 20-day rise or today's rise past your limits)")
             if skipped.get("sector_full"):
                 res["notes"].append(f"{skipped['sector_full']} stocks left out: their sector already has {cfg['max_per_sector']} of your stocks")
             if not cands:
@@ -295,7 +320,10 @@ def _scan(pid, force=False, log=True):
                 else:
                     sc = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, comp["volatility"], comp["change_pct"])
                     row.update(score=sc, rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
-                    if sc < cfg["min_score"]:
+                    chase = chase_reason(cfg, sig.get("rsi"), mom, comp["change_pct"])      # the fresh verdict may carry a newer RSI than the saved one
+                    if chase:
+                        row["result"] = "not chasing: " + chase
+                    elif sc < cfg["min_score"]:
                         row["result"] = f"score {sc} below minimum {cfg['min_score']:g}"
                     else:
                         ok, why_agent, ar = True, "", None
@@ -335,6 +363,10 @@ def _scan(pid, force=False, log=True):
                     shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
                     if shares < 1:
                         res["notes"].append(f"{sym}: share price is above the amount available for it (PKR {spend:,.0f})")
+                        continue
+                    floor = cfg.get("min_position") or 0
+                    if floor and shares * comp["price_p"] / 100.0 < floor:
+                        res["notes"].append(f"{sym}: only PKR {shares * comp['price_p'] / 100.0:,.0f} is available for it, under the smallest purchase of PKR {floor:,.0f}; skipped")
                         continue
                     why = (f"AUTO-BUY score {sc:g}: MAs {sig.get('ma_buy')}b/{sig.get('ma_sell')}s, RSI {sig.get('rsi')}, "
                            f"20d {'-' if mom is None else f'{mom:+.1f}%'}, vol {comp['volatility'] and round(comp['volatility'], 1)}%")
