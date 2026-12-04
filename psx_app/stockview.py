@@ -291,6 +291,15 @@ def assess(f):
 
 
 # ---------------- the page ----------------
+def _nccpl(symbol):
+    """What the clearing house says about the stock (VaR, haircut, % settled in investor accounts, % of free float financed). Display only."""
+    try:
+        from . import nccpl
+        return nccpl.signals_for([symbol]).get(symbol) or None
+    except Exception:
+        return None
+
+
 def view(symbol, refresh=False):
     symbol = safe_symbol(symbol)
     co = db.row("SELECT * FROM companies WHERE symbol=?", (symbol,))
@@ -335,6 +344,7 @@ def view(symbol, refresh=False):
                         "annual": (fund or {}).get("financials_annual"), "quarterly": (fund or {}).get("financials_quarterly"),
                         "ratios": (fund or {}).get("ratios"), "payouts": (fund or {}).get("payouts") or [],
                         "check": assess(fund) if fund else None},
+        "nccpl": _nccpl(symbol),
         "links": {"psx": urls.build("psx_company", symbol=symbol)},
         "asof": iso(),
     }

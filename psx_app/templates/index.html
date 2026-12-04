@@ -24,9 +24,17 @@ button.sm{padding:3px 8px;font-size:12px}button:disabled{opacity:.5;cursor:defau
 .card .l{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.card .v{font-size:22px;font-weight:650;margin-top:4px}
 .card .s{font-size:12px;color:var(--mut);margin-top:2px}.pos{color:var(--green)}.neg{color:var(--red)}
 .sub{color:var(--mut);font-size:12.5px;margin:2px 2px 14px}
-nav{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;flex-wrap:wrap}
+nav{display:flex;gap:4px;flex-wrap:wrap}
 nav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:10px 14px;color:var(--mut)}
 nav button.on{color:var(--blue);border-color:var(--blue);font-weight:600}
+nav#groups{border-bottom:1px solid var(--line);gap:2px}
+nav#groups button{font-size:15px;font-weight:600;padding:10px 18px;color:#344054}
+nav#groups button.on{color:var(--blue);border-color:var(--blue)}
+nav#tabs{display:none;gap:6px;margin:10px 0 14px}nav#tabs.show{display:flex}
+nav#tabs .grp{display:none;gap:6px;flex-wrap:wrap}nav#tabs .grp.on{display:flex}
+nav#tabs button{border:1px solid var(--line);border-radius:99px;padding:6px 15px;font-size:13px;color:#475467;background:#fff}
+nav#tabs button.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.gnote{color:var(--mut);font-size:12.5px;margin:-6px 0 12px}
 .tab{display:none}.tab.on{display:block}
 table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 th,td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -202,9 +210,14 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
   </div>
   <div class="rtbox" id="rtBox" style="display:none"></div>
   <div class="sub" id="scoreSub"></div>
-  <nav id="tabs">
-    <button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button><button data-t="prof">Profiles &amp; Mock Purchasing</button>
-    <button data-t="port">Portfolio Monitor &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="perf">Performance Chart</button><button data-t="lab">Score Lab</button><button data-t="auto">Autopilot Settings</button><button data-t="mob">Mobile API</button><button data-t="url">URL Manager</button>
+  <nav id="groups">
+    <button data-g="trade" class="on">Trade</button><button data-g="money">My Money</button><button data-g="research">Research</button><button data-g="settings">Settings</button>
+  </nav>
+  <nav id="tabs" class="show">
+    <div class="grp on" data-g="trade"><button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button></div>
+    <div class="grp" data-g="money"><button data-t="prof">Profiles &amp; Buying</button><button data-t="port">Portfolio &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="perf">Performance Chart</button></div>
+    <div class="grp" data-g="research"><button data-t="lab">Score Lab</button><button data-t="mkt">Market Data (NCCPL)</button></div>
+    <div class="grp" data-g="settings"><button data-t="auto">Autopilot Settings</button><button data-t="url">Data Sources</button><button data-t="mob">Mobile API</button></div>
   </nav>
 
   <section class="tab on" id="t-opp">
@@ -563,8 +576,27 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
     <div id="mbEps"></div>
   </section>
 
+  <section class="tab" id="t-mkt">
+    <div class="stabs" id="mktTabs"><button data-s="over" class="on">Overview</button><button data-s="set">Download &amp; settings</button></div>
+    <div class="spane on" id="m-over">
+      <div class="gnote" id="ncHead">Clearing-house data from NCCPL, saved once a trading day. It is shown for information and for the Score Lab; nothing buys or sells because of it.</div>
+      <div id="ncOut"></div>
+    </div>
+    <div class="spane" id="m-set"><div class="panel"><h3>NCCPL market data: download</h3>
+      <div class="small mut">Reads the <a href="https://www.nccpl.com.pk/market-information" target="_blank" rel="noopener">NCCPL Market Information</a> page (one page holds every table) and saves, for the day it shows: the VaR margin and haircut of each stock, what foreign (FIPI) and local (LIPI) investors bought and sold, the margin-financing (MFS) position of each stock, and how much of each stock's trading settled in investors' own accounts. Futures, bonds and government debt are left out of the stock tables.
+        Downloaded with <a href="https://github.com/D4Vinci/Scrapling" target="_blank" rel="noopener">Scrapling</a> by default (<code>pip install "scrapling[fetchers]"</code>, Python 3.10+). If the tables stay empty, switch to Browser mode (run <code>scrapling install</code> once). It waits 2 to 4 seconds between requests and pauses 30 minutes if NCCPL says no. The raw page is kept in <code>data/nccpl_raw</code>.</div>
+      <div class="form"><label class="f" style="min-width:200px">Engine<select id="ncEngine"><option value="scrapling">Scrapling</option><option value="builtin">Built-in</option></select></label>
+        <label class="f" style="min-width:200px">Scrapling mode<select id="ncMode"><option value="http">HTTP (fast, light)</option><option value="browser">Browser (for pages filled in by JavaScript)</option></select></label>
+        <label class="chk" title="On weekdays from 17:30 the app opens the page; if it still shows the old day it asks again every 30 minutes until 23:00, and saves once when a new day appears."><input type="checkbox" id="ncDaily"> Save once a day after the market closes</label>
+        <button id="ncSave">Save choice</button><button class="pri" id="ncFetch">Fetch now</button></div>
+      <div class="small mut" id="ncState" style="margin:6px 0"></div>
+      <div class="small" id="ncMsg"></div>
+      <div class="small mut" id="ncDay" style="margin-top:6px"></div></div></div>
+  </section>
+
   <section class="tab" id="t-url">
-    <div class="panel"><h3>Investing.com engine</h3>
+    <div class="stabs" id="urlTabs"><button data-s="engine" class="on">Download engine</button><button data-s="urls">Source addresses</button><button data-s="map">Investing.com pages per stock</button></div>
+    <div class="spane on" id="u-engine"><div class="panel"><h3>Investing.com engine</h3>
       <div class="small mut">How the app downloads Investing.com pages. <b>Built-in</b> is the default and needs nothing. <b>Scrapling</b> is an optional second engine
         (<a href="https://github.com/D4Vinci/Scrapling" target="_blank" rel="noopener">Scrapling</a>, needs Python 3.10+ and <code>pip install "scrapling[fetchers]"</code>). Its <i>Browser</i> mode opens a hidden browser so pages that need JavaScript work (run <code>scrapling install</code> once).
         Both engines wait 3 to 6 seconds between pages and pause for an hour if Investing.com says no. Neither tries to get past a challenge page. Investing.com's terms restrict automated access, so use it lightly.</div>
@@ -575,11 +607,13 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
       <div class="form"><label class="f" style="min-width:320px">Update signals for (blank = stocks you hold or watch)<input type="text" id="ieSyms" placeholder="OGDC, HBL, ..." spellcheck="false"></label>
         <button class="pri" id="ieUpdate" title="Reads the technical page of each stock with the saved engine and stores the verdict">Update Investing.com signals now</button></div>
       <div class="small" id="ieMsg" style="margin-top:6px"></div></div>
-    <div class="panel"><h3>Data source URLs</h3>
+    </div>
+    <div class="spane" id="u-urls"><div class="panel"><h3>Data source URLs</h3>
       <div class="small mut">Every address the app reads. If one stops working (the site changed), edit it here and press Test. Placeholders such as <code>{code}</code>, <code>{slug}</code>, <code>{date}</code>, <code>{symbol}</code> must stay in the URL. Only dps.psx.com.pk and investing.com (https) are accepted.</div>
       <div class="row"><button class="pri" id="btnTestAll">Test all</button><span class="small mut" id="testAllMsg"></span></div>
       <div class="wrap" style="margin:0"><table id="urlTable"></table></div></div>
-    <div class="panel"><h3>Investing.com page for each stock</h3>
+    </div>
+    <div class="spane" id="u-map"><div class="panel"><h3>Investing.com page for each stock</h3>
       <div class="small mut">PSX symbols are matched to Investing.com pages automatically (name + price) and confirmed against the ticker on the page. Anything missing or wrong can be pasted here, e.g. <code>https://www.investing.com/equities/oil---gas-dev-technical</code>.</div>
       <div class="row"><input type="text" id="mapQ" placeholder="Search symbol / name"><select id="mapF"><option value="all">All companies</option><option value="attention">Held / watched and not verified</option><option value="missing">Missing</option><option value="unverified">Unverified</option><option value="manual">Set manually</option></select>
         <button id="btnAutofill">Auto-match all index companies</button>
@@ -588,6 +622,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
         <span class="small mut" id="mapMsg"></span></div>
       <div class="small mut" style="margin:4px 0 8px">The catalog remembers which Investing.com page belongs to each PSX symbol, because the codes differ (for example DINT on PSX is DNTX on Investing.com). Pages you set by hand, and pages the app confirmed by company name, are saved and reused.</div>
       <div class="wrap" style="margin:0"><table id="mapTable"></table></div></div>
+    </div>
   </section>
   <footer>Simulated trading with virtual money. Verdicts are technical indicators, not investment advice. Investing.com data may be delayed.</footer>
 </main>
@@ -630,10 +665,19 @@ const shTag=s=>s==='Islamic'?'<span class="tag isl">Islamic</span>':s==='Convent
 const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,d)}</span>`;
 
 // ---------- tabs ----------
-$('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;
-  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));
+function showGroup(g){document.querySelectorAll('#groups button').forEach(b=>b.classList.toggle('on',b.dataset.g===g));
+  document.querySelectorAll('#tabs .grp').forEach(x=>x.classList.toggle('on',x.dataset.g===g))}
+function openTab(t){const btn=document.querySelector('#tabs [data-t='+t+']');if(!btn)return;
+  showGroup(btn.closest('.grp').dataset.g);
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===btn));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='lab')loadLab();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()};
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='lab')loadLab();if(t==='mkt')loadNc();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()}
+$('tabs').onclick=e=>{const t=e.target.dataset.t;if(t)openTab(t)};
+// the top menu: pressing a group opens the page you last used in it (or its first page)
+const LAST_TAB={};
+document.querySelectorAll('#tabs [data-t]').forEach(b=>b.addEventListener('click',()=>{LAST_TAB[b.closest('.grp').dataset.g]=b.dataset.t}));
+$('groups').onclick=e=>{const g=e.target.dataset.g;if(!g)return;
+  const grp=document.querySelector('#tabs .grp[data-g='+g+']');openTab(LAST_TAB[g]||grp.querySelector('[data-t]').dataset.t)};
 
 // ---------- profiles / scorecard ----------
 async function loadProfiles(){
@@ -645,7 +689,7 @@ async function loadProfiles(){
 }
 $('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true);if($('t-perf').classList.contains('on'))loadPerf();if($('t-stk').classList.contains('on'))loadStockLists()};
 async function loadScore(){
-  if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Mock Purchasing</a> and create one (name + starting cash) to see these figures.';return}
+  if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Buying</a> and create one (name + starting cash) to see these figures.';return}
   const [pf0,rt]=await Promise.all([api('/api/portfolio/'+S.pid),api('/api/realized/'+S.pid).catch(()=>null)]);const pf=S.pf=pf0,c=pf.scorecard;S.rt=rt;renderRealized();
   $('sInvested').textContent='PKR '+fmt(c.total_invested);$('sInvestedS').textContent=`Market value PKR ${fmt(c.market_value)}`;
   $('sCash').textContent='PKR '+fmt(c.available_cash);$('sCashS').textContent=`Started with PKR ${fmt(c.start_cash)}`;
@@ -1064,7 +1108,7 @@ function renderNow(n){
   $('tlRun').onclick=async()=>{if(!confirm('Run one autopilot cycle now for this profile?'))return;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle ran, no trades'),!!r.skipped);loadTimeline(true);loadProfiles()}};
   $('tlHand').onclick=()=>{document.querySelector('[data-t=auto]').click();setTimeout(()=>$('scBudget').focus(),100)}}
 async function loadTimeline(reset){
-  if(!S.pid){$('tlNow').innerHTML='<div class="mut">Create a profile first (Profiles &amp; Mock Purchasing).</div>';$('tlTree').innerHTML='';return}
+  if(!S.pid){$('tlNow').innerHTML='<div class="mut">Create a profile first (Profiles &amp; Buying).</div>';$('tlTree').innerHTML='';return}
   const before=reset?'':('&before='+encodeURIComponent(T.next||''));
   const r=await api(`/api/timeline/${S.pid}?filter=${T.f}${before}`);
   if(reset){T.nodes=r.nodes;if(r.now)renderNow(r.now)}else T.nodes=T.nodes.concat(r.nodes);
@@ -1124,6 +1168,7 @@ function stkDraw(r){
     <div class="kv" style="margin-top:8px"><span>Below its 52-week high</span><span>${pf.from_high_pct==null?'-':fmt(pf.from_high_pct,1)+'%'}</span><span>Worst fall from a peak (1 year)</span><span>${pf.drawdown_pct==null?'-':fmt(pf.drawdown_pct,1)+'%'}</span><span>Daily swing (volatility)</span><span>${pf.volatility_pct==null?'-':fmt(pf.volatility_pct,2)+'%'}</span>
     ${pf.psx_1y_pct==null?'':`<span>PSX 1-year change</span><span>${signedPct(pf.psx_1y_pct)}</span>`}${pf.psx_ytd_pct==null?'':`<span>PSX year to date</span><span>${signedPct(pf.psx_ytd_pct)}</span>`}</div>
     <div class="small mut" style="margin-top:6px">Returns are not adjusted for dividends.</div></div>`;
+  if(r.nccpl&&Object.keys(r.nccpl).length){const n=r.nccpl;h+=`<div class="panel"><h3>Clearing house (NCCPL) <span class="small mut">information only</span></h3><div class="kv">${n.haircut==null?'':`<span>VaR / haircut (${esc(n.var_date||'')})</span><span>${fmt(n.var_value,1)} / ${fmt(n.haircut,1)}${n.thin?' <span class="tag unv">thin</span>':''}</span>`}${n.settled_pct==null?'':`<span>Settled in investor accounts</span><span>${fmt(n.settled_pct,1)}%</span>`}${n.financed_pct==null?'':`<span>Free float financed (MFS)</span><span>${fmt(n.financed_pct,1)}%</span>`}</div><div class="small mut" style="margin-top:6px">A high settled share means real holders; a high financed share means a crowded stock that can fall fast. One day only: it gets more useful as days are saved.</div></div>`}
   h+=`<div class="panel"><h3>Technical</h3>${t.verdict?`<div><span class="tag ${/BUY/.test(t.verdict)?'isl':/SELL/.test(t.verdict)?'unv':'con'}" style="font-size:14px">${esc(t.verdict)}</span> <span class="small mut">${esc(t.source_label||(t.from_investing?'Investing.com':'PSX technical algorithm'))}${t.asof?', '+esc(String(t.asof).slice(0,16).replace('T',' ')):''}</span></div>
     <div class="kv" style="margin-top:8px"><span>RSI (14)</span><span>${fmt(t.rsi,1)}</span><span>MACD</span><span>${fmt(t.macd,2)}</span><span>Moving averages</span><span>${t.ma_buy==null?'-':t.ma_buy+' buy / '+t.ma_sell+' sell'}</span><span>Indicators</span><span>${t.ind_buy==null?'-':t.ind_buy+' buy / '+t.ind_sell+' sell'}</span>${own.adx!=null?`<span>ADX (14)</span><span>${fmt(own.adx,1)}</span>`:''}${own.atr_pct!=null?`<span>ATR % (daily)</span><span>${fmt(own.atr_pct,2)}%</span>`:''}${own.vol_ratio!=null?`<span>Volume vs 20d avg</span><span>${fmt(own.vol_ratio,2)}x</span>`:''}${own.algo_action?`<span>Trend + Momentum algo</span><span><b>${esc(own.algo_action)}</b> (${fmt(own.algo_score,1)}/100)</span>`:''}</div>`:'<div class="mut">No verdict yet. Press Refresh data.</div>'}
     ${t.note?`<div class="small neg" style="margin-top:6px">${esc(t.note)}</div>`:''}
@@ -1289,9 +1334,12 @@ $('btnAg').onclick=()=>agRun(false);$('agSym').onkeydown=e=>{if(e.key==='Enter')
 
 // ---------- settings sub-tabs ----------
 function autoSub(t){S.autoSub=t;document.querySelectorAll('#autoTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===t));
-  document.querySelectorAll('.spane').forEach(p=>p.classList.toggle('on',p.id==='s-'+t));
+  document.querySelectorAll('#t-auto .spane').forEach(p=>p.classList.toggle('on',p.id==='s-'+t));
   if(t==='agents')loadAgentWatch();if(t==='health')renderHealthPane()}
 $('autoTabs').onclick=e=>{const t=e.target.dataset.s;if(t)autoSub(t)};
+function urlSub(t){document.querySelectorAll('#urlTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===t));
+  document.querySelectorAll('#t-url .spane').forEach(p=>p.classList.toggle('on',p.id==='u-'+t))}
+$('urlTabs').onclick=e=>{const t=e.target.dataset.s;if(t)urlSub(t)};
 window.goTab=t=>{const [main,sub]=String(t).split(':');const b=document.querySelector('#tabs [data-t='+main+']');if(b)b.click();if(sub)autoSub(sub);window.scrollTo({top:0,behavior:'smooth'})};
 
 // ---------- agent watch (which of my stocks the agent looks after) ----------
@@ -1358,7 +1406,7 @@ window.alRetry=async()=>{const b=$('alRetry');if(b){b.disabled=true;b.textConten
   if(r){renderAlerts(r.alerts);toast('Tried again: '+(r.tried||[]).join('; '),r.alerts.length>0&&r.alerts.some(a=>a.level==='error'))}else loadAlerts()};
 
 // ---------- URL manager ----------
-window.goMap=s=>{document.querySelector('[data-t=url]').click();$('mapQ').value=s;$('mapF').value='all';loadMap()};
+window.goMap=s=>{document.querySelector('[data-t=url]').click();urlSub('map');$('mapQ').value=s;$('mapF').value='all';loadMap()};
 async function loadUrls(){
   const r=await api('/api/urls');let g='';
   $('urlTable').innerHTML='<tr><th class="l">Purpose</th><th class="l">URL</th><th>Status</th><th></th></tr>'+r.urls.map(u=>{
@@ -1383,19 +1431,68 @@ async function loadIe(){
   if(r.running){$('ieMsg').textContent=(r.progress&&r.progress.message)||'Working...';clearTimeout(ieTimer);ieTimer=setTimeout(loadIe,2500)}
   ['ieTest','ieUpdate'].forEach(i=>$(i).disabled=!!r.running);
 }
+let ncTimer=null;
+function mktSub(t){document.querySelectorAll('#mktTabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===t));
+  document.querySelectorAll('#t-mkt .spane').forEach(p=>p.classList.toggle('on',p.id==='m-'+t))}
+$('mktTabs').onclick=e=>{const t=e.target.dataset.s;if(t)mktSub(t)};
+const Mn=v=>v==null?'-':(Number(v)/1e6).toLocaleString('en-PK',{maximumFractionDigits:0});
+const Pc=v=>v==null?'-':Number(v).toFixed(1)+'%';
+async function loadNc(){
+  clearTimeout(ncTimer);
+  const r=await act(()=>api('/api/nccpl'));if(!r)return;
+  $('ncEngine').value=r.engine;$('ncMode').value=r.mode;$('ncDaily').checked=!!r.daily;
+  const sc=r.scrapling_http.ok?'Scrapling is installed.':('Scrapling: '+r.scrapling_http.reason);
+  const br=r.scrapling_http.ok&&!r.scrapling_browser.ok?(' Browser mode: '+r.scrapling_browser.reason):'';
+  $('ncState').textContent='Saved engine: '+(r.engine==='scrapling'?'Scrapling ('+r.mode+')':'Built-in')+'. '+sc+br+(r.blocked_until?' NCCPL requests are paused until '+r.blocked_until.slice(0,16).replace('T',' ')+' ('+r.block_reason+').':'');
+  const l=r.last;
+  if(r.running){$('ncMsg').textContent=(r.progress&&r.progress.message)||'Working...';ncTimer=setTimeout(loadNc,2500)}
+  else if(l)$('ncMsg').textContent=(l.ok?'Last fetch OK: ':'Last fetch: ')+l.message+' ('+String(l.at||'').slice(0,16).replace('T',' ')+')';
+  else $('ncMsg').textContent='Nothing fetched yet. Open "Download & settings" and press Fetch now.';
+  const d=r.daily_state||{};
+  $('ncDay').textContent=!r.daily?'Daily saving is off.':d.done?`Today's data is saved (${d.day}).`:d.gave_up?'No new data appeared today, so it stopped trying (a holiday, or NCCPL did not update before 23:00).':d.next_at?`Waiting for NCCPL to publish today's data: try ${d.tries}, next try about ${String(d.next_at).slice(11,16)}.`:'Daily saving is on: it starts at 17:30 on weekdays.';
+  $('ncFetch').disabled=!!r.running;
+  const s=r.summary||{};let h='';
+  if(!s.var_date&&!s.flow_date&&!s.mfs_date&&!s.settle_date){$('ncOut').innerHTML='<div class="panel small mut">No NCCPL data saved yet. Open <b>Download &amp; settings</b> and press <b>Fetch now</b>.</div>';return}
+  h+=`<div class="small mut" style="margin-bottom:8px">Saved days so far: VaR ${s.var_days}, investor flows ${s.flow_days}. One day is a snapshot; the value grows as days are added.</div><div class="grid2">`;
+  if(s.var_date)h+=`<div class="panel"><h3>Margin risk (VaR) on ${esc(s.var_date)}</h3><div class="small mut">${s.var_stocks} stocks. Thin stocks (top haircut and no 26-week average, so they hardly trade): ${s.thin}. Highest VaR:</div><div class="wrap"><table><tr><th class="l">Stock</th><th>VaR</th><th>Haircut</th><th>Price (half-hour avg)</th></tr>`+
+    s.var_top.map(x=>`<tr><td class="l"><b>${esc(x.symbol)}</b></td><td>${fmt(x.var_value,1)}</td><td>${fmt(x.haircut,1)}</td><td>${fmt(x.half_hour,2)}</td></tr>`).join('')+'</table></div></div>';
+  if(s.settle_date)h+=`<div class="panel"><h3>Settled in investor accounts on ${esc(s.settle_date)}</h3><div class="small mut">Share of each stock's traded value that settled in investors' own accounts (stocks trading over PKR 10 million). High means real holders; low means fast in-and-out trading.</div><div class="wrap"><table><tr><th class="l">Highest</th><th>Settled</th><th class="l">Lowest</th><th>Settled</th></tr>`+
+    s.settle_high.map((x,i)=>{const y=s.settle_low[i]||{};return `<tr><td class="l"><b>${esc(x.symbol)}</b></td><td>${Pc(x.pct_val)}</td><td class="l"><b>${esc(y.symbol||'')}</b></td><td>${Pc(y.pct_val)}</td></tr>`}).join('')+'</table></div></div>';
+  h+='</div>';
+  if(s.mfs_date)h+=`<div class="panel"><h3>Margin financing (MFS) on ${esc(s.mfs_date)}</h3><div class="small mut">${s.mfs_total.n} stocks have financed positions, PKR ${Mn(s.mfs_total.val)} million in all. A stock with a large share of its free float financed is crowded: a fall can force selling. Most financed:</div><div class="wrap"><table><tr><th class="l">Stock</th><th class="l">Name</th><th>Financed (PKR m)</th><th>Of free float</th></tr>`+
+    s.mfs_top.map(x=>`<tr><td class="l"><b>${esc(x.symbol)}</b></td><td class="l">${esc(x.name||'')}</td><td>${Mn(x.net_val)}</td><td>${Pc(x.pct_financed)}</td></tr>`).join('')+'</table></div></div>';
+  const f=s.flows;
+  if(s.flow_date&&f){
+    const side=(rows,title)=>`<div class="panel"><h3>${title} on ${esc(s.flow_date)} (equity, PKR million)</h3><div class="wrap"><table><tr><th class="l">Investor</th><th>Bought</th><th>Sold</th><th>Net</th></tr>`+
+      (rows||[]).filter(x=>x.segment==='EQUITY'||x.client==='ALL').map(x=>`<tr><td class="l">${x.client==='ALL'?'<b>All</b>':esc(x.client)}${x.client==='ALL'?' ('+esc(x.segment.toLowerCase())+')':''}</td><td>${Mn(x.buy)}</td><td>${Mn(x.sell)}</td><td>${x.net==null?'-':pl(x.net/1e6,0)}</td></tr>`).join('')+'</table></div></div>';
+    h+='<div class="grid2">'+side(f.fipi,'Foreign investors (FIPI)')+side(f.lipi,'Local investors (LIPI)')+'</div>';
+    if((f.sectors||[]).length)h+=`<div class="panel"><h3>Largest sector moves, net PKR million</h3><div class="small mut">Cash-market stocks only. A positive number means the group bought more than it sold.</div><div class="wrap"><table><tr><th class="l">Sector</th><th>Foreign net</th><th>Local net</th></tr>`+
+      f.sectors.map(x=>`<tr><td class="l">${esc(x.sector)}</td><td>${pl(x.fipi/1e6,0)}</td><td>${pl(x.lipi/1e6,0)}</td></tr>`).join('')+'</table></div></div>';
+  }
+  $('ncOut').innerHTML=h;
+}
+$('ncSave').onclick=async()=>{const r=await act(()=>api('/api/nccpl/set',{engine:$('ncEngine').value,mode:$('ncMode').value,daily:$('ncDaily').checked}),'NCCPL choice saved');if(r)loadNc()};
+$('ncFetch').onclick=async()=>{const r=await act(()=>api('/api/nccpl/fetch',{}),'Fetch started');if(r){$('ncFetch').disabled=true;ncTimer=setTimeout(loadNc,1500)}};
 $('ieSave').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/set',{engine:$('ieEngine').value,mode:$('ieMode').value}),'Investing.com engine saved');if(r)loadIe()};
 $('ieTest').onclick=async()=>{$('ieTest').disabled=true;$('ieMsg').textContent='Testing (this takes a few seconds)...';const r=await act(()=>api('/api/investing-engine/test',{engine:$('ieEngine').value,mode:$('ieMode').value}));$('ieTest').disabled=false;if(r)$('ieMsg').textContent=r.message;loadIe()};
 $('ieUpdate').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/update',{symbols:$('ieSyms').value}),'Update started');if(r)loadIe()};
 let labTimer=null,labRep=null,labAuto=false;
 const labNum=(x,d=1,suf='')=>x==null?'-':fmt(x,d)+suf;
 function labStatusTag(st){return `<span class="tag ${st==='fits'?'isl':st==='no fit'?'con':'unv'}">${esc(st)}</span>`}
+let labNc={};
+function ncCell(sym){const x=labNc[sym];if(!x)return '<td class="mut small">-</td>';const bits=[];
+  if(x.thin)bits.push('<span class="tag unv" title="No 26-week average and the top haircut: very thinly traded">thin</span>');
+  if(x.haircut!=null)bits.push('VaR '+fmt(x.var_value,1)+' / cut '+fmt(x.haircut,0));
+  if(x.settled_pct!=null)bits.push('settled '+fmt(x.settled_pct,0)+'%');
+  if(x.financed_pct!=null)bits.push('financed '+fmt(x.financed_pct,1)+'%');
+  return '<td class="l small" style="white-space:normal;min-width:150px">'+bits.join('<br>')+'</td>'}
 async function loadLab(brief){
   clearTimeout(labTimer);labTimer=null;
   const r=await act(()=>api('/api/dayscore'+(brief===true?'?brief=1':'')));if(!r)return;
   $('labRun').disabled=!!r.running;
   if(r.running){const p=r.progress||{};$('labMsg').textContent=(p.message||'Testing the stocks...');labTimer=setTimeout(()=>loadLab(true),2000);return}
   if(brief===true)return loadLab(false);                       // the run just finished: fetch the full report (the short poll has none)
-  if(r.report){labRep=r.report;renderLab(r.report)}
+  if(r.report){labRep=r.report;labNc=r.nccpl||{};renderLab(r.report)}
   if(r.error&&(!r.report||r.error.at>r.report.generated)){$('labMsg').textContent='The last run failed: '+r.error.message+' (press Run again)';return}
   const stale=!r.report||(Date.now()-Date.parse(r.report.generated)>12*3600e3)||!r.report.rows.length||!('own' in r.report.rows[0]);
   if(stale&&!labAuto){labAuto=true;labStart(true)}             // nothing yet, or older than half a day: test every high-risk stock now
@@ -1443,8 +1540,8 @@ function drawLabTable(){
   else rows=rows.slice().sort((a,b)=>a.symbol<b.symbol?-1:1);
   const m=x=>x&&x.n?`${x.n} / ${labNum(x.win_rate,0,'%')} / ${pl(x.avg_net,2)}%`:'0';
   $('labCount').textContent=rows.length+' of '+labRep.rows.length+' stocks shown';
-  $('labTable').innerHTML='<tr><th>#</th><th class="l">Stock</th><th>Risk</th><th class="l">Investing.com</th><th class="l">Own</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l">Why</th></tr>'+
-    (rows.map((r,i)=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td>${i+1}</td><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labVTag(r.inv&&r.inv.verdict,r.inv&&labAgeOld(r.inv.ts))}</td><td class="l">${labVTag(r.own)}</td><td class="l">${labStatusTag(r.status)}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td><td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="10">Nothing in this group</td></tr>');
+  $('labTable').innerHTML='<tr><th>#</th><th class="l">Stock</th><th>Risk</th><th class="l">Investing.com</th><th class="l">Own</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l" title="From NCCPL. Shown for information only; nothing buys or sells from it.">NCCPL</th><th class="l">Why</th></tr>'+
+    (rows.map((r,i)=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td>${i+1}</td><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labVTag(r.inv&&r.inv.verdict,r.inv&&labAgeOld(r.inv.ts))}</td><td class="l">${labVTag(r.own)}</td><td class="l">${labStatusTag(r.status)}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td>${ncCell(r.symbol)}<td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="11">Nothing in this group</td></tr>');
 }
 window.showLabStock=async sym=>{
   const r=await act(()=>api('/api/dayscore/stock/'+sym+'?min_score='+(labRep?labRep.params.min_score:60)));if(!r)return;

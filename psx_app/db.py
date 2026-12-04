@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS signals(
   symbol TEXT NOT NULL, source TEXT NOT NULL, ts TEXT NOT NULL, verdict TEXT,
   rsi REAL, macd REAL, ma_buy INTEGER, ma_sell INTEGER, ind_buy INTEGER, ind_sell INTEGER,
   reliable INTEGER DEFAULT 1, PRIMARY KEY(symbol, source));
+CREATE TABLE IF NOT EXISTS nccpl_var(
+  date TEXT NOT NULL, symbol TEXT NOT NULL, var_value REAL, haircut REAL, avg26 REAL, acc_qty REAL, half_hour REAL, free_float REAL,
+  PRIMARY KEY(date, symbol));
+CREATE TABLE IF NOT EXISTS nccpl_flows(
+  date TEXT NOT NULL, kind TEXT NOT NULL, client TEXT NOT NULL, sec_code TEXT NOT NULL DEFAULT '', sector TEXT DEFAULT '', market TEXT NOT NULL DEFAULT '',
+  buy_vol REAL, buy_val REAL, sell_vol REAL, sell_val REAL, net_vol REAL, net_val REAL, usd REAL, date_guess INTEGER DEFAULT 0,
+  PRIMARY KEY(date, kind, client, sec_code, market));
 CREATE TABLE IF NOT EXISTS symbol_map(
   symbol TEXT PRIMARY KEY, slug TEXT NOT NULL, verified INTEGER DEFAULT 0, manual INTEGER DEFAULT 0, updated TEXT);
 CREATE TABLE IF NOT EXISTS events(

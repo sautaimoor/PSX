@@ -102,6 +102,36 @@ Tab "Score Lab" (or `python psx_cli.py score-lab run|stock`). **Nothing trades f
 - The report shows whether higher scores gave better results, how that compares with entering on any day, and how many stocks that fitted the tuning part also passed the unseen part.
 - Limits: signals are recomputed from stored daily bars (Investing.com's past verdicts were never saved); some days lack open/high/low and are judged on closes (marked ~); about three years per stock is thin; news is not tested. Demo data has no edge, so run it on the real data on the production machine.
 
+## Menu layout
+
+The top menu has four groups; pressing one opens the page you last used in it, and its pages show as small buttons underneath.
+
+| Group | Pages |
+|---|---|
+| **Trade** | Opportunities, Stock Detail |
+| **My Money** | Profiles & Buying, Portfolio & Trade History, Timeline, Ledger, Performance Chart |
+| **Research** | Score Lab, Market Data (NCCPL) |
+| **Settings** | Autopilot Settings (with its own sub-tabs), Data Sources, Mobile API |
+
+Data Sources (the old "URL Manager") is split into three small pages: Download engine, Source addresses, and Investing.com pages per stock.
+
+## NCCPL market data (Research > Market Data)
+
+Reads the one page [NCCPL Market Information](https://www.nccpl.com.pk/market-information), which holds every table, and saves what the app can use, **once per trading day, under the date the page shows** (never the computer's date):
+
+- **VaR margin and haircut per stock** (futures such as `KEL-DEC` and index futures are left out). A stock with the top haircut (60) and no 26-week average is flagged **thin**: it hardly trades.
+- **Foreign (FIPI) and local (LIPI) investor flows** by client type, by sector, and the summary. A blank client cell under a TOTAL row is that client's subtotal; GRAND-TOTAL is stored as client `ALL`. The debt sector, bonds (BNB) and futures (FUT) are kept apart from cash-market stock flows.
+- **Margin financing (MFS) open position** per stock: the money financed and the share of the free float it makes up (a crowded stock can fall fast).
+- **Settlement in investors' own accounts (UIN)**: the share of each stock's traded value that settled there (high means real holders, low means fast in-and-out trading). Government debt rows are left out.
+
+The Market Data page shows the day's tables. The same figures appear in the **Score Lab** (an "NCCPL" column) and on **Stock Detail** ("Clearing house (NCCPL)"). **They are for information only: nothing buys or sells because of them yet.** One day is a snapshot; the figures become useful as days are saved.
+
+- **Downloaded with Scrapling by default** (`pip install "scrapling[fetchers]"`, Python 3.10+; see requirements-scrapling.txt). Browser mode opens a hidden browser (run `scrapling install` once) and is for the case where the tables are filled in by JavaScript. "Built-in" is the other choice. Both wait 2 to 4 seconds between requests, only ever contact nccpl.com.pk over https, and pause 30 minutes if NCCPL says no (HTTP 403/429/503 or a challenge page). Neither tries to get past a challenge.
+- Each table is found by its id on the page (for example `tab-var-margins-4`, `fipi-normal`, `mfs-open-position`, `sett-info-uin-wise`). The raw HTML of every fetch is kept in `data/nccpl_raw` (the newest as `market.html`, plus three dated copies); if a table is not read, send that file and the reader can be tuned.
+- Use it: Research > Market Data > Download & settings > **Fetch now**, or `python psx_cli.py nccpl fetch` (also `status`, and `parse --file data/nccpl_raw/market.html`). The live check ("Live test" script) has an "NCCPL VaR margins" line.
+- **Save once a day** (tick the box). NCCPL publishes after the close at an hour that is not fixed, so the app does not wait for one hour: on weekdays from 17:30 it opens the page; if the page still shows the previous day it asks again 30 minutes later, until 23:00; the first time a new day appears it saves it and stops for the day. On a holiday no new day appears, it gives up at 23:00 and writes one line to the Timeline. Leave it off until a manual fetch has read the tables correctly.
+- Limits: only the day NCCPL shows by default is read (the last trading day); older days are not back-filled. Flow figures are market and sector totals, not per stock. Check NCCPL's terms before relying on automated downloads.
+
 ## Investing.com engine (built-in or Scrapling)
 By default the app downloads Investing.com pages with its built-in engine (curl_cffi). The URL Manager tab has an
 **Investing.com engine** panel where you can switch to [Scrapling](https://github.com/D4Vinci/Scrapling) instead.
@@ -113,7 +143,7 @@ the technical page of the stocks you hold or watch (or the symbols you type) and
 Command line: `python psx_cli.py investing-engine status|test|update [--engine scrapling --mode http] [--symbols OGDC,HBL]`.
 
 ## URL Manager (if a link stops working)
-Open the dashboard tab **URL Manager**. It lists every address the app reads (PSX index pages, screener, daily price
+Open **Settings > Data Sources** (the old URL Manager). It lists every address the app reads (PSX index pages, screener, daily price
 file, company page; Investing.com technical/news/components/index pages). Edit a URL, press **Save**, then **Test**
 (runs the app's real parser and says what it found). **Reset** returns to the default. Only https addresses on
 dps.psx.com.pk and investing.com are accepted, and placeholders such as `{code}`, `{slug}`, `{date}`, `{symbol}` must stay.

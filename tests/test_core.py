@@ -2052,6 +2052,514 @@ class TestLossCooldown(Base):
         self.assertIn('id="sLossCool"', html)
 
 
+def _nc_table(head, rows, tid=None, thead_rows=None):
+    """One NCCPL-style <table>: a header (one or more rows) and body rows of plain text cells."""
+    hs = thead_rows or [head]
+    th = "".join("<tr>" + "".join(f"<th>{h}</th>" for h in hr) + "</tr>" for hr in hs)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    idattr = ' id="%s"' % tid if tid else ""
+    return f"<table{idattr}><thead>{th}</thead><tbody>{body}</tbody></table>"
+
+
+def _nc_pane(pid, inner, date=None, box="dateFilter"):
+    inp = f'<input type="date" id="{box}" value="{date}">' if date else ""
+    return f'<div class="tab-pane" id="{pid}">{inp}{inner}</div>'
+
+
+NC_VAR_HEAD = ["Date", "Symbol", "Var Value", "Hair Cut", "26Week Avg", "Acc Qty%", "Half Hour Avg Rate", "Free Float"]
+NC_VAR_ROWS = [["03-DEC-26", "BFAGRO", "14.0", "17.5", "34.1677", "0.0", "27.98", "77497596"],
+               ["03-DEC-26", "bipl", "11.5", "22.5", "26.7916", "1.0", "24.4", "166,305,495"],
+               ["03-DEC-26", "SGABL", "60.0", "60.0", "0.0", "0.0", "126.0", "-"],
+               ["03-DEC-26", "KEL-DEC", "1.0", "10.0", "5.0", "0.0", "5.0", "1"],
+               ["03-DEC-26", "KSE30-FEB", "9.0", "12.0", "5.0", "0.0", "50000", "1"],
+               ["not a date", "BAD", "1", "1", "1", "1", "1", "1"],
+               ["03-DEC-26", "", "1", "1", "1", "1", "1", "1"]]
+NC_FLOW_HEAD = ["CLIENT TYPE", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
+NC_FIPI_ROWS = [["FOREIGN CORPORATES", "NDM", "383,000", "134,501,000", "(560,000)", "(194,320,000)", "(177,000)", "(59,819,000)", "(216,735)"],
+                ["", "REG", "1,894,345", "394,307,367", "(2,064,877)", "(323,486,562)", "(170,532)", "70,820,805", "256,597"],
+                ["", "TOTAL", "2,277,345", "528,808,367", "(2,624,877)", "(517,806,562)", "(347,532)", "11,001,805", "39,861"],
+                ["OVERSEAS PAKISTANI", "REG", "25,911,828", "1,404,888,532", "(22,410,512)", "(940,046,084)", "3,501,316", "464,842,447", "1,684,211"],
+                ["", "TOTAL", "34,217,828", "1,759,386,122", "(27,322,512)", "(1,337,911,134)", "6,895,316", "421,474,987", "1,527,083"],
+                ["", "GRAND-TOTAL", "36,595,173", "2,288,775,489", "(29,957,389)", "(1,856,013,697)", "6,637,784", "432,761,792", "1,567,977"]]
+NC_LIPI_ROWS = [["INDIVIDUALS", "BNB", "2,014", "10,438,094", "(1)", "(4,922)", "2,013", "10,433,171", "37,801"],
+                ["INDIVIDUALS", "REG", "4,367,247", "437,927,308", "(2,299,670)", "(245,733,577)", "2,067,577", "192,193,730", "696,354"],
+                ["", "TOTAL", "4,367,247", "437,927,308", "(3,439,255)", "(643,375,302)", "927,992", "(205,447,994)", "(744,376)"],
+                ["", "GRAND-TOTAL", "482,810,807", "39,279,042,248", "(489,448,591)", "(39,711,804,040)", "(6,637,784)", "(432,761,792)", "(1,567,978)"]]
+NC_SECTOR_HEAD = ["CLIENT TYPE", "SEC CODE", "SECTOR NAME", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
+NC_FSEC_ROWS = [["FOREIGN CORPORATES", "S0026", "Commercial Banks", "REG", "383,000", "134,501,000", "(560,000)", "(194,320,000)", "(177,000)", "(59,819,000)", "(216,735)"],
+                ["FOREIGN CORPORATES", "S0019", "Oil and Gas Exploration Companies", "REG", "0", "0", "(310,474)", "(95,085,095)", "(310,474)", "(95,085,095)", "(344,511)"],
+                ["FOREIGN CORPORATES", "S0036", "Debt Market", "REG", "1", "100", "0", "0", "1", "100", "0"],
+                ["", "---", "---", "TOTAL", "1", "1", "(1)", "(1)", "0", "0", "0"]]
+NC_LSEC_ROWS = [["INDIVIDUALS", "S0026", "Commercial Banks", "REG", "10", "100,000,000", "(5)", "(40,000,000)", "5", "60,000,000", "200,000"]]
+NC_SUM_HEAD = ["CLIENT TYPE", "segment", "GROSS BUY - PKR", "GROSS SELL - PKR", "NET BUY / (SELL) - PKR", "NET BUY / (SELL) - USD"]
+NC_FSUM_ROWS = [["FOREIGN CORPORATES", "EQUITY", "528,808,367", "(517,806,562)", "11,001,805", "39,861"],
+                ["", "Total", "2,288,775,489", "(1,856,013,696)", "432,761,792", "1,567,976"],
+                ["", "GRAND TOTAL", "2,288,775,489", "(1,856,013,696)", "432,761,792", "1,567,976"]]
+NC_LSUM_ROWS = [["BANKS / DFI", "EQUITY", "1,002,545,187", "(1,978,124,270)", "(975,579,083)", "(3,534,706)"]]
+NC_MFS_HEAD1 = ["Symbol", "Name", "Open Position Before Release", "Current Day Release", "Current Day Take-up", "Markup Weighted Average", "Net Open Position", "Free Float", "% Of Free Float Financed"]
+NC_MFS_HEAD2 = ["", "", "Volume", "Value", "Volume", "Value", "Volume", "Value", "", "Volume", "Value", "%", "", ""]
+NC_MFS_ROWS = [["APL", "ATTOCK PETROLEUM LIMITED", "6,550.00", "3,185,880.96", "-", "-", "-", "-", "-", "6,550.00", "3,185,880.96", "0.02", "31,104,000.00", "0.02"],
+               ["ZUMA", "ZUMA LIMITED", "9,000,000.00", "150,000,000.00", "-", "-", "-", "-", "18.5", "9,000,000.00", "150,000,000.00", "28.20", "31,914,893.00", "28.20"],
+               ["P01GHS020927", "GOVT", "1.00", "1.00", "-", "-", "-", "-", "-", "1.00", "1.00", "0", "0", "0"]]
+NC_SET_HEAD = ["Symbol", "Name", "Trade Volume", "Trade Value", "UIN Settlement Volume", "UIN Settlement Value", "UIN Percentage Volume", "UIN Percentage Value"]
+NC_SET_ROWS = [["POL", "PAKISTAN OILFIELDS LIMITED", "100,000.00", "50,000,000.00", "96,000.00", "48,000,000.00", "96.00", "96.00"],
+               ["MEHT", "MEHMOOD TEXTILE", "900,000.00", "90,000,000.00", "23,000.00", "2,300,000.00", "2.55", "2.57"],
+               ["TINY", "TINY LIMITED", "100.00", "5,000.00", "100.00", "5,000.00", "100.00", "100.00"],
+               ["P01GHS020927", "GOVT", "1.00", "1.00", "1.00", "1.00", "100", "100"]]
+
+
+def nc_page(date="2026-12-03", var_date="03-DEC-26", lipi_sector_date=None, with_var=True, drop=()):
+    """The whole market-information page the way NCCPL serves it: every table is in the HTML, each in its own pane with its own date box."""
+    panes = []
+    rows = [[var_date] + r[1:] for r in NC_VAR_ROWS if r[0] == "03-DEC-26"] + [r for r in NC_VAR_ROWS if r[0] != "03-DEC-26"]
+    if with_var:
+        panes.append(_nc_pane("tab-var-margins-4", _nc_table(NC_VAR_HEAD, rows, "varTable"), date))
+    parts = {
+        "fipi-normal": _nc_pane("fipi-normal", _nc_table(NC_FLOW_HEAD, NC_FIPI_ROWS, "fipiNormalDataTable"), date, "fipiNormalDateFilter"),
+        "fipi-sector-wise": _nc_pane("fipi-sector-wise", _nc_table(NC_SECTOR_HEAD, NC_FSEC_ROWS, "fipiSectorDataTable"), date, "fipiSectorToDateFilter"),
+        "lipi-normal": _nc_pane("lipi-normal", _nc_table(NC_FLOW_HEAD, NC_LIPI_ROWS, "lipiNormalDataTable"), date, "lipiNormalDateFilter"),
+        "lipi-sector-wise": _nc_pane("lipi-sector-wise", _nc_table(NC_SECTOR_HEAD, NC_LSEC_ROWS, "lipiSectorDataTable"), lipi_sector_date or date, "lipiSectorToDateFilter"),
+        "fipi-summary": _nc_pane("fipi-summary", _nc_table(NC_SUM_HEAD, NC_FSUM_ROWS, "fipiTable"), date, "fipiDate"),
+        "lipi-summary": _nc_pane("lipi-summary", _nc_table(NC_SUM_HEAD, NC_LSUM_ROWS, "lipiDataTable"), date, "lipiDate"),
+        "mfs-open-position": _nc_pane("mfs-open-position", _nc_table(None, NC_MFS_ROWS, "mfsTable", thead_rows=[NC_MFS_HEAD1, NC_MFS_HEAD2]), date, "mfsDate"),
+        "sett-info-uin-wise": _nc_pane("sett-info-uin-wise", _nc_table(NC_SET_HEAD, NC_SET_ROWS, "settTable"), date, "settDate"),
+    }
+    panes += [v for k, v in parts.items() if k not in drop]
+    return '<html><body><h1>Market Information</h1><input id="start-date" value="2026-11-04"><input id="end-date" value="2026-12-04"><div class="tab-content">' + "".join(panes) + "</div></body></html>"
+
+
+NC_PAGE = nc_page()
+
+
+class TestNccpl(Base):
+    """NCCPL market information: reading the one page, saving it, the polite download, the daily retry and the screens."""
+
+    def setUp(self):
+        super().setUp()
+        from psx_app import nccpl
+        self.nc = nccpl
+        self.page = NC_PAGE
+        self.calls = []
+        nccpl._last_request[0] = 0.0
+        nccpl._state.update(running=False, message="", done=0, total=0)
+        from unittest import mock
+        for patcher in (mock.patch.object(nccpl.random, "uniform", return_value=0.0),):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def live(self):
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+
+    def serve(self, status=200, override=None):
+        def fake(url, engine=None, mode=None):
+            self.calls.append((url, engine, mode))
+            return status, (override if override is not None else self.page)
+        from unittest import mock
+        p = mock.patch.object(self.nc, "_download", fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    # ---- reading ----
+    def test_numbers_and_dates(self):
+        n = self.nc.num
+        self.assertEqual((n("1,104,132"), n("(67,398)"), n(" 0 "), n("26.7916"), n("-5")), (1104132.0, -67398.0, 0.0, 26.7916, -5.0))
+        self.assertEqual((n(""), n("-"), n("---"), n("abc"), n(None), n("12abc")), (None, None, None, None, None, None))
+        d = self.nc.to_date
+        self.assertEqual((d("23-NOV-26"), d("23-Nov-2026"), d("5 Dec 2026"), d("23/11/2026"), d("2026-11-23")), ("2026-11-23", "2026-11-23", "2026-12-05", "2026-11-23", "2026-11-23"))
+        self.assertEqual((d("30-FEB-26"), d("hello"), d(""), d(None)), (None, None, None, None))
+
+    def test_every_table_is_found_by_its_id_and_the_date_comes_from_the_page(self):
+        p = self.nc.parse_page(NC_PAGE)
+        self.assertEqual(p["date"], "2026-12-03")
+        self.assertEqual(set(p["tables"]), {"var", "fipi", "fipi_sector", "lipi", "lipi_sector", "fipi_sum", "lipi_sum", "mfs", "settle"})
+        self.assertEqual(p["notes"], [])
+
+    def test_var_keeps_stocks_only_and_counts_the_futures_it_leaves_out(self):
+        p = self.nc.parse_page(NC_PAGE)
+        self.assertEqual([r["symbol"] for r in p["var"]], ["BFAGRO", "BIPL", "SGABL"])          # futures, the bad date and the blank symbol are gone
+        self.assertEqual(p["futures"], 2)
+        r = p["var"][1]
+        self.assertEqual((r["date"], r["var_value"], r["haircut"], r["avg26"], r["acc_qty"], r["half_hour"], r["free_float"]), ("2026-12-03", 11.5, 22.5, 26.7916, 1.0, 24.4, 166305495.0))
+        self.assertIsNone(p["var"][2]["free_float"])                                             # "-" is unknown, not zero
+
+    def test_columns_in_another_order_still_read_correctly(self):
+        shuffled = NC_PAGE.replace("<th>Var Value</th><th>Hair Cut</th>", "<th>Hair Cut</th><th>Var Value</th>")
+        shuffled = shuffled.replace("<td>11.5</td><td>22.5</td>", "<td>22.5</td><td>11.5</td>")
+        r = [x for x in self.nc.parse_page(shuffled)["var"] if x["symbol"] == "BIPL"][0]
+        self.assertEqual((r["var_value"], r["haircut"]), (11.5, 22.5))
+
+    def test_foreign_and_local_flows_are_told_apart_by_their_pane_and_totals_are_marked(self):
+        flows = self.nc.parse_page(NC_PAGE)["flows"]
+        fipi = [r for r in flows if r["kind"] == "fipi"]
+        self.assertEqual([(r["client"], r["market"]) for r in fipi],
+                         [("FOREIGN CORPORATES", "NDM"), ("FOREIGN CORPORATES", "REG"), ("FOREIGN CORPORATES", "TOTAL"), ("OVERSEAS PAKISTANI", "REG"),
+                          ("OVERSEAS PAKISTANI", "TOTAL"), ("ALL", "GRAND-TOTAL")])                # the blank cell under a TOTAL is that client; GRAND-TOTAL is everybody
+        self.assertEqual((fipi[0]["net_val"], fipi[0]["usd"], fipi[0]["sell_val"]), (-59819000.0, -216735.0, -194320000.0))
+        lipi = [r for r in flows if r["kind"] == "lipi"]
+        self.assertEqual([r["client"] for r in lipi], ["INDIVIDUALS", "INDIVIDUALS", "INDIVIDUALS", "ALL"])
+        self.assertEqual(lipi[-1]["net_val"], -432761792.0)                                       # the local side mirrors the foreign side
+        self.assertEqual(fipi[-1]["net_val"], 432761792.0)
+        self.assertEqual({r["date"] for r in flows}, {"2026-12-03"})
+
+    def test_sector_rows_and_summary_rows(self):
+        flows = self.nc.parse_page(NC_PAGE)["flows"]
+        sec = [r for r in flows if r["kind"] == "fipi_sector"]
+        self.assertEqual((sec[0]["sec_code"], sec[0]["sector"], sec[0]["market"]), ("S0026", "Commercial Banks", "NDM" if False else "REG"))
+        tot = [r for r in sec if r["market"] == "TOTAL"][0]
+        self.assertEqual((tot["sec_code"], tot["sector"], tot["client"]), ("", "", "FOREIGN CORPORATES"))      # "---" is blank, and the total stays with its client
+        sm = {(r["kind"], r["client"], r["market"]): r for r in flows if r["kind"].endswith("_sum")}
+        self.assertEqual(sm[("fipi_sum", "FOREIGN CORPORATES", "EQUITY")]["net_val"], 11001805.0)
+        self.assertEqual(sm[("fipi_sum", "ALL", "TOTAL")]["buy_val"], 2288775489.0)                      # a summary total is everybody, not the client above it
+        self.assertEqual(sm[("fipi_sum", "ALL", "GRAND-TOTAL")]["net_val"], 432761792.0)
+        self.assertIn(("lipi_sum", "BANKS / DFI", "EQUITY"), sm)
+
+    def test_financing_table_with_a_two_line_header(self):
+        m = {r["symbol"]: r for r in self.nc.parse_page(NC_PAGE)["mfs"]}
+        self.assertEqual(set(m), {"APL", "ZUMA"})                                                  # government debt is left out
+        z = m["ZUMA"]
+        self.assertEqual((z["net_vol"], z["net_val"], z["net_pct"], z["free_float"], z["pct_financed"], z["markup"]), (9000000.0, 150000000.0, 28.2, 31914893.0, 28.2, 18.5))
+        self.assertIsNone(m["APL"]["takeup_vol"])                                                  # "-" is empty
+        self.assertEqual(m["APL"]["name"], "ATTOCK PETROLEUM LIMITED")
+
+    def test_settlement_table_leaves_out_government_debt(self):
+        s = {r["symbol"]: r for r in self.nc.parse_page(NC_PAGE)["settle"]}
+        self.assertEqual(set(s), {"POL", "MEHT", "TINY"})
+        self.assertEqual((s["MEHT"]["pct_val"], s["MEHT"]["trade_val"], s["MEHT"]["uin_val"]), (2.57, 90000000.0, 2300000.0))
+
+    def test_a_date_box_set_to_a_later_day_is_not_trusted_and_a_missing_one_falls_back(self):
+        p = self.nc.parse_page(nc_page(lipi_sector_date="2026-12-04"))
+        self.assertEqual({r["date"] for r in p["flows"]}, {"2026-12-03"})                          # saved under the VaR date, never a later one
+        self.assertTrue(any("lipi_sector" in n and "2026-12-04" in n for n in p["notes"]))
+        no_box = self.nc.parse_page(NC_PAGE.replace('<input type="date" id="mfsDate" value="2026-12-03">', ""))
+        self.assertEqual({r["date"] for r in no_box["mfs"]}, {"2026-12-03"})                       # no date box: the page date is used
+        older = self.nc.parse_page(nc_page(lipi_sector_date="2026-12-02"))                         # an older box means that table is stale: say so, keep its own date
+        self.assertEqual({r["date"] for r in older["flows"] if r["kind"] == "lipi_sector"}, {"2026-12-02"})
+        self.assertTrue(any("lipi_sector" in n for n in older["notes"]))
+
+    def test_without_the_var_table_the_date_boxes_decide_and_without_any_date_nothing_is_saved(self):
+        p = self.nc.parse_page(nc_page(with_var=False))
+        self.assertEqual((p["date"], p["var"]), ("2026-12-03", []))
+        bare = re.sub(r'<input[^>]*>', "", nc_page(with_var=False))
+        q = self.nc.parse_page(bare)
+        self.assertIsNone(q["date"])
+        self.assertEqual((q["flows"], q["mfs"], q["settle"]), ([], [], []))                        # never "today"
+        self.assertTrue(any("no date" in n for n in q["notes"]))
+
+    def test_pages_without_tables_give_nothing(self):
+        p = self.nc.parse_page("<html><body><p>No tables</p></body></html>")
+        self.assertEqual((p["date"], p["var"], p["flows"], p["tables"]), (None, [], [], {}))
+        self.assertEqual(self.nc.parse_page("")["tables"], {})
+        unrelated = "<table id='other'><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>"
+        self.assertEqual(self.nc.parse_page(unrelated)["tables"], {})
+        shell = "<div id='fipi-normal'><table id='fipiNormalDataTable'><thead><tr><th>CLIENT TYPE</th></tr></thead><tbody></tbody></table></div>"      # filled in later by JavaScript
+        self.assertEqual(self.nc.parse_page(shell)["tables"], {})
+
+    # ---- storing ----
+    def test_saving_twice_keeps_one_row_per_day_and_stock(self):
+        p = self.nc.parse_page(NC_PAGE)
+        n1 = self.nc.save(p)
+        self.nc.save(p)
+        self.assertEqual(n1, {"var": 3, "flows": len(p["flows"]), "mfs": 2, "settle": 3})
+        for t, n in (("nccpl_var", 3), ("nccpl_mfs", 2), ("nccpl_settle", 3), ("nccpl_flows", len(p["flows"]))):
+            self.assertEqual(db.row(f"SELECT COUNT(*) n FROM {t}")["n"], n, t)
+        self.nc.save(self.nc.parse_page(NC_PAGE.replace("<td>11.5</td>", "<td>12.5</td>")))
+        self.assertEqual(self.nc.var_for(["BIPL"])["BIPL"]["var_value"], 12.5)                       # a later read of the same day replaces it
+
+    def test_the_summary_and_the_per_stock_signals(self):
+        self.nc.save(self.nc.parse_page(nc_page(var_date="02-DEC-26", date="2026-12-02")))
+        self.nc.save(self.nc.parse_page(NC_PAGE))
+        v = self.nc.var_for()
+        self.assertEqual({r["date"] for r in v.values()}, {"2026-12-03"})
+        self.assertEqual(set(self.nc.var_for(["BIPL", "NOPE"])), {"BIPL"})
+        sm = self.nc.summary()
+        self.assertEqual((sm["var_date"], sm["var_days"], sm["var_stocks"], sm["thin"]), ("2026-12-03", 2, 3, 1))
+        self.assertEqual([r["symbol"] for r in sm["var_top"]], ["SGABL", "BFAGRO", "BIPL"])
+        self.assertEqual(sm["mfs_top"][0]["symbol"], "ZUMA")
+        self.assertEqual(sm["mfs_total"]["n"], 2)
+        self.assertEqual([r["symbol"] for r in sm["settle_high"]], ["POL", "MEHT"])                  # TINY traded under PKR 10 million: not ranked
+        self.assertEqual(sm["settle_low"][0]["symbol"], "MEHT")
+        fl = sm["flows"]
+        self.assertEqual([r["client"] for r in fl["fipi"]], ["FOREIGN CORPORATES", "ALL"])
+        banks = [x for x in fl["sectors"] if x["sector"] == "Commercial Banks"][0]
+        self.assertEqual((banks["fipi"], banks["lipi"]), (-59819000.0, 60000000.0))
+        self.assertNotIn("Debt Market", [x["sector"] for x in fl["sectors"]])                         # the debt sector is not a stock sector
+        sig = self.nc.signals_for(["SGABL", "MEHT", "ZUMA", "NOPE"])
+        self.assertEqual((sig["SGABL"]["thin"], sig["SGABL"]["haircut"]), (True, 60.0))
+        self.assertEqual(sig["MEHT"]["settled_pct"], 2.57)
+        self.assertEqual((sig["ZUMA"]["financed_pct"], sig["ZUMA"]["financed_value"]), (28.2, 150000000.0))
+        self.assertEqual(sig["NOPE"], {})
+
+    def test_the_stock_screen_and_the_score_lab_carry_the_nccpl_figures(self):
+        from psx_app import dayscore, stockview
+        self.nc.save(self.nc.parse_page(NC_PAGE))
+        self.assertEqual(stockview._nccpl("MEHT")["settled_pct"], 2.57)
+        self.assertIsNone(stockview._nccpl("NOPE"))
+        self.assertEqual(dayscore.status()["nccpl"], {})                                             # no report yet: nothing to attach
+        db.set_kv("dayscore_report", {"rows": [{"symbol": "ZUMA"}, {"symbol": "NOPE"}], "generated": util.iso()})
+        st = dayscore.status()
+        self.assertEqual(list(st["nccpl"]), ["ZUMA"])
+        self.assertEqual(st["nccpl"]["ZUMA"]["financed_pct"], 28.2)
+        self.assertEqual(dayscore.status(include_report=False)["nccpl"], {})
+
+    # ---- downloading ----
+    def test_only_nccpl_addresses_over_https_are_fetched(self):
+        self.live()
+        self.serve()
+        for bad in ("https://example.com/x", "http://www.nccpl.com.pk/x", "https://nccpl.com.pk.evil.com/x", "file:///etc/passwd"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.nc.http_get(bad)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.nc.http_get(self.nc.PAGES["market"]), NC_PAGE)
+        self.assertEqual(self.nc.PAGES, {"market": "https://www.nccpl.com.pk/market-information"})        # one page holds everything
+
+    def test_no_means_a_thirty_minute_pause_and_no_more_requests(self):
+        self.live()
+        for status in (403, 429, 503):
+            db.set_kv("nccpl_blocked_until", None)
+            self.calls.clear()
+            self.serve(status)
+            with self.assertRaises(self.nc.Blocked):
+                self.nc.http_get(self.nc.PAGES["market"])
+            self.assertTrue(self.nc.is_blocked())
+            mins = (self.nc.blocked_until() - util.now_pkt()).total_seconds() / 60
+            self.assertTrue(28 < mins <= 30, mins)
+            n = len(self.calls)
+            with self.assertRaises(self.nc.Blocked):                                                       # while paused it does not even try
+                self.nc.http_get(self.nc.PAGES["market"])
+            self.assertEqual(len(self.calls), n)
+        db.set_kv("nccpl_blocked_until", (util.now_pkt() - timedelta(minutes=1)).isoformat())
+        self.assertFalse(self.nc.is_blocked())
+
+    def test_a_challenge_page_is_treated_as_no_and_other_errors_are_reported(self):
+        self.live()
+        self.serve(200, "<html><title>Just a moment...</title></html>")
+        with self.assertRaises(self.nc.Blocked):
+            self.nc.http_get(self.nc.PAGES["market"])
+        db.set_kv("nccpl_blocked_until", None)
+        self.serve(500)
+        with self.assertRaises(self.nc.FetchError):
+            self.nc.http_get(self.nc.PAGES["market"])
+        self.assertFalse(self.nc.is_blocked())
+
+    def test_the_engine_choice_decides_how_a_page_is_downloaded(self):
+        from unittest import mock
+        from psx_app import investing_scrapling as sc
+        self.assertEqual(self.nc.settings(), ("scrapling", "http"))                                         # Scrapling is the default
+        with mock.patch.object(sc, "fetch", return_value=(200, "S")) as f:
+            self.assertEqual(self.nc._download("https://www.nccpl.com.pk/x"), (200, "S"))
+            f.assert_called_once_with("https://www.nccpl.com.pk/x", "http")
+            self.nc._download("https://www.nccpl.com.pk/x", mode="browser")
+            f.assert_called_with("https://www.nccpl.com.pk/x", "browser")
+        with mock.patch.object(sc, "available", return_value=(False, "Scrapling is not installed")):
+            with self.assertRaises(ValueError):
+                self.nc.set_engine("scrapling", "http")
+            self.assertEqual(self.nc.settings(), ("scrapling", "http"))
+            self.assertEqual(self.nc.set_engine("builtin", "http")["engine"], "builtin")                  # the built-in one needs no Scrapling
+        class R:
+            status_code, text = 200, "B"
+        import requests
+        with mock.patch.object(requests, "get", return_value=R()):
+            try:
+                import curl_cffi.requests as cr
+                ctx = mock.patch.object(cr, "get", return_value=R())
+            except ImportError:
+                ctx = mock.patch.object(requests, "get", return_value=R())
+            with ctx:
+                self.assertEqual(self.nc._download("https://www.nccpl.com.pk/x"), (200, "B"))
+        for bad in (("nope", "http"), ("builtin", "turbo")):
+            with self.assertRaises(ValueError):
+                self.nc.set_engine(*bad)
+
+    # ---- fetching ----
+    def test_fetch_reads_saves_and_keeps_the_raw_page(self):
+        self.live()
+        self.serve()
+        rec = self.nc.fetch_all()
+        self.assertTrue(rec["ok"], rec)
+        self.assertEqual((rec["date"], rec["new_date"], len(self.calls)), ("2026-12-03", True, 1))      # one request for everything
+        d = rec["done"][0]
+        self.assertEqual((d["rows"]["var"], d["rows"]["mfs"], d["rows"]["settle"], d["futures_skipped"]), (3, 2, 3, 2))
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_var")["n"], 3)
+        raw = config.DATA_DIR / "nccpl_raw"
+        self.assertEqual((raw / "market.html").read_text(encoding="utf-8"), NC_PAGE)
+        again = self.nc.fetch_all()                                                                        # the same day again: saved over, not "new"
+        self.assertTrue(again["ok"])
+        self.assertFalse(again["new_date"])
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_var")["n"], 3)
+        for k in range(5):                                                                                  # old dated copies are pruned, the newest few stay
+            (raw / f"market-2026010{k + 1}-1200.html").write_text("old", encoding="utf-8")
+        self.nc.save_raw("market", NC_PAGE)
+        kept = sorted(p.name for p in raw.glob("market-*.html"))
+        self.assertEqual(len(kept), self.nc.KEEP_RAW)
+        self.assertNotIn("market-20260101-1200.html", kept)
+        self.assertTrue(db.get_kv("nccpl_last_ok"))
+        self.assertTrue(self.nc.status()["last"]["ok"])
+
+    def test_a_page_without_a_dated_table_is_reported_and_kept_for_tuning(self):
+        self.live()
+        self.serve(200, "<html><body><div id='app'></div><script>loadTables()</script></body></html>")          # filled in by JavaScript
+        rec = self.nc.fetch_all()
+        self.assertFalse(rec["ok"])
+        self.assertIn("browser mode", rec["failed"]["market"])
+        self.assertTrue((config.DATA_DIR / "nccpl_raw" / "market.html").exists())
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_var")["n"], 0)
+
+    def test_a_block_stops_the_run_and_a_failed_page_does_not_crash_it(self):
+        self.live()
+        self.serve(403)
+        rec = self.nc.fetch_all()
+        self.assertTrue(rec["stopped"] and not rec["ok"])
+        db.set_kv("nccpl_blocked_until", None)
+        self.serve(404)
+        rec = self.nc.fetch_all()
+        self.assertEqual(sorted(rec["failed"]), ["market"])
+        with self.assertRaises(ValueError):
+            self.nc.fetch_all(pages=["nope"])
+
+    def test_demo_mode_has_no_network(self):
+        with self.assertRaises(ValueError):
+            self.nc.fetch_all()
+
+    # ---- once a day, retrying until the new day appears ----
+    def test_daily_save_waits_for_a_new_date_and_asks_again_every_half_hour(self):
+        from unittest import mock
+        import datetime as _dt
+        self.live()
+        wed = lambda h, m, d=2: _dt.datetime(2026, 12, d, h, m, tzinfo=config.TZ)
+        started = []
+        with mock.patch.object(self.nc, "start_fetch", lambda *a, **k: started.append(k) or {"started": True}):
+            self.assertFalse(self.nc.maybe_daily(wed(18, 0)))                                                  # off by default
+            db.set_setting("nccpl_daily", True)
+            self.assertFalse(self.nc.maybe_daily(wed(17, 29)))
+            self.assertFalse(self.nc.maybe_daily(wed(18, 0, 5)))                                               # Saturday
+            self.assertTrue(self.nc.maybe_daily(wed(17, 30)))
+            self.assertEqual(started[-1], {"daily": True})
+            self.assertFalse(self.nc.maybe_daily(wed(17, 40)))                                                 # one fetch at a time: the next try is not due yet
+            # the page still showed the old day: ask again in 30 minutes
+            with mock.patch.object(self.nc, "now_pkt", lambda: wed(17, 31)):
+                self.nc._daily_after({"ok": True, "new_date": False, "date": "2026-12-01"})
+            st = self.nc.daily_state()
+            self.assertEqual((st["done"], st["tries"]), (False, 1))
+            self.assertFalse(self.nc.maybe_daily(wed(17, 55)))
+            self.assertTrue(self.nc.maybe_daily(wed(18, 1)))
+            self.assertEqual(self.nc.daily_state()["tries"], 2)
+            # a new day appeared: done for today, and no more tries
+            with mock.patch.object(self.nc, "now_pkt", lambda: wed(18, 2)):
+                self.nc._daily_after({"ok": True, "new_date": True, "date": "2026-12-02"})
+            self.assertTrue(self.nc.daily_state()["done"])
+            self.assertFalse(self.nc.maybe_daily(wed(20, 0)))
+            self.assertEqual(len(started), 2)
+            # the next weekday starts fresh
+            self.assertTrue(self.nc.maybe_daily(wed(17, 30, 3)))
+            self.assertEqual((self.nc.daily_state()["day"], self.nc.daily_state()["tries"]), ("2026-12-03", 1))
+
+    def test_daily_save_gives_up_at_eleven_pm_and_pauses_when_blocked(self):
+        from unittest import mock
+        import datetime as _dt
+        self.live()
+        db.set_setting("nccpl_daily", True)
+        wed = lambda h, m: _dt.datetime(2026, 12, 2, h, m, tzinfo=config.TZ)
+        with mock.patch.object(self.nc, "start_fetch", lambda *a, **k: {"started": True}):
+            self.assertTrue(self.nc.maybe_daily(wed(22, 0)))
+            self.assertFalse(self.nc.maybe_daily(wed(23, 0)))
+            st = self.nc.daily_state()
+            self.assertTrue(st["gave_up"])
+            self.assertFalse(self.nc.maybe_daily(wed(23, 30)))
+            self.assertTrue(db.row("SELECT 1 FROM events WHERE message LIKE 'NCCPL: no new market data%'"))     # a holiday leaves a note
+        db.set_kv("nccpl_daily", None)
+        with mock.patch.object(self.nc, "now_pkt", lambda: wed(18, 0)):
+            self.nc._daily_after({"ok": False, "stopped": True, "new_date": False})
+        nxt = self.nc.daily_state()["next_at"]
+        self.assertTrue(util.parse_iso(nxt) >= wed(18, 29))                                                  # a "no" from NCCPL waits the full pause
+
+    def test_a_daily_fetch_marks_the_day_done_when_it_ends(self):
+        self.live()
+        self.serve()
+        db.set_setting("nccpl_daily", True)
+        self.nc.start_fetch(daily=True)
+        for _ in range(200):
+            if not self.nc.status()["running"]:
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        self.assertTrue(self.nc.daily_state()["done"])
+
+    # ---- the page and the routes ----
+    def test_routes_need_a_login_and_check_their_input(self):
+        from unittest import mock
+        from psx_app import investing_scrapling as sc
+        c = web.create_app().test_client()
+        self.assertEqual(c.get("/api/nccpl").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        st = c.get("/api/nccpl").get_json()
+        self.assertEqual((st["engine"], st["mode"], st["daily"], st["running"]), ("scrapling", "http", False, False))
+        self.assertIn("daily_state", st)
+        self.assertEqual(c.post("/api/nccpl/set", json={"daily": True}, headers=h).get_json()["daily"], True)
+        self.assertEqual(c.post("/api/nccpl/set", json={"engine": "nope"}, headers=h).status_code, 400)
+        with mock.patch.object(sc, "available", return_value=(False, "Scrapling is not installed")):
+            r = c.post("/api/nccpl/set", json={"engine": "scrapling", "mode": "browser"}, headers=h)
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("not installed", r.get_json()["error"])
+            self.assertEqual(c.post("/api/nccpl/set", json={"engine": "builtin"}, headers=h).get_json()["engine"], "builtin")
+        self.assertEqual(c.post("/api/nccpl/fetch", json={}, headers=h).status_code, 400)                    # demo mode: no network
+        self.assertEqual(c.post("/api/nccpl/fetch", json={"pages": ["../x"]}, headers=h).status_code, 400)
+        self.assertEqual(c.post("/api/nccpl/fetch", json={}).status_code, 403)                                # no CSRF token
+        self.assertEqual(c.post("/api/settings", json={"nccpl_engine": "builtin", "nccpl_daily": False}, headers=h).status_code, 200)
+        self.assertEqual(self.nc.settings()[0], "builtin")                                                    # the generic settings route does not change the engine
+        self.nc.save(self.nc.parse_page(NC_PAGE))
+        j = c.get("/api/nccpl").get_json()["summary"]
+        self.assertEqual((j["var_stocks"], j["mfs_total"]["n"]), (3, 2))
+        html = c.get("/").get_data(as_text=True)
+        for needle in ('id="ncFetch"', 'id="ncEngine"', 'id="ncDaily"', "/api/nccpl/fetch", "loadNc()", 'id="t-mkt"', 'id="ncOut"', "Clearing house (NCCPL)", "ncCell("):
+            self.assertIn(needle, html)
+
+    def test_a_background_fetch_runs_and_reports(self):
+        self.live()
+        self.serve()
+        self.assertEqual(self.nc.start_fetch(["market"]), {"started": True})
+        for _ in range(200):
+            if not self.nc.status()["running"]:
+                break
+            time.sleep(0.05)
+        st = self.nc.status()
+        self.assertFalse(st["running"])
+        self.assertTrue(st["last"]["ok"], st["last"])
+        self.assertEqual(st["summary"]["var_stocks"], 3)
+
+
+class TestMenu(Base):
+    """The top menu: four groups, and every page is still reachable from them."""
+
+    def setUp(self):
+        super().setUp()
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        self.html = c.get("/").get_data(as_text=True)
+
+    def test_four_groups_hold_every_page_once(self):
+        groups = re.findall(r'<button data-g="(\w+)"', self.html)
+        self.assertEqual(groups, ["trade", "money", "research", "settings"])
+        nav = self.html.split('<nav id="tabs"')[1].split("</nav>")[0]
+        in_group = {g: re.findall(r'data-t="(\w+)"', body) for g, body in re.findall(r'<div class="grp[^"]*" data-g="(\w+)">(.*?)</div>', nav, re.S)}
+        self.assertEqual(in_group, {"trade": ["opp", "stk"], "money": ["prof", "port", "time", "ledg", "perf"], "research": ["lab", "mkt"], "settings": ["auto", "url", "mob"]})
+        for pages in in_group.values():
+            for t in pages:
+                self.assertIn(f'<section class="tab', self.html)
+                self.assertRegex(self.html, rf'<section class="tab[^"]*" id="t-{t}"')
+
+    def test_buttons_used_by_links_and_the_second_level_tabs_still_exist(self):
+        for t in ("mob", "prof", "auto", "stk", "url", "mkt"):
+            self.assertIn(f'data-t="{t}"', self.html)
+        for needle in ("window.goTab=", "window.goStock=", "window.goMap=", "function openTab(", "function urlSub(", "function mktSub(", 'id="autoTabs"', 'id="urlTabs"', 'id="mktTabs"'):
+            self.assertIn(needle, self.html)
+        for pane in ("u-engine", "u-urls", "u-map", "m-over", "m-set", "s-ap", "s-buy", "s-agents", "s-notify", "s-risk", "s-health"):
+            self.assertIn(f'id="{pane}"', self.html)
+        self.assertNotIn('id="ncOut"', self.html.split('id="t-url"')[1].split("</section>")[0])           # the NCCPL panel moved out of the URL page
+
+
 class TestMobileTrading(Base):
     def setUp(self):
         super().setUp()
@@ -3389,7 +3897,8 @@ class TestSettingsPageStructure(unittest.TestCase):
 
     def test_every_sub_tab_has_a_pane_and_a_how_to_block(self):
         import re
-        tabs = re.findall(r'<button data-s="(\w+)"', self.html)
+        bar = self.html.split('id="autoTabs"')[1].split("</div>")[0]
+        tabs = re.findall(r'<button data-s="(\w+)"', bar)
         self.assertEqual(tabs, ["ap", "buy", "agents", "notify", "risk", "health"])
         for t in tabs:
             i = self.html.index(f'id="s-{t}"')

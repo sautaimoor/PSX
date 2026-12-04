@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import dayscore, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import dayscore, nccpl, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -654,6 +654,33 @@ def create_app():
         waha.send_text("PSX Advisor: test message for this recipient.", only=body().get("id"))
         return {"sent": True}
 
+    # ---------- NCCPL market information (VaR margins, FIPI / LIPI) ----------
+    @app.get("/api/nccpl")
+    @api
+    def nccpl_status():
+        return nccpl.status()
+
+    @app.post("/api/nccpl/set")
+    @api
+    def nccpl_set():
+        b = body()
+        if "daily" in b:
+            db.set_setting("nccpl_daily", bool(b["daily"]))
+        if "engine" in b or "mode" in b:
+            e, m = nccpl.settings()
+            nccpl.set_engine(b.get("engine", e), b.get("mode", m))
+        return nccpl.status()
+
+    @app.post("/api/nccpl/fetch")
+    @api
+    def nccpl_fetch():
+        if config.demo_mode():
+            raise ValueError("Demo mode is on, so there is no network")
+        pages = body().get("pages") or None
+        if pages is not None and (not isinstance(pages, list) or any(p not in nccpl.PAGES for p in pages)):
+            raise ValueError("Unknown NCCPL page")
+        return nccpl.start_fetch(pages)
+
     # ---------- Score Lab (daily short-term score, test only) ----------
     @app.get("/api/dayscore")
     @api
@@ -728,7 +755,7 @@ def create_app():
                     raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
             if k == "waha_url" and v and not re.match(r"^https?://", v):
                 raise ValueError("WAHA URL must start with http:// or https://")
-            if k in ("investing_engine", "investing_engine_mode"):
+            if k in ("investing_engine", "investing_engine_mode", "nccpl_engine", "nccpl_mode", "nccpl_urls"):
                 continue                                  # changed only through /api/investing-engine/set, which checks Scrapling is installed
             if k == "signal_source":
                 if v not in signals.VALID_MODES:

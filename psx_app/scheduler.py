@@ -69,6 +69,11 @@ def tick():
             pricealerts.run_checks()
         except Exception:
             log.exception("price alerts")
+        try:
+            from . import nccpl
+            nccpl.maybe_daily()
+        except Exception:
+            log.exception("nccpl daily")
         for pid in autopilot.due_profiles():      # each profile runs in its own thread, so a slow scan only delays itself
             _dispatch_cycle(pid)
         try:

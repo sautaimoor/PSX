@@ -147,9 +147,20 @@ def cmd_selftest(a):
         assert pairs, "no components parsed"
         return f"{len(pairs)} companies, e.g. {pairs[0]}"
 
+    def nccpl_var():
+        from psx_app import nccpl
+        html = nccpl.http_get(nccpl.page_url("market"))
+        (out / "nccpl_market.html").write_text(html, encoding="utf-8")
+        parsed = nccpl.parse_page(html)
+        assert parsed["var"], f"no VaR table read (tables found: {list(parsed['tables']) or 'none'}); see data/selftest/nccpl_market.html and try Browser mode"
+        r = parsed["var"][0]
+        return (f"{len(parsed['var'])} VaR rows for {r['date']}, e.g. {r['symbol']} VaR {r['var_value']} haircut {r['haircut']}; "
+                f"tables read: {', '.join(f'{k} {v}' for k, v in parsed['tables'].items())}")
+
     for name, fn in [("PSX KSE-100 constituents", psx_index), ("PSX daily price files (history)", psx_summary),
                      ("PSX KMI all-shares list", psx_kmi), ("Investing.com technical page (OGDC)", inv_tech),
-                     ("Investing.com news page (OGDC)", inv_news), ("Investing.com index components", inv_components)]:
+                     ("Investing.com news page (OGDC)", inv_news), ("Investing.com index components", inv_components),
+                     ("NCCPL VaR margins", nccpl_var)]:
         step(name, fn)
     print(f"\nRaw samples saved in {out}. If anything failed, zip that folder and send it to Claude to adjust the parsers.")
     return 0 if ok else 1
@@ -239,6 +250,44 @@ def cmd_ieng(a):
         return 1
 
 
+def cmd_nccpl(a):
+    from psx_app import db, nccpl
+    db.init()
+    try:
+        if a.action == "parse":
+            parsed = nccpl.parse_page(Path(a.file).read_text(encoding="utf-8", errors="ignore"))
+            print(f"date {parsed['date']}; rows read per table: {parsed['tables'] or 'none'}; futures left out: {parsed['futures']}")
+            for note in parsed["notes"]:
+                print("  note:", note)
+            for key in ("var", "flows", "mfs", "settle"):
+                for r in parsed[key][:3]:
+                    print(f"  {key}", r)
+            return 0
+        if a.action == "status":
+            st = nccpl.status()
+            print(f"Engine: {st['engine']} ({st['mode']}); daily save {'on' if st['daily'] else 'off'}")
+            print("Scrapling HTTP mode:", "ok" if st["scrapling_http"]["ok"] else st["scrapling_http"]["reason"])
+            s = st["summary"]
+            print(f"VaR: {s['var_stocks']} stocks on {s['var_date']} ({s['var_days']} days saved); flows: {s['flow_date']} ({s['flow_days']} days saved); "
+                  f"financing: {s['mfs_date']}; settlement: {s['settle_date']}")
+            ds = st["daily_state"]
+            if st["daily"]:
+                print(f"Daily saver: day {ds['day']}, {'done' if ds['done'] else 'gave up' if ds['gave_up'] else 'waiting'}, tries {ds['tries']}, next try {ds['next_at'] or '-'}")
+            if st["last"]:
+                print("Last fetch:", st["last"]["message"])
+            return 0
+        rec = nccpl.fetch_all(engine=a.engine, mode=a.mode, progress=lambda i, n, name: print(f"reading {name} ({i + 1}/{n})"))
+        print(rec["message"])
+        for d in rec["done"]:
+            print(f"  {d['page']}: {d['kb']} KB, date {d['date']}, rows per table {d['tables'] or 'none'}, raw page saved at {d['raw']}")
+            for note in d["notes"]:
+                print("    note:", note)
+        return 0 if rec["ok"] else 1
+    except ValueError as e:
+        print("NCCPL:", e)
+        return 1
+
+
 def cmd_lab(a):
     from psx_app import db, dayscore
     db.init()
@@ -325,8 +374,11 @@ def main():
     r = sub.add_parser("run-cycle"); r.add_argument("profile_id", type=int); r.set_defaults(fn=cmd_cycle)
     sub.add_parser("set-password").set_defaults(fn=cmd_password)
     lb = sub.add_parser("score-lab", help="test the daily short-term score on stored history (nothing trades)")
-    lb.add_argument("action", choices=["run", "stock"]); lb.add_argument("--tiers", default="HIGH,MEDIUM"); lb.add_argument("--min-score", dest="min_score", type=float, default=60.0)
-    lb.add_argument("--limit", type=int, default=200); lb.add_argument("--symbols", default="", help="run: only these; stock: the symbol"); lb.set_defaults(fn=cmd_lab)
+    lb.add_argument("action", choices=["run", "stock"]); lb.add_argument("--tiers", default="HIGH"); lb.add_argument("--min-score", dest="min_score", type=float, default=60.0)
+    lb.add_argument("--limit", type=int, default=600); lb.add_argument("--symbols", default="", help="run: only these; stock: the symbol"); lb.set_defaults(fn=cmd_lab)
+    nc = sub.add_parser("nccpl", help="fetch (with Scrapling by default), parse or show the NCCPL market data (VaR, investor flows, financing, settlement)")
+    nc.add_argument("action", choices=["fetch", "status", "parse"]); nc.add_argument("--engine", choices=["builtin", "scrapling"]); nc.add_argument("--mode", choices=["http", "browser"])
+    nc.add_argument("--file", default="", help="parse: a saved page, e.g. data/nccpl_raw/market.html"); nc.set_defaults(fn=cmd_nccpl)
     ie = sub.add_parser("investing-engine", help="status, test or update Investing.com signals with the built-in or Scrapling engine")
     ie.add_argument("action", choices=["status", "test", "update"]); ie.add_argument("--engine", choices=["builtin", "scrapling"]); ie.add_argument("--mode", choices=["http", "browser"])
     ie.add_argument("--symbols", default="", help="update only; blank = stocks you hold or watch"); ie.set_defaults(fn=cmd_ieng)

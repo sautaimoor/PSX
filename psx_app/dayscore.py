@@ -268,10 +268,31 @@ def _usable(symbol):
     return [b for b in bars if not b["provisional"]], bars
 
 
+VERDICTS = ("STRONG BUY", "BUY", "NEUTRAL", "SELL", "STRONG SELL")
+
+
+def own_verdict(bars):
+    """The app's own verdict from the stored daily bars (the one the score uses). None when there is too little history to trust it."""
+    if len(bars) < ind.MIN_BARS:
+        return None
+    sig = ind.compute_signal(bars[-WINDOW:])
+    return sig["verdict"] if sig.get("reliable") else None
+
+
+def investing_verdicts(symbols):
+    """Latest stored Investing.com verdict per stock: {symbol: {verdict, ts}}. In demo mode the demo signal stands in for it."""
+    src = "demo" if config.demo_mode() else "investing"
+    out = {}
+    for r in db.rows("SELECT symbol,verdict,ts FROM signals WHERE source=?", (src,)):
+        if r["symbol"] in symbols and r["verdict"] in VERDICTS:
+            out[r["symbol"]] = {"verdict": r["verdict"], "ts": r["ts"]}
+    return out
+
+
 def analyse(symbol, tier, min_score=DEFAULT_MIN_SCORE, with_trades=False):
     """Replay one stock. Returns its row plus the raw lists the report adds up."""
     bars, all_bars = _usable(symbol)
-    row = {"symbol": symbol, "tier": tier, "bars": len(bars)}
+    row = {"symbol": symbol, "tier": tier, "bars": len(bars), "own": own_verdict(all_bars)}
     out = {"row": row, "independent": [], "baseline": []}
     if len(bars) < MIN_BARS_TOTAL:
         row.update(status="not enough history", reason=f"{len(bars)} finished days stored (need {MIN_BARS_TOTAL})", train=metrics([]), test=metrics([]), today=None)
@@ -388,12 +409,15 @@ def run_report(params=None, progress=None):
             r = analyse(sym, tier, p["min_score"])
         except Exception as e:                                       # one odd history must not stop the run
             log.exception("score lab %s", sym)
-            r = {"row": {"symbol": sym, "tier": tier, "bars": 0, "status": "error", "reason": type(e).__name__, "train": metrics([]), "test": metrics([]), "today": None},
+            r = {"row": {"symbol": sym, "tier": tier, "bars": 0, "status": "error", "reason": type(e).__name__, "train": metrics([]), "test": metrics([]), "today": None, "own": None},
                  "independent": [], "baseline": []}
         r["row"]["name"] = names.get(sym)
         rows.append(r["row"])
         indep += r["independent"]
         base += r["baseline"]
+    inv = investing_verdicts({r["symbol"] for r in rows})
+    for r in rows:
+        r["inv"] = inv.get(r["symbol"])
     counts = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -416,6 +440,7 @@ def stock_detail(symbol, min_score=DEFAULT_MIN_SCORE):
         raise ValueError(f"{symbol} is not in the discovered universe")
     r = analyse(symbol, c["tier"] or "HIGH", float(min_score), with_trades=True)
     r["row"]["name"] = c["name"]
+    r["row"]["inv"] = investing_verdicts({symbol}).get(symbol)
     trades = r.get("trades", [])
     return {"row": r["row"], "trades": [{k: v for k, v in t.items() if k not in ("i", "exit_i")} for t in trades[-40:]][::-1],
             "weights": WEIGHTS}
