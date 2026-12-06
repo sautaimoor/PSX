@@ -9,12 +9,12 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import charges, config, db, horizon, pipeline, trading, signals, investing, xmlstore, market, agents
+from . import charges, config, db, dayscore, horizon, pipeline, trading, signals, investing, xmlstore, market, agents
 from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
 RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE", "MEDIUM", "HIGH")}
-DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12,
+DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "max_score": 85.0, "shortlist": 12,
                "agent": "", "agent_min_score": 50.0,
                # guards (0 switches a guard off): thin stocks, one-sector portfolios, runaway buying
                # min_turnover = average daily turnover (price x volume, PKR, last 20 sessions): a penny stock trading millions of shares still has none
@@ -53,12 +53,18 @@ def set_cfg(pid, raw):
             cfg["min_score"] = float(raw["min_score"])
             if not 0 <= cfg["min_score"] <= 100:
                 raise ValueError
+        if "max_score" in raw:
+            cfg["max_score"] = float(raw["max_score"])
+            if not 0 <= cfg["max_score"] <= 100:
+                raise ValueError
         if "agent_min_score" in raw:
             cfg["agent_min_score"] = float(raw["agent_min_score"])
             if not 0 <= cfg["agent_min_score"] <= 100:
                 raise ValueError
     except (TypeError, ValueError):
-        raise trading.OrderError("Budget must be a positive number, positions 1-20, minimum score 0-100")
+        raise trading.OrderError("Budget must be a positive number, positions 1-20, minimum and maximum score 0-100")
+    if cfg.get("max_score") and cfg["max_score"] < cfg["min_score"]:
+        raise trading.OrderError("The maximum score (%g) cannot be below the minimum score (%g). Use 0 for no maximum" % (cfg["max_score"], cfg["min_score"]))
     for key, lo, hi, kind, label in (("min_turnover", 0, 10_000_000_000, int, "Minimum daily turnover (PKR)"),
                                      ("max_high_risk_pct", 0, 100, float, "Most in High Risk stocks (% of the budget)"),
                                      ("max_sector_pct", 0, 100, float, "Most in one sector (% of the budget)"),
@@ -345,11 +351,17 @@ def _scan(pid, force=False, log=True):
                 else:
                     sc = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, comp["volatility"], comp["change_pct"])
                     row.update(score=sc, rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
+                    zb = ((dayscore.zones().get(sym) or {}).get("best") or {}).get("label")
+                    if zb:
+                        row["best_zone"] = zb                                  # the score band that paid best for this stock in the Score Lab test
                     chase = chase_reason(cfg, sig.get("rsi"), mom, comp["change_pct"])      # the fresh verdict may carry a newer RSI than the saved one
                     if chase:
                         row["result"] = "not chasing: " + chase
                     elif sc < cfg["min_score"]:
                         row["result"] = f"score {sc} below minimum {cfg['min_score']:g}"
+                    elif cfg.get("max_score") and sc > cfg["max_score"]:
+                        row["result"] = f"score {sc} above the cap {cfg['max_score']:g}: already extended, not chasing"
+                        skipped["extended"] = skipped.get("extended", 0) + 1
                     else:
                         ok, why_agent, ar = True, "", None
                         hz = horizon.classify(sym, comp=comp, cfg=cfg)
@@ -369,6 +381,8 @@ def _scan(pid, force=False, log=True):
                 if strict_inv and investing.is_blocked():
                     res["notes"].append("Investing.com is blocking requests; stopped. Remaining stocks are checked next time")
                     break
+            if skipped.get("extended"):
+                res["notes"].append(f"{skipped['extended']} stocks left out: their score is above the cap of {cfg['max_score']:g} (already extended; bought on the way up instead of at its start)")
             strong.sort(key=lambda x: x[0], reverse=True)
             picks, taken = [], sector_counts(pid)
             for item in strong:

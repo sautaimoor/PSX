@@ -4,12 +4,15 @@ Price and fundamentals come from the PSX company page (dps.psx.com.pk), performa
 stored daily closes, the verdict from Investing.com when it is available. Nothing here places an order, and the
 fundamental check is a plain checklist of facts, not a rating or a forecast.
 """
+import logging
 import re
 import statistics
 from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
 from . import config, db, indicators as ind, psx_source, signals, urls, xmlstore
 from .util import iso, now_pkt, safe_symbol, parse_iso
+
+log = logging.getLogger(__name__)
 
 TTL_HOURS = 6
 _PERIODS = (("1 week", 5), ("1 month", 21), ("3 months", 63), ("6 months", 126), ("1 year", 252))
@@ -323,7 +326,14 @@ def view(symbol, refresh=False):
         room = {"to_52w_high_pct": round((wk["high"] / price - 1) * 100, 1), "above_52w_low_pct": round((price / wk["low"] - 1) * 100, 1),
                 "position_pct": round((price - wk["low"]) / (wk["high"] - wk["low"]) * 100, 1) if wk["high"] > wk["low"] else None,
                 "source": "PSX 52-week range" if (fund or {}).get("week52") else "your stored closing prices"}
+    try:
+        from . import dayscore
+        zone = dayscore.zone_for(symbol)
+    except Exception:
+        log.exception("score zone for %s", symbol)
+        zone = None                                                 # extra information: never break Stock Detail
     return {
+        "score_zone": zone,
         "symbol": symbol, "name": (fund or {}).get("name") or co["name"], "sector": (fund or {}).get("sector") or co["sector"],
         "tier": co["tier"], "shariah": co["shariah"],
         "indices": [n for n, k in (("KSE-100", "in_kse100"), ("KSE-30", "in_kse30"), ("KMI-30", "in_kmi30"), ("All Shares Islamic", "in_kmiall"), ("PSX Div 20", "in_psxdiv20")) if co[k]],

@@ -136,6 +136,7 @@ def create_app():
         pid = request.args.get("profile_id", type=int)
         hz_all = horizon.classify_all(scanner.get_cfg(pid) if pid else None)
         extra = topstocks.table_rows()
+        zones = dayscore.zones()
         out = []
         for c in rows:
             if islamic and c["shariah"] != "Islamic":
@@ -151,7 +152,7 @@ def create_app():
                 "reliable": s.get("reliable", 0),
                 "investing_url": investing.technical_url(slug) if slug else None,
                 "mapped": bool(slug), "hz": (horizon.align(hz_all[c["symbol"]], s.get("verdict")) if hz_all.get(c["symbol"]) else None),
-                **(extra.get(c["symbol"]) or {}),
+                **(extra.get(c["symbol"]) or {}), "zone": zones.get(c["symbol"]),
             })
         return {"companies": out, "macro": universe.macro_strip(), "status": universe.status(),
                 "kmiall_loaded": db.get_kv("kmiall_loaded", False)}

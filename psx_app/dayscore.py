@@ -49,9 +49,12 @@ MIN_WARM = 40                      # a short history warms up on this many days 
 EVAL_DAYS = 120                    # the tested stretch when the history allows it (a stock with 205 stored days: 85 warm-up + 120 tested)
 TEST_FRAC = 0.35                   # the newest 35% of the tested stretch is kept unseen, the first 65% is tuned on
 MIN_BARS_TOTAL = 120               # fewest finished days a stock needs stored (it used to be 320)
-RULES = "min%d-warm%d_%d-test%d-v2" % (MIN_BARS_TOTAL, MIN_WARM, WARM, round(TEST_FRAC * 100))     # stamped on every saved report; a different stamp means old rules
 BASELINE_STEP = 3
-MIN_TRAIN, MIN_TEST = 15, 6
+MIN_TRAIN, MIN_TEST = 15, 6        # trades needed in the tuning and the unseen part once a stock has a long history ...
+SHORT_HISTORY_DAYS = 260           # ... a stock with 120 to 260 stored days cannot make that many signals, so it needs only
+MIN_TRAIN_SHORT, MIN_TEST_SHORT = 5, 2
+BUCKET_MIN_TRADES = 3              # a score band needs this many trades before it can be called a stock's best band
+RULES = "min%d-warm%d_%d-test%d-trades%d_%d-zones-v3" % (MIN_BARS_TOTAL, MIN_WARM, WARM, round(TEST_FRAC * 100), MIN_TRAIN_SHORT, MIN_TEST_SHORT)     # stamped on every saved report; a different stamp means old rules
 FIT = {"win_rate": 55.0, "avg_net": 0.5, "profit_factor": 1.3, "top_share": 30.0}
 MAX_STOCKS = 600
 
@@ -262,9 +265,15 @@ def passes(m):
     return not bad, bad
 
 
-def status_for(train, test):
-    if train["n"] < MIN_TRAIN or test["n"] < MIN_TEST:
-        return "not enough evidence", f"{train['n']} trades in the tuning part (need {MIN_TRAIN}), {test['n']} in the test part (need {MIN_TEST})"
+def min_trades(n_days):
+    """(tuning, test) trades a stock needs before it can be called Fit or No fit: 5 and 2 with 120 to 260 stored days, 15 and 6 with more."""
+    return (MIN_TRAIN_SHORT, MIN_TEST_SHORT) if n_days <= SHORT_HISTORY_DAYS else (MIN_TRAIN, MIN_TEST)
+
+
+def status_for(train, test, n_days=None):
+    need_tr, need_te = min_trades(n_days) if n_days else (MIN_TRAIN, MIN_TEST)
+    if train["n"] < need_tr or test["n"] < need_te:
+        return "not enough evidence", f"{train['n']} trades in the tuning part (need {need_tr}), {test['n']} in the test part (need {need_te})"
     ok_tr, bad_tr = passes(train)
     ok_te, bad_te = passes(test)
     if ok_tr and ok_te:
@@ -330,14 +339,16 @@ def analyse(symbol, tier, min_score=DEFAULT_MIN_SCORE, with_trades=False):
                 out["baseline"].append((b["net_pct"], i >= split))
     train, test = [t for t in trades if not t["test"]], [t for t in trades if t["test"]]
     mt, me = metrics(train), metrics(test)
-    st, why = status_for(mt, me)
+    need_tr, need_te = min_trades(n)
+    st, why = status_for(mt, me, n)
     now_f = feature_at(all_bars, len(all_bars) - 1, warm) if len(all_bars) > warm else None
     today = evaluate(now_f, tier) if now_f else None
     if today:
         today.update(verdict=now_f["verdict"], rsi=now_f["rsi"], ma_buy=now_f["ma_buy"], ma_sell=now_f["ma_sell"], date=all_bars[-1]["d"],
                      intraday=bool(all_bars[-1]["provisional"]))
     row.update(status=st, reason=why, train=mt, test=me, guessed=sum(1 for t in trades if t["guessed"]), locked=sum(1 for t in trades if t["locked"]),
-               train_ok=passes(mt)[0] if mt["n"] >= MIN_TRAIN else None, test_ok=passes(me)[0] if me["n"] >= MIN_TEST else None, today=today)
+               train_ok=passes(mt)[0] if mt["n"] >= need_tr else None, test_ok=passes(me)[0] if me["n"] >= need_te else None, today=today,
+               need_train=need_tr, need_test=need_te, thin=need_tr < MIN_TRAIN, zone=zone_of(_bucket_stats(out["independent"]), today))
     if with_trades:
         out["trades"] = trades
     return out
@@ -360,6 +371,59 @@ def _bucket_stats(rows):
         sel = [r for r in rows if lo <= r[0] < hi]
         out.append({"from": lo, "to": min(hi, 100), "all": _stats([r[1] for r in sel]), "test": _stats([r[1] for r in sel if r[2]])})
     return out
+
+
+def _band(b):
+    lab = "%d-%d" % (b["from"], b["to"])
+    return {"label": lab, "from": b["from"], "to": b["to"], **{k: b["all"][k] for k in ("n", "win_rate", "avg_net", "profit_factor")}}
+
+
+def zone_of(buckets, today=None):
+    """One stock's score zones, from its own bucket stats (_bucket_stats of that stock's signals only).
+    best = the band with the highest profit factor among bands with at least BUCKET_MIN_TRADES trades and a positive average net return
+    (None when no band was profitable). extended = today's score is over 80 while the stock's 80-100 band lost money on average: buying it now is
+    chasing a peak that, for this stock, did not pay. `pill` is the warning text the pages show."""
+    bands = [_band(b) for b in buckets]
+    good = [b for b in bands if b["n"] >= BUCKET_MIN_TRADES and b["profit_factor"] is not None and (b["avg_net"] or 0) > 0]
+    best = max(good, key=lambda b: (b["profit_factor"], b["avg_net"])) if good else None
+    high = bands[-1] if bands else None
+    score = (today or {}).get("score")
+    ext = bool(score is not None and score > 80 and high and high["n"] >= 1 and high["avg_net"] is not None and high["avg_net"] < 0)
+    pill = None
+    if ext:
+        pill = "Extended (>80) \u2014 Best Edge: %s" % best["label"] if best else "Extended (>80) \u2014 no profitable score zone yet"
+    return {"best": best, "high": high, "bands": bands, "score": score, "extended": ext, "pill": pill}
+
+
+_zone_cache = {"at": 0.0, "gen": None, "data": {}}
+_zone_one = {}
+
+
+def zones():
+    """{symbol: zone} for every stock in the saved Score Lab report (read at most once a minute). Empty until a run has finished."""
+    if time.time() - _zone_cache["at"] < 60:
+        return _zone_cache["data"]
+    rep = get_report()
+    data = {r["symbol"]: r["zone"] for r in (rep or {}).get("rows", []) if r.get("zone")}
+    _zone_cache.update(at=time.time(), data=data)
+    return data
+
+
+def zone_for(symbol, ttl=900):
+    """The zone of one stock, worked out now from its stored history (Stock Detail), kept for 15 minutes. None when it has under 120 stored days."""
+    symbol = safe_symbol(symbol)
+    hit = _zone_one.get(symbol)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    c = db.row("SELECT tier FROM companies WHERE symbol=?", (symbol,))
+    z = (analyse(symbol, (c or {}).get("tier") or "HIGH")["row"]).get("zone")
+    _zone_one[symbol] = (time.time(), z)
+    return z
+
+
+def clear_zone_cache():
+    _zone_cache.update(at=0.0, data={})
+    _zone_one.clear()
 
 
 def _persistence(rows):
@@ -436,12 +500,14 @@ def run_report(params=None, progress=None):
     bl = [b[0] for b in base]
     bt = [b[0] for b in base if b[1]]
     rep = {"generated": iso(), "seconds": round(time.time() - t0, 1), "params": p, "assumptions": ASSUMPTIONS, "weights": WEIGHTS, "fit_rules": FIT,
-           "rules": RULES, "split": {"test_fraction": TEST_FRAC, "min_train": MIN_TRAIN, "min_test": MIN_TEST},
+           "rules": RULES, "split": {"test_fraction": TEST_FRAC, "min_train": MIN_TRAIN, "min_test": MIN_TEST, "min_train_short": MIN_TRAIN_SHORT, "min_test_short": MIN_TEST_SHORT,
+                     "short_history_days": SHORT_HISTORY_DAYS},
            "counts": counts, "stocks": len(rows), "persistence": _persistence(rows), "buckets": _bucket_stats(indep),
            "baseline": {"all": _stats(bl), "test": _stats(bt)},
            "rows": sorted(rows, key=lambda r: ({"fits": 0, "no fit": 1, "not enough evidence": 2}.get(r["status"], 3),
                                                 -(r["test"]["avg_net"] if r["test"]["avg_net"] is not None else -99)))}
     db.set_kv("dayscore_report", rep)
+    clear_zone_cache()
     return rep
 
 

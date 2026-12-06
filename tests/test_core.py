@@ -1337,8 +1337,34 @@ class TestScanner(Base):
         self.assertEqual(r["bought"], [])
         self.assertTrue(any("no fresh Investing" in c["result"] for c in r["considered"]))
 
+    def test_max_score_cap_skips_overextended_stocks_and_shows_the_best_zone(self):
+        from psx_app import dayscore as ds
+        scanner.set_cfg(self.pid, {"budget": 300000, "min_score": 0, "max_score": 0})
+        r = scanner.scan(self.pid, force=True)
+        scored = [c for c in r["considered"] if c.get("score") is not None]
+        self.assertTrue(scored)
+        cap = round(sorted(c["score"] for c in scored)[len(scored) // 2] - 0.05, 2)      # about half of them are above it
+        self.pid = trading.create_profile("Scan2", 1_000_000)                          # the first scan bought some: a fresh profile sees them all again
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_score": cap, "min_score": 0})
+        z = ds.zone_of(ds._bucket_stats([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True)]), {"score": 70})
+        db.set_kv("dayscore_report", {"generated": util.iso(), "rules": ds.RULES, "params": {}, "rows": [{"symbol": scored[0]["symbol"], "zone": z}]})
+        ds.clear_zone_cache()
+        self.addCleanup(ds.clear_zone_cache)
+        r = scanner.scan(self.pid, force=True)
+        capped = [c for c in r["considered"] if c.get("score") is not None and c["score"] > cap]
+        self.assertTrue(capped, [c.get("score") for c in r["considered"]])
+        for c in capped:
+            self.assertIn("above the cap", c["result"])
+            self.assertIn("not chasing", c["result"])
+        self.assertTrue(all(b["score"] <= cap for b in r["bought"]))
+        self.assertTrue(any("above the cap" in n for n in r["notes"]))
+        self.assertEqual([c.get("best_zone") for c in r["considered"] if c["symbol"] == scored[0]["symbol"]], ["70-80"])
+        scanner.set_cfg(self.pid, {"max_score": 0})                                    # no cap: nothing is skipped for being too high
+        r = scanner.scan(self.pid, force=True)
+        self.assertFalse(any("above the cap" in c.get("result", "") for c in r["considered"]))
+
     def test_min_score_and_paused_and_market_closed(self):
-        scanner.set_cfg(self.pid, {"budget": 300000, "min_score": 99.9})
+        scanner.set_cfg(self.pid, {"budget": 300000, "min_score": 99.9, "max_score": 0})
         r = scanner.scan(self.pid, force=True)
         self.assertEqual(r["bought"], [])
         self.assertTrue(any("below minimum" in c["result"] for c in r["considered"]))
@@ -8318,6 +8344,110 @@ class TestHorizonRulesAndTableTask(Base):
     def test_the_page_shows_a_gray_watchlist_badge_and_a_watchlist_pill(self):
         for needle in (".hz.watch{background:#eef0f3;color:#667085", "h.active===false?'watch':h.horizon", "['watch','Watchlist']", "c.hz.active===false",
                        "Watchlist: wait for BUY", "r.active===false?"):
+            self.assertIn(needle, self.html, needle)
+
+    # ---- round 3: trade minimums, score zones and the score cap ----
+    def test_stocks_with_120_to_260_days_need_only_5_and_2_trades(self):
+        from psx_app import dayscore as ds
+        self.assertEqual((ds.min_trades(120), ds.min_trades(205), ds.min_trades(260)), ((5, 2),) * 3)
+        self.assertEqual((ds.min_trades(261), ds.min_trades(400)), ((15, 6),) * 2)
+        good = {"n": 6, "win_rate": 70.0, "avg_net": 1.2, "profit_factor": 2.4, "top_share": 25.0, "avg_days": 2, "exits": {}}
+        mfl_tr = dict(good, n=5)                                                       # MFL: 5 tuning trades, 6 in the unseen part
+        st, why = ds.status_for(mfl_tr, good, 205)
+        self.assertEqual(st, "fits", why)                                              # used to be "not enough evidence" (needed 15 and 6)
+        bad = dict(good, win_rate=40.0, avg_net=-0.3, profit_factor=0.7)
+        self.assertEqual(ds.status_for(mfl_tr, bad, 205)[0], "no fit")
+        st, why = ds.status_for(dict(good, n=4), good, 205)
+        self.assertEqual(st, "not enough evidence")
+        self.assertIn("need 5", why)
+        self.assertIn("need 2", why)
+        self.assertEqual(ds.status_for(mfl_tr, good, 400)[0], "not enough evidence")   # a long history still needs 15 and 6
+        self.assertEqual(ds.status_for(mfl_tr, good)[0], "not enough evidence")
+
+    def test_a_real_run_marks_a_short_history_row_with_its_own_trade_minimums(self):
+        from psx_app import dayscore as ds
+        xmlstore.save_history("MFL", self.bars(205, seed=9, drift=0.002), "test", eod_fetched=True)
+        row = ds.analyse("MFL", "HIGH", min_score=40)["row"]
+        self.assertEqual((row["need_train"], row["need_test"], row["thin"]), (5, 2, True))
+        self.assertIn(row["status"], ("fits", "no fit", "not enough evidence"))
+        if row["status"] == "not enough evidence":
+            self.assertIn("need 5", row["reason"])
+        self.assertIn("zone", row)
+
+    def test_the_card_says_under_120_stored_days(self):
+        self.assertIn("under 120 stored days", self.html)
+        self.assertNotIn("~320", self.html)
+
+    def _buckets(self, rows):
+        from psx_app import dayscore as ds
+        return ds._bucket_stats(rows)
+
+    def test_each_stock_gets_its_best_score_band_by_profit_factor(self):
+        from psx_app import dayscore as ds
+        # (score, net %, in test part): 70-80 wins and loses little, 60-70 is mixed, 80+ loses
+        rows = [(72, 2.0, False), (74, 1.5, False), (78, -0.5, True), (77, 2.5, True),
+                (65, 1.0, False), (66, -1.0, False), (68, 0.4, True),
+                (85, -2.0, False), (88, -1.0, True), (83, 0.5, False), (55, 0.2, False), (56, 0.1, True)]
+        z = ds.zone_of(self._buckets(rows), {"score": 82.0})
+        self.assertEqual(z["best"]["label"], "70-80")
+        self.assertGreater(z["best"]["profit_factor"], 3)
+        self.assertEqual(z["best"]["n"], 4)
+        self.assertLess(z["high"]["avg_net"], 0)
+        self.assertTrue(z["extended"])
+        self.assertEqual(z["pill"], "Extended (>80) \u2014 Best Edge: 70-80")
+        # not above 80 today: no warning, the zone is still reported
+        z2 = ds.zone_of(self._buckets(rows), {"score": 78.0})
+        self.assertFalse(z2["extended"])
+        self.assertIsNone(z2["pill"])
+        self.assertEqual(z2["best"]["label"], "70-80")
+        # an 80-100 band that made money is no warning
+        good_high = rows[:7] + [(85, 2.0, False), (88, 1.0, True), (83, 0.5, False)]
+        self.assertFalse(ds.zone_of(self._buckets(good_high), {"score": 90.0})["extended"])
+        # no 80-100 history at all: no evidence, no warning
+        self.assertFalse(ds.zone_of(self._buckets(rows[:7]), {"score": 90.0})["extended"])
+        # a band needs 3 trades to be "best"; none profitable: no best zone, the pill still warns
+        loser = [(72, -1.0, False), (74, -0.5, False), (76, -0.4, True), (85, -2.0, False)]
+        z3 = ds.zone_of(self._buckets(loser), {"score": 90.0})
+        self.assertIsNone(z3["best"])
+        self.assertTrue(z3["extended"])
+        self.assertEqual(z3["pill"], "Extended (>80) \u2014 no profitable score zone yet")
+        self.assertEqual(ds.zone_of(self._buckets([]), None)["best"], None)
+
+    def test_opportunities_and_stock_detail_carry_the_zone_and_the_pill(self):
+        from psx_app import dayscore as ds
+        self.seed()
+        z = ds.zone_of(self._buckets([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (85, -2.0, False), (88, -1.0, True)]), {"score": 84.0})
+        self.assertTrue(z["extended"])
+        db.set_kv("dayscore_report", {"generated": util.iso(), "rules": ds.RULES, "params": {}, "rows": [
+            {"symbol": "DEM01", "status": "fits", "zone": z, "train": {}, "test": {}}]})
+        ds.clear_zone_cache()
+        self.addCleanup(ds.clear_zone_cache)
+        topstocks._cache.clear()
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        rows = {r["symbol"]: r for r in c.get("/api/opportunities").get_json()["companies"]}
+        self.assertEqual(rows["DEM01"]["zone"]["pill"], "Extended (>80) \u2014 Best Edge: 70-80")
+        self.assertIsNone(rows["DEM02"]["zone"])                                       # not in the last Score Lab run
+        det = c.get("/api/stock/DEM03").get_json()
+        self.assertIn("score_zone", det)
+        for needle in ("function zoneChip", "class=\"ext\"", ".ext{display:inline-block;background:#fff4d6", "zoneChip(c.zone)", "zoneChip(r.score_zone)",
+                       "Best zone <b>", "x.best_zone", "r.row.zone.bands"):
+            self.assertIn(needle, self.html, needle)
+
+    def test_the_score_cap_is_a_saved_setting_with_default_85(self):
+        self.assertEqual(scanner.DEFAULT_CFG["max_score"], 85.0)
+        pid = trading.create_profile("Cap", 1_000_000)
+        self.assertEqual(scanner.get_cfg(pid)["max_score"], 85.0)
+        scanner.set_cfg(pid, {"max_score": 80})
+        self.assertEqual(scanner.get_cfg(pid)["max_score"], 80.0)
+        scanner.set_cfg(pid, {"max_score": 0})                                         # 0 = no cap
+        self.assertEqual(scanner.get_cfg(pid)["max_score"], 0.0)
+        for bad in (-1, 101, "x"):
+            with self.assertRaises((ValueError, trading.OrderError)):
+                scanner.set_cfg(pid, {"max_score": bad})
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(pid, {"min_score": 70, "max_score": 60})                   # a cap under the minimum would block every buy
+        for needle in ('id="scMaxScore"', "Max Score Cap (avoid overextended entries)", "$('scMaxScore').value=c.max_score??85", "max_score:+$('scMaxScore').value||0"):
             self.assertIn(needle, self.html, needle)
 
     def test_the_page_has_one_table_layout_for_every_risk_group(self):
