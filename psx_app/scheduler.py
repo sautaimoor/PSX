@@ -70,6 +70,11 @@ def tick():
         except Exception:
             log.exception("price alerts")
         try:
+            from . import ticket
+            ticket.run_checks()
+        except Exception:
+            log.exception("stop and target checks")
+        try:
             from . import nccpl
             nccpl.run_inbox()
         except Exception:

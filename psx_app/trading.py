@@ -98,7 +98,7 @@ def reset_profile(pid):
 
 
 # ---------------- orders ----------------
-def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=None):
+def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=None, stop_p=None, target_p=None):
     symbol = safe_symbol(symbol)
     side = (side or "").upper()
     try:
@@ -107,6 +107,8 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
         raise OrderError("Shares must be a whole number")
     if side not in ("BUY", "SELL") or shares <= 0:
         raise OrderError("Order needs side BUY/SELL and a positive number of shares")
+    if (stop_p or target_p) and side != "BUY":
+        raise OrderError("A stop-loss and target can only be saved with a buy")
     with db.tx() as c:
         p = c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone()
         if not p:
@@ -134,13 +136,19 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
             total = gross + fee
             if total > p["cash_p"]:
                 raise OrderError(f"Not enough cash: need PKR {total/100:,.2f}, have PKR {p['cash_p']/100:,.2f}")
+            if stop_p is not None and not 0 < int(stop_p) < price:
+                raise OrderError(f"The stop-loss (PKR {int(stop_p) / 100:,.2f}) must be above zero and below the buy price (PKR {price / 100:,.2f})")
+            if target_p is not None and int(target_p) <= price:
+                raise OrderError(f"The target (PKR {int(target_p) / 100:,.2f}) must be above the buy price (PKR {price / 100:,.2f})")
             c.execute("UPDATE profiles SET cash_p=cash_p-? WHERE id=?", (total, pid))
             if h:
                 c.execute("UPDATE holdings SET shares=shares+?, cost_p=cost_p+?, fee_p=?, manual_lock=? WHERE profile_id=? AND symbol=?",
                           (shares, total, _held_fee(h) + fee, 1 if (source == "MANUAL" or h["manual_lock"]) else 0, pid, symbol))
+                if stop_p is not None or target_p is not None:           # a new ticket replaces the levels of the position it adds to
+                    c.execute("UPDATE holdings SET stop_p=?, target_p=?, stop_hit=0, target_hit=0 WHERE profile_id=? AND symbol=?", (stop_p, target_p, pid, symbol))
             else:
-                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p) VALUES(?,?,?,?,?,?,?)",
-                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee))
+                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p,stop_p,target_p) VALUES(?,?,?,?,?,?,?,?,?)",
+                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee, stop_p, target_p))
             realized = 0
         else:
             if not h or h["shares"] < shares:
@@ -237,6 +245,20 @@ def watchlist(pid):
 
 
 # ---------------- portfolio & scorecard ----------------
+def _levels(h, price):
+    """The stop-loss and target saved with a position, and where the price stands against them (all PKR, None when not set)."""
+    stop, target = h.get("stop_p"), h.get("target_p")
+    state = None
+    if stop or target:
+        state = "stop_hit" if stop and price and price <= stop else "target_hit" if target and price and price >= target else "active"
+    return {"stop": pkr(stop) if stop else None, "target": pkr(target) if target else None,
+            "stop_pct": round((stop / price - 1) * 100, 1) if stop and price else None,          # negative: how far below the price now
+            "target_pct": round((target / price - 1) * 100, 1) if target and price else None,    # positive: how far above the price now
+            "loss_at_stop": pkr(h["cost_p"] - h["shares"] * stop) if stop else None,            # what is lost against cost if the stop is reached (before the sell charges)
+            "gain_at_target": pkr(h["shares"] * target - h["cost_p"]) if target else None,
+            "levels_state": state}
+
+
 def portfolio(pid):
     p = get_profile(pid)
     holds = db.rows("SELECT h.*, c.price_p, c.change_pct, c.name, c.shariah FROM holdings h "
@@ -264,7 +286,7 @@ def portfolio(pid):
             "verdict": sig.get("verdict"), "signal_source": sig.get("source"), "rsi": sig.get("rsi"),
             "macd": sig.get("macd"), "ma_buy": sig.get("ma_buy"), "ma_sell": sig.get("ma_sell"),
             "signal_ts": sig.get("ts"), "manual_lock": bool(h["manual_lock"]), "owner": own.get(h["symbol"], "auto"), "change_pct": h["change_pct"],
-            "shariah": h["shariah"],
+            "shariah": h["shariah"], **_levels(h, price),
         })
     realized = db.row("SELECT COALESCE(SUM(realized_p),0) AS r, COALESCE(SUM(fee_p),0) AS f FROM trades "
                       "WHERE profile_id=? AND epoch=?", (pid, p["epoch"]))

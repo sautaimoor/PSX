@@ -9,8 +9,8 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
-from .util import pkr, iso, safe_symbol, age_minutes
+from . import dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket
+from .util import pkr, iso, safe_symbol, age_minutes, to_p
 
 log = logging.getLogger("psx.web")
 
@@ -247,8 +247,21 @@ def create_app():
     @api
     def order():
         b = body()
-        t = trading.place_order(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], "MANUAL", b.get("reason", ""))
+        stop = None if b.get("stop") in (None, "") else to_p(float(b["stop"]))
+        target = None if b.get("target") in (None, "") else to_p(float(b["target"]))
+        reason = b.get("reason", "") or (f"Trade ticket: stop PKR {float(b['stop']):,.2f}" + (f", target PKR {float(b['target']):,.2f}" if target else "") if stop else "")
+        t = trading.place_order(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], "MANUAL", reason, stop_p=stop, target_p=target)
         return {"trade": t}
+
+    @app.get("/api/ticket/<symbol>")
+    @api
+    def trade_ticket(symbol):
+        """The guided buy ticket: levels, sizing for 0.5 / 1 / 2% risk, order value, max loss and coaching warnings. Places nothing."""
+        pid = request.args.get("profile_id", type=int)
+        if not pid:
+            raise ValueError("profile_id is required")
+        a = request.args
+        return ticket.plan(pid, safe_symbol(symbol), shares=a.get("shares"), risk_pct=a.get("risk_pct"), stop=a.get("stop"), target=a.get("target"))
 
     # ---------- price orders (buy/sell when the price reaches a level; manual trading) ----------
     @app.get("/api/priceorders/<int:pid>")

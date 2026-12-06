@@ -16,7 +16,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import charges, config, db, util, performance  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders, ticket  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -4528,8 +4528,10 @@ class TestTopStocks(Base):
     def test_the_stock_page_has_both_lists(self):
         from pathlib import Path
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
-        for needle in ("Top 10 stocks", "My stocks", 'id="topTable"', 'id="myTable"', 'id="topKinds"', "window.pickStock="):
+        for needle in ("Top 10 stocks", "My stocks", 'id="topTable"', 'id="topKinds"', "window.pickStock="):
             self.assertTrue(needle in html, "missing from the page: " + needle)
+        self.assertNotIn('id="myTable"', html)       # one panel: My stocks is a tab beside Best set-ups, not a second list further down
+        self.assertIn("['mine','My stocks']", html)
 
 
 SEC_HEAD = ["CLIENT TYPE", "SEC CODE", "SECTOR NAME", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
@@ -4740,15 +4742,23 @@ class TestScreener(Base):
         flat = [100.0] * 25
         self.assertEqual(trig(flat + [99.0, 99.0, 99.0, 105.0], 2.0, {}), "20MA Breakout + Vol")
         self.assertEqual(trig(flat + [99.0, 99.0, 99.0, 105.0], 0.8, {}), "20MA Breakout")
-        self.assertEqual(trig([100.0 - i for i in range(30)] + [71.0, 74.0], 1.0, {}), "RSI Bounce")
-        self.assertEqual(trig(flat, 1.5, {"ma_buy": 10, "ma_sell": 2}), "Trend + Volume")
+        self.assertEqual(trig([100.0 - i for i in range(30)] + [71.0, 74.0], 1.0, {}), "Oversold Bounce")
+        up = {"ma_buy": 10, "ma_sell": 2}
+        self.assertEqual(trig(flat, 1.5, up, chg=-0.8), "Pullback in Uptrend")
+        self.assertEqual(trig(flat, 1.5, {"ma_buy": 2, "ma_sell": 10}, chg=-0.8), "Early Set-up")      # a dip in a downtrend is not a pullback
+        self.assertEqual(trig(flat, 2.0, up, chg=1.2), "Breakout + High Vol")
+        self.assertEqual(trig(flat, 1.9, up, chg=1.2), "Uptrend Intact")                                # up on only 1.9x the usual volume
+        self.assertEqual(trig(flat, 0.8, {}, chg=0.1, flow_pts=70), "Quiet Accumulation")
+        self.assertEqual(trig(flat, 1.4, {}, chg=0.1, flow_pts=70), "Early Set-up")                     # volume is not low, so it is not quiet
+        self.assertEqual(trig(flat, 0.8, {}, chg=0.1, flow_pts=60), "Early Set-up")                     # sector flow is not high enough
+        self.assertEqual(trig(flat, 3.0, up, chg=-1.0), "Pullback in Uptrend")                          # volume only counts when the stock is up
         self.assertEqual(trig(flat, 0.9, {"ma_buy": 10, "ma_sell": 2}), "Uptrend Intact")
         self.assertEqual(trig([100.0 + i for i in range(30)], 1.0, {"ma_buy": 3, "ma_sell": 9}), "Momentum Build")
         self.assertEqual(trig([], None, {}), "Early Set-up")
         for it in topstocks.top("setups")["items"]:
             self.assertTrue(2 <= len(it["reason"].replace("+ ", "").split()) <= 4, it["reason"])
         turn = [100.0 - i * 0.8 for i in range(40)] + [68.5 + i * 2.5 for i in range(6)]   # a long fall, then a sharp turn up
-        self.assertIn(trig(turn, 1.0, {}), ("MACD Cross", "20MA Breakout", "RSI Bounce"))
+        self.assertIn(trig(turn, 1.0, {}), ("MACD Cross", "20MA Breakout", "Oversold Bounce"))
 
     def test_stop_loss_is_1_5_times_the_20_day_average_range_between_2_and_7_5_percent(self):
         bars = [{"d": f"2026-10-{i:02d}", "c": 100.0, "v": 1, "provisional": False, "h": 102.0, "l": 98.0} for i in range(1, 29)]
@@ -7277,6 +7287,184 @@ class TestDayScore(Base):
         html = c.get("/").get_data(as_text=True)
         for needle in ("Score Lab", 'id="labRun"', 'id="labOut"', "/api/dayscore/run", 'data-t="lab"', "labStart(true)", 'id="labSort"', "loadLab(false)", 'id="labSig"', 'id="labSrc"', "STRONG SELL to STRONG BUY"):
             self.assertIn(needle, html)
+
+
+class TestTicket(Base):
+    """Guided trade ticket: smart levels, 1%-rule sizing, coach warnings, saved stop/target, alerts."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        self.pid = trading.create_profile("Tk", 1_000_000)
+        self.app = web.create_app()
+        self.c = self.app.test_client()
+        self.c.post("/login", data={"password": "secret123"})
+        with self.c.session_transaction() as s:
+            self.csrf = s["csrf"]
+
+    def setv(self, sym, **cols):
+        with db.tx() as c:
+            for k, v in cols.items():
+                c.execute(f"UPDATE companies SET {k}=? WHERE symbol=?", (v, sym))
+        topstocks._cache.clear()
+
+    def test_levels_are_1_5_ranges_below_and_2x_that_above(self):
+        t = ticket.plan(self.pid, "DEM01")
+        self.assertEqual(t["entry"], util.pkr(db.row("SELECT price_p FROM companies WHERE symbol='DEM01'")["price_p"]))
+        self.assertTrue(2.0 <= t["stop"]["pct"] <= 7.5)
+        self.assertAlmostEqual(t["stop"]["price"], t["entry"] * (1 - t["stop"]["pct"] / 100), delta=0.01)
+        self.assertAlmostEqual(t["target"]["price"] - t["entry"], 2 * (t["entry"] - t["stop"]["price"]), delta=0.02)
+        self.assertEqual(t["reward_risk"], 2.0)
+        self.assertEqual(t["stop"]["loss_per_share"], round(t["entry"] - t["stop"]["price"], 2))
+
+    def test_shares_follow_the_equity_risk_rule(self):
+        t = ticket.plan(self.pid, "DEM01", stop=None)
+        per = t["entry"] - t["stop"]["price"]
+        self.assertEqual([o["risk_pct"] for o in t["risk_options"]], [0.5, 1.0, 2.0])
+        self.assertEqual([o["label"] for o in t["risk_options"]], ["Safe", "Standard", "Aggressive"])
+        for o in t["risk_options"]:
+            want = min(int(1_000_000 * o["risk_pct"] / 100 / per + 1e-9), t["max_shares_for_cash"])
+            self.assertEqual(o["shares"], want)
+        self.assertEqual(ticket.size(1_000_000, 1, 100.0, 95.0), 2000)
+        self.assertEqual(ticket.size(1_000_000, 0.5, 100.0, 93.0), 714)          # floor, never round up
+        self.assertEqual(ticket.size(1_000_000, 1, 100.0, 100.0), 0)
+        one = ticket.plan(self.pid, "DEM01", risk_pct=1)["sizing"]
+        self.assertEqual(one["shares"], next(o for o in t["risk_options"] if o["risk_pct"] == 1.0)["shares"])
+        self.assertAlmostEqual(one["max_loss"], one["shares"] * per, delta=0.02)
+        self.assertAlmostEqual(one["order_value"], one["shares"] * t["entry"], delta=0.02)
+        self.assertLessEqual(one["risk_of_equity_pct"], 1.0)
+
+    def test_manual_shares_and_edited_levels(self):
+        e = ticket.plan(self.pid, "DEM01")["entry"]
+        t = ticket.plan(self.pid, "DEM01", shares=100, stop=round(e * 0.9, 2), target=round(e * 1.3, 2))
+        self.assertEqual(t["sizing"]["shares"], 100)
+        self.assertIsNone(t["sizing"]["risk_pct"])
+        self.assertAlmostEqual(t["stop"]["pct"], 10.0, delta=0.05)
+        self.assertAlmostEqual(t["sizing"]["max_loss"], 100 * (e - round(e * 0.9, 2)), delta=0.02)
+        self.assertAlmostEqual(t["reward_risk"], 3.0, delta=0.05)
+        with self.assertRaises(ValueError):
+            ticket.plan(self.pid, "DEM01", stop=e + 1)
+        with self.assertRaises(ValueError):
+            ticket.plan(self.pid, "DEM01", stop=0)
+        with self.assertRaises(ValueError):
+            ticket.plan(self.pid, "DEM01", target=e - 1)
+
+    def test_shares_are_cut_to_the_cash(self):
+        small = trading.create_profile("Small", 20_000)
+        t = ticket.plan(small, "DEM01", stop=None, risk_pct=2.0)
+        self.assertTrue(t["sizing"]["capped_by_cash"] or t["sizing"]["shares"] * t["entry"] <= 20_000)
+        self.assertLessEqual(t["sizing"]["total_cost"], 20_000)
+        self.assertTrue(t["can_buy"] or t["sizing"]["shares"] == 0)
+        big = ticket.plan(small, "DEM01", shares=10_000_000)
+        self.assertIn("cash", [w["id"] for w in big["warnings"]])
+        self.assertFalse(big["can_buy"])
+
+    def test_coach_warns_in_a_downtrend_and_for_high_risk(self):
+        up = ticket.plan(self.pid, "DEM01")
+        self.assertNotIn("weak_market", [w["id"] for w in up["warnings"]])
+        with db.tx() as c:                                    # every KSE-100 stock falls below its 20-day average
+            c.execute("UPDATE companies SET price_p=price_p/3 WHERE in_kse100=1")
+        topstocks._cache.clear()
+        down = ticket.plan(self.pid, "DEM01")
+        self.assertEqual(down["market"]["label"], "Downtrend")
+        w = next(x for x in down["warnings"] if x["id"] == "weak_market")
+        self.assertIn("Weak market", w["text"])
+        self.assertIn("0.5% risk", w["text"])
+        self.assertEqual(w["level"], "warn")
+        self.assertTrue(down["can_buy"])                        # a warning never blocks
+
+    def test_coach_warns_when_a_sector_passes_30_percent(self):
+        self.setv("DEM01", sector="0804")
+        self.setv("DEM02", sector="0804")
+        self.setv("DEM03", sector="0807")
+        trading.place_order(self.pid, "DEM03", "BUY", 100, "MANUAL", "x")           # something else is invested first
+        t = ticket.plan(self.pid, "DEM01", shares=1000)
+        self.assertIn("sector", [w["id"] for w in t["warnings"]])
+        self.assertGreater(t["sector_exposure"]["after_pct"], 30)
+        tiny = ticket.plan(self.pid, "DEM01", shares=1)
+        self.assertNotIn("sector", [w["id"] for w in tiny["warnings"]] if tiny["sector_exposure"]["after_pct"] <= 30 else [])
+        empty = trading.create_profile("Empty", 1_000_000)
+        self.assertNotIn("sector", [w["id"] for w in ticket.plan(empty, "DEM01", shares=1000)["warnings"]])   # nothing else invested
+
+    def test_the_stop_and_target_are_saved_with_the_position(self):
+        e = ticket.plan(self.pid, "DEM01")["entry"]
+        stop, target = round(e * 0.95, 2), round(e * 1.10, 2)
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "ticket", stop_p=util.to_p(stop), target_p=util.to_p(target))
+        h = next(x for x in trading.portfolio(self.pid)["holdings"] if x["symbol"] == "DEM01")
+        self.assertEqual((h["stop"], h["target"]), (stop, target))
+        self.assertLess(h["stop_pct"], 0)
+        self.assertGreater(h["target_pct"], 0)
+        self.assertEqual(h["levels_state"], "active")
+        self.assertAlmostEqual(h["loss_at_stop"], 100 * h["avg_cost"] - 100 * stop, delta=0.5)      # against what the position cost, buy charges included
+        plain = next(x for x in trading.portfolio(self.pid)["holdings"] if x["symbol"] != "DEM01") if len(trading.portfolio(self.pid)["holdings"]) > 1 else None
+        self.assertIsNone(plain)
+        trading.place_order(self.pid, "DEM02", "BUY", 10, "MANUAL", "no levels")
+        g = next(x for x in trading.portfolio(self.pid)["holdings"] if x["symbol"] == "DEM02")
+        self.assertIsNone(g["stop"])
+        self.assertIsNone(g["levels_state"])
+
+    def test_bad_levels_are_refused_at_the_order(self):
+        e = ticket.plan(self.pid, "DEM01")["entry"]
+        for kw in ({"stop_p": util.to_p(e + 1)}, {"stop_p": 0 + 0, "target_p": util.to_p(e - 1)}, {"target_p": util.to_p(e - 0.5)}):
+            with self.assertRaises(trading.OrderError):
+                trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "x", **{k: v for k, v in kw.items() if v})
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "x")
+        with self.assertRaises(trading.OrderError):
+            trading.place_order(self.pid, "DEM01", "SELL", 5, "MANUAL", "x", stop_p=util.to_p(e * 0.9))
+
+    def test_a_second_buy_with_new_levels_replaces_them_and_rearms_the_alert(self):
+        e = ticket.plan(self.pid, "DEM01")["entry"]
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "a", stop_p=util.to_p(e * 0.95), target_p=util.to_p(e * 1.1))
+        with db.tx() as c:
+            c.execute("UPDATE holdings SET stop_hit=1 WHERE symbol='DEM01'")
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "b", stop_p=util.to_p(e * 0.9), target_p=util.to_p(e * 1.2))
+        h = db.row("SELECT * FROM holdings WHERE symbol='DEM01'")
+        self.assertEqual((h["stop_p"], h["target_p"], h["stop_hit"]), (util.to_p(e * 0.9), util.to_p(e * 1.2), 0))
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "c")                     # no levels given: the saved ones stay
+        self.assertEqual(db.row("SELECT stop_p FROM holdings WHERE symbol='DEM01'")["stop_p"], util.to_p(e * 0.9))
+
+    def test_reaching_a_level_raises_one_alert_and_sells_nothing(self):
+        e = ticket.plan(self.pid, "DEM01")["entry"]
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "a", stop_p=util.to_p(e * 0.95), target_p=util.to_p(e * 1.1))
+        self.assertEqual(ticket.run_checks(), 0)                                             # price is between the two
+        self.setv("DEM01", price_p=util.to_p(e * 0.94), quote_updated=util.iso())
+        self.assertEqual(ticket.run_checks(), 1)
+        self.assertEqual(ticket.run_checks(), 0)                                             # once per level
+        ev = db.rows("SELECT * FROM events WHERE profile_id=? AND kind='alert'", (self.pid,))
+        self.assertEqual(len(ev), 1)
+        self.assertIn("Stop-loss reached", ev[0]["message"])
+        self.assertIn("Nothing was sold", ev[0]["message"])
+        self.assertEqual(db.row("SELECT shares FROM holdings WHERE symbol='DEM01'")["shares"], 10)
+        self.assertEqual(next(x for x in trading.portfolio(self.pid)["holdings"] if x["symbol"] == "DEM01")["levels_state"], "stop_hit")
+        self.setv("DEM01", price_p=util.to_p(e * 1.2), quote_updated=util.iso())
+        self.assertEqual(ticket.run_checks(), 1)
+        self.assertIn("Target reached", db.rows("SELECT message FROM events WHERE kind='alert' ORDER BY id DESC")[0]["message"])
+
+    def test_an_old_quote_never_fires_an_alert(self):
+        e = ticket.plan(self.pid, "DEM01")["entry"]
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "a", stop_p=util.to_p(e * 0.95))
+        self.setv("DEM01", price_p=util.to_p(e * 0.5), quote_updated="2020-01-01T10:00:00+05:00")
+        self.assertEqual(ticket.run_checks(), 0)
+
+    def test_the_ticket_endpoint_and_the_order_endpoint(self):
+        r = self.c.get(f"/api/ticket/DEM01?profile_id={self.pid}&risk_pct=0.5")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        t = r.get_json()
+        self.assertEqual(t["sizing"]["risk_pct"], 0.5)
+        self.assertEqual(self.c.get("/api/ticket/DEM01").status_code, 400)                   # profile_id is required
+        bad = self.c.get(f"/api/ticket/DEM01?profile_id={self.pid}&stop=99999")
+        self.assertEqual(bad.status_code, 400)
+        r = self.c.post("/api/orders", json={"profile_id": self.pid, "symbol": "DEM01", "side": "BUY", "shares": t["sizing"]["shares"] or 10,
+                                             "stop": t["stop"]["price"], "target": t["target"]["price"]}, headers={"X-CSRF": self.csrf})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        h = db.row("SELECT stop_p, target_p FROM holdings WHERE symbol='DEM01'")
+        self.assertEqual((h["stop_p"], h["target_p"]), (util.to_p(t["stop"]["price"]), util.to_p(t["target"]["price"])))
+        pf = self.c.get(f"/api/portfolio/{self.pid}").get_json()
+        self.assertEqual(pf["holdings"][0]["stop"], t["stop"]["price"])
+        r = self.c.post("/api/orders", json={"profile_id": self.pid, "symbol": "DEM01", "side": "BUY", "shares": 1, "stop": 99999}, headers={"X-CSRF": self.csrf})
+        self.assertEqual(r.status_code, 400)
 
 
 if __name__ == "__main__":

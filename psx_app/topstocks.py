@@ -71,9 +71,29 @@ def _atr_pct(bars, n=20):
     return statistics.fmean(trs) / recent[-1]["c"] * 100, est
 
 
-def _trigger(closes, rvol, sig):
-    """A 2-4 word plain-English reason the stock is on the list."""
+def _trigger(closes, rvol, sig, chg=None, flow_pts=50.0):
+    """A 2-4 word plain-English reason the stock is on the list. The first rule that fits wins:
+
+    Breakout + High Vol    up today and trading at 2x its usual volume or more
+    Oversold Bounce        RSI under 40 and turning up
+    Pullback in Uptrend    down today while most moving averages still say buy
+    Quiet Accumulation     institutions are buying the sector (sector-flow score 65+) while the stock's own volume is below its average
+    20MA Breakout (+ Vol)  just moved above its 20-day average
+    MACD Cross             MACD just crossed above its signal line
+    then Uptrend Intact / Momentum Build / Early Set-up
+    """
     n = len(closes)
+    mb, ms = sig.get("ma_buy") or 0, sig.get("ma_sell") or 0
+    uptrend = bool(mb + ms) and mb / (mb + ms) >= 0.6
+    rs = ind.rsi_series(closes) if n >= 16 else []
+    if chg is not None and chg > 0 and (rvol or 0) >= 2.0:
+        return "Breakout + High Vol"
+    if len(rs) >= 2 and rs[-1] < 40 and rs[-1] > rs[-2]:
+        return "Oversold Bounce"
+    if chg is not None and chg < 0 and uptrend:
+        return "Pullback in Uptrend"
+    if flow_pts >= 65 and rvol is not None and rvol < 1.0:
+        return "Quiet Accumulation"
     if n >= 24:
         sma_now = sum(closes[-20:]) / 20
         if closes[-1] > sma_now and any(closes[-1 - k] <= sum(closes[-20 - k:-k]) / 20 for k in (1, 2, 3)):
@@ -81,13 +101,7 @@ def _trigger(closes, rvol, sig):
         h = [ind.macd_full(closes[:n - k])[2] for k in (0, 1, 2)]
         if h[0] is not None and h[0] > 0 and any(x is not None and x <= 0 for x in h[1:]):
             return "MACD Cross"
-        rs = ind.rsi_series(closes)
-        if len(rs) >= 5 and min(rs[-5:]) <= 38 and rs[-1] > min(rs[-5:]) + 4:
-            return "RSI Bounce"
-    mb, ms = sig.get("ma_buy") or 0, sig.get("ma_sell") or 0
-    if mb + ms and mb / (mb + ms) >= 0.6 and (rvol or 0) >= 1.2:
-        return "Trend + Volume"
-    if mb + ms and mb / (mb + ms) >= 0.6:
+    if uptrend:
         return "Uptrend Intact"
     return "Momentum Build" if n >= 21 and closes[-1] > closes[-21] else "Early Set-up"
 
@@ -100,6 +114,16 @@ def _stats(sym):
     atr, est = _atr_pct(bars)
     return {"closes": closes, "mom20": mom, "avg_vol": sum(vols) / len(vols) if len(vols) >= 5 else None,
             "vol20": ind.volatility_pct(closes, 20), "sma20": ind.sma(closes, 20), "atr20": atr, "atr_est": est}
+
+
+def stop_distance(st):
+    """(stop-loss distance in % below the price, how it was worked out): 1.5 x the 20-day average daily range, kept between 2% and 7.5%."""
+    if st["atr20"] is not None:
+        pct = _clamp(STOP_MULT * st["atr20"], STOP_MIN, STOP_MAX)
+        basis = f"{STOP_MULT:g} x the 20-day average daily range ({st['atr20']:.1f}%)" + (", estimated from closing prices" if st["atr_est"] else "")
+    else:
+        pct, basis = 4.0, "a default 4%: fewer than 21 days of prices are stored"
+    return round(pct, 1), basis                          # the percentage shown is the percentage used for the price
 
 
 # ---------------- scoring pieces ----------------
@@ -159,15 +183,11 @@ def _build(c, sig, st, flows, maxabs, low, high):
              "technicals_pts": round(tech * WEIGHTS["technicals"] / 100, 1), "liquidity_pts": round(liq * WEIGHTS["liquidity"] / 100, 1),
              "flow_pts": round(flow_pts * WEIGHTS["flow"] / 100, 1), "weights": WEIGHTS}
     score = round(parts["technicals_pts"] + parts["liquidity_pts"] + parts["flow_pts"], 1)
-    if st["atr20"] is not None:
-        stop_pct, basis = _clamp(STOP_MULT * st["atr20"], STOP_MIN, STOP_MAX), f"{STOP_MULT:g} x the 20-day average daily range ({st['atr20']:.1f}%)" + (", estimated from closing prices" if st["atr_est"] else "")
-    else:
-        stop_pct, basis = 4.0, "a default 4%: fewer than 21 days of prices are stored"
-    stop_pct = round(stop_pct, 1)                       # the percentage shown is the percentage used for the price
+    stop_pct, basis = stop_distance(st)
     return {"symbol": c["symbol"], "name": c["name"], "sector": flow["sector"], "price": price, "change_pct": c["change_pct"], "volume": volume,
             "turnover": round(turnover), "turnover_label": money(turnover), "rvol": None if rvol is None else round(rvol, 2),
             "score": score, "score_parts": parts, "verdict": sig.get("verdict"), "signal_source": sig.get("source"),
-            "risk": tier, "risk_label": tier_label, "risk_why": tier_why, "reason": _trigger(st["closes"], rvol, sig), "smart_money": flow,
+            "risk": tier, "risk_label": tier_label, "risk_why": tier_why, "reason": _trigger(st["closes"], rvol, sig, c["change_pct"], flow_pts), "smart_money": flow,
             "thesis": _thesis(c, sig, st, turnover, rvol, flow, tier),
             "stop": {"pct": stop_pct, "price": round(price * (1 - stop_pct / 100), 2), "basis": basis}}
 
@@ -187,11 +207,34 @@ def _tip(trend, flows, best):
     return "Few stocks pass the liquidity floor right now: waiting is also a position."
 
 
-def _pulse(members, flows, best):
-    above = sum(1 for m in members if m)
+def _trend_label(members):
+    """(share of members above their 20-day average in %, label)."""
     n = len(members)
-    pct = round(above / n * 100) if n else None
-    label = "Unknown" if pct is None else "Uptrend" if pct >= 60 else "Downtrend" if pct <= 40 else "Sideways"
+    pct = round(sum(1 for m in members if m) / n * 100) if n else None
+    return pct, ("Unknown" if pct is None else "Uptrend" if pct >= 60 else "Downtrend" if pct <= 40 else "Sideways")
+
+
+def trend_now():
+    """The KSE-100 trend alone (reads only the index members' history, so it is much quicker than the full lists). Kept for 5 minutes."""
+    hit = _cache.get("trend")
+    if hit and time.time() - hit[0] < _CACHE_SECONDS:
+        return hit[1]
+    rows = db.rows("SELECT symbol, price_p, in_kse100 FROM companies WHERE price_p>0")
+    pool = [c for c in rows if c["in_kse100"]] or rows
+    members = []
+    for c in pool:
+        sma = _stats(c["symbol"])["sma20"]
+        if sma:
+            members.append(pkr(c["price_p"]) > sma)
+    pct, label = _trend_label(members)
+    out = {"label": label, "above_pct": pct, "members": len(members)}
+    _cache["trend"] = (time.time(), out)
+    return out
+
+
+def _pulse(members, flows, best):
+    n = len(members)
+    pct, label = _trend_label(members)
     idx = next((i for i in universe.macro_strip() if i["label"] == "KSE-100"), {}) or {}
     trend = {"label": label, "above_pct": pct, "members": n, "index": idx.get("last"), "index_change_pct": idx.get("change_pct"),
              "text": "No price history yet" if pct is None else f"{pct}% of {n} KSE-100 stocks are above their 20-day average"}

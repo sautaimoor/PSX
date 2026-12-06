@@ -418,11 +418,13 @@ CATALOG = [
                    "generated": "2026-12-01T11:30:00+05:00"}),
     dict(id="holdings", group="Dashboard", method="GET", path="/profiles/{id}/holdings", scope="read", title="Holdings",
          desc="Open positions with price, profit/loss, verdict and weight in the portfolio. owner says who manages each one: manual (you), auto (Auto-buy) or asad (the Asad agent). "
-              "Add ?owner=manual to get only the stocks managed by hand.",
+              "Add ?owner=manual to get only the stocks managed by hand. stop and target are the stop-loss and target saved with the position from the trade ticket (null when none); "
+              "levels_state is active, stop_hit or target_hit. They only alert you; nothing is sold for you.",
          params=[_P, {"name": "owner", "in": "query", "required": False, "desc": "manual, auto or asad. Without it every holding is returned", "example": "manual"}],
          response={"holdings": [{"symbol": "EFERT", "name": "Engro Fertilizers", "shares": 1000, "avg_cost": 220.07, "cost": 220070.0, "price": 224.5, "value": 224500.0,
                                  "pl": 4430.0, "pl_pct": 2.01, "change_pct": 0.8, "shariah": "Islamic", "verdict": "BUY", "signal_source": "investing",
-                                 "signal_ts": "2026-12-01T11:20:00+05:00", "rsi": 58.2, "macd": 1.1, "ma_buy": 9, "ma_sell": 3, "weight_pct": 19.6, "manual_lock": 1, "owner": "manual"}]}),
+                                 "signal_ts": "2026-12-01T11:20:00+05:00", "rsi": 58.2, "macd": 1.1, "ma_buy": 9, "ma_sell": 3, "weight_pct": 19.6, "manual_lock": 1, "owner": "manual",
+                                 "stop": 205.0, "target": 262.0, "stop_pct": -8.69, "target_pct": 16.7, "loss_at_stop": 19500.0, "gain_at_target": 37500.0, "levels_state": "active"}]}),
     dict(id="trades", group="Dashboard", method="GET", path="/profiles/{id}/trades", scope="read", title="Trade history",
          desc="Newest first. source is MANUAL, AUTOPILOT, GUARDRAIL or ASAD (the Asad agent).",
          params=[_P, {"name": "limit", "in": "query", "required": False, "desc": "1-200, default 50", "example": 50}],

@@ -193,6 +193,20 @@ table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
 .frow{display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0}.frow .nm{width:78px;flex:none}.frow .bar{flex:1;height:10px;background:#eef1f6;border-radius:5px;overflow:hidden}
 .frow .bar i{display:block;height:100%;border-radius:5px}.frow .bar i.up{background:#12b76a}.frow .bar i.down{background:#f04438}.frow .v{width:92px;text-align:right;flex:none;font-weight:600}
 .stopbig{font-size:22px;font-weight:700;color:var(--red)}
+.modal .box.wide.tk{width:600px}
+.tkl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 6px}@media(max-width:560px){.tkl{grid-template-columns:1fr}}
+.tkc{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fbfcfe}.tkc .h{font-size:11.5px;color:var(--mut);margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;gap:6px}
+.tkc .big{font-size:18px;font-weight:700}.tkc .s{font-size:11.5px;margin-top:4px;color:var(--mut)}
+.tki{display:flex;align-items:center;gap:5px;margin:3px 0}.tki input{width:100%;min-width:0;padding:4px 6px;font-size:13px}.tki span{font-size:11px;color:var(--mut);white-space:nowrap}
+.rrb{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:#dcfae6;color:var(--green);white-space:nowrap}.rrb.low{background:#fef0c7;color:var(--amb)}
+.tkh{font-size:12px;font-weight:600;margin:12px 0 5px;color:#344054}
+.tkr{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}@media(max-width:560px){.tkr{grid-template-columns:1fr}}
+.tkr button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 4px;line-height:1.25;font-size:12.5px}.tkr button small{font-weight:400;font-size:11px;opacity:.85}
+.tkr button.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+.tks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}@media(max-width:560px){.tks{grid-template-columns:1fr}}
+.tks div{border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff}.tks b{display:block;font-size:15px;margin-top:2px}.tks span{font-size:11.5px;color:var(--mut)}
+.coach{border-radius:10px;padding:9px 11px;margin:8px 0;font-size:12.5px;line-height:1.45;background:#fffaeb;border:1px solid #fedf89;color:#93370d}
+.coach b{display:block;margin-bottom:3px}.coach div+div{margin-top:4px}.coach.ok{background:#ecfdf3;border-color:#abefc6;color:#067647}.coach.bad{background:#fef3f2;border-color:#fecdca;color:#b42318}
 .tag.over{background:#fee4e2;color:#b42318}.tag.asad{background:#ebe9fe;color:#5925dc}
 .split{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e4e7ec;margin:6px 0}.split i{display:block;height:100%}.split .sa{background:#1570ef}.split .ss{background:#7a5af8}
 .splegend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px}.splegend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;background:#98a2b3}.splegend .sa::before{background:#1570ef}.splegend .ss::before{background:#7a5af8}
@@ -303,12 +317,10 @@ table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
   <section class="tab" id="t-stk">
     <div class="panel"><h3>Stock Detail <span class="small mut">price, performance, technical and fundamental on one page</span></h3>
       <div class="row"><input type="text" id="stkSym" list="symlist" placeholder="Symbol or company, e.g. DINT" autocomplete="off" style="text-transform:uppercase;width:280px"><button class="pri" id="btnStk">Show</button><button id="btnStkRef" title="Read the PSX page and Investing.com again instead of using the saved copy">Refresh data</button><span class="small mut" id="stkMsg"></span></div></div>
-    <div class="panel"><h3>Top 10 stocks <span class="small mut" id="topNote"></span></h3>
+    <div class="panel"><h3>Top 10 stocks and my stocks <span class="small mut" id="topNote"></span></h3>
       <div class="stabs" id="topKinds" style="margin-bottom:10px"></div>
       <div class="pulse" id="topPulse" style="display:none"></div>
       <div class="wrap" style="margin:0"><table id="topTable" class="t2"></table></div></div>
-    <div class="panel"><h3>My stocks <span class="small mut" id="myNote"></span></h3>
-      <div class="wrap" style="margin:0"><table id="myTable"></table></div></div>
     <div id="stkOut"></div>
   </section>
 
@@ -654,11 +666,27 @@ table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
   <footer>Simulated trading with virtual money. Verdicts are technical indicators, not investment advice. Investing.com data may be delayed.</footer>
 </main>
 
-<div class="modal" id="buyModal"><div class="box wide">
+<div class="modal" id="buyModal"><div class="box wide" id="buyBox">
   <h3 id="bmTitle" style="margin:0 0 2px"></h3><div class="small mut" id="bmInfo"></div>
   <div class="seg" id="trSide"><button data-side="BUY">Buy</button><button data-side="SELL">Sell</button></div>
   <div class="seg" id="trWhen"><button data-w="now">Now</button><button data-w="price">At a price</button></div>
-  <label class="f" style="margin:8px 0">Shares<input type="number" id="bmQty" min="1" value="100"></label>
+  <div id="tkTop" style="display:none">
+    <div class="tkl">
+      <div class="tkc"><div class="h">Entry (price now)</div><div class="big" id="tkEntry">-</div><div class="s">A buy now fills at the market price</div></div>
+      <div class="tkc"><div class="h">Stop-loss</div>
+        <div class="tki"><input type="number" id="tkStop" step="0.01" min="0" aria-label="Stop-loss price"><span>PKR</span></div>
+        <div class="tki"><input type="number" id="tkStopPct" step="0.1" min="0" aria-label="Stop-loss percent below entry"><span>% below</span></div>
+        <div class="s neg" id="tkStopLoss"></div></div>
+      <div class="tkc"><div class="h">Target <span class="rrb" id="tkRR"></span></div>
+        <div class="tki"><input type="number" id="tkTarget" step="0.01" min="0" aria-label="Target price"><span>PKR</span></div>
+        <div class="tki"><input type="number" id="tkTargetPct" step="0.1" min="0" aria-label="Target percent above entry"><span>% above</span></div>
+        <div class="s pos" id="tkTargetGain"></div></div>
+    </div>
+    <div class="small mut" id="tkBasis"></div>
+    <div class="tkh" id="tkSizeHead">Position size</div>
+    <div class="tkr" id="tkRisk"></div>
+  </div>
+  <label class="f" style="margin:8px 0"><span id="bmQtyLbl">Shares</span><input type="number" id="bmQty" min="1" value="100"></label>
   <div id="trHeld" class="small mut" style="margin:-4px 0 8px"></div>
   <div id="trPriceBox" style="display:none">
     <label class="f">Trade when the price reaches (PKR)<input type="number" id="trPrice" step="0.05" min="0"></label>
@@ -666,6 +694,11 @@ table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
     <div id="trBar"></div>
     <div id="trMsg"></div>
     <label class="chk" id="poConfirmRow" style="display:none;margin:6px 0"><input type="checkbox" id="poConfirm"> <span>I understand this price is outside today's range and the order will not fire</span></label>
+  </div>
+  <div id="tkBottom" style="display:none">
+    <div class="tks"><div><span>Total order value</span><b id="tkValue">-</b><span id="tkFee"></span></div><div><span>Max loss at stop</span><b class="neg" id="tkMaxLoss">-</b><span id="tkMaxLossPct"></span></div><div><span>Gain at target</span><b class="pos" id="tkReward">-</b><span id="tkAfter"></span></div></div>
+    <div id="tkCoach"></div>
+    <label class="chk" style="margin:6px 0"><input type="checkbox" id="tkSave" checked> <span>Save this stop-loss and target with the position (My Money tracks them and alerts you; nothing is sold for you)</span></label>
   </div>
   <div id="bmCost" class="small" style="margin:8px 0 12px"></div>
   <div class="row"><button class="pri" id="bmOk">Buy</button><button id="bmCancel">Cancel</button></div>
@@ -801,12 +834,47 @@ window.refSig=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/signa
   const set=v=>{on=v;document.body.classList.toggle('wide',v);b.classList.toggle('pri',v);b.innerHTML=v?'&#8596; Wide: on':'&#8596; Wide';try{localStorage.setItem('psxWide',v?'1':'0')}catch(e){}};
   b.onclick=()=>set(!on);set(on)})();
 let TR={sym:null,side:'BUY',when:'now',info:null,held:0,seq:0,need:false};
+let TK=null,TKS={mode:'risk',risk:1,stopEdited:false,targetEdited:false,seq:0,t:null};
+const tkOn=()=>TR.side==='BUY'&&TR.when==='now';
+function tkReset(){TK=null;TKS={mode:'risk',risk:1,stopEdited:false,targetEdited:false,seq:TKS.seq+1,t:TKS.t}}
+async function tkLoad(){
+  const q=['profile_id='+S.pid];
+  q.push(TKS.mode==='risk'?'risk_pct='+TKS.risk:'shares='+(Math.max(0,Math.floor(+$('bmQty').value||0))));
+  if(TKS.stopEdited&&$('tkStop').value)q.push('stop='+encodeURIComponent($('tkStop').value));
+  if(TKS.targetEdited&&$('tkTarget').value)q.push('target='+encodeURIComponent($('tkTarget').value));
+  const my=++TKS.seq;let r;
+  try{r=await api(`/api/ticket/${TR.sym}?`+q.join('&'))}
+  catch(e){if(my!==TKS.seq)return;TK=null;$('tkCoach').innerHTML=`<div class="coach bad">${esc(e.message)} <a href="#" id="tkAuto2">Reset to automatic levels</a></div>`;$('bmOk').disabled=true;
+    $('tkAuto2').onclick=ev=>{ev.preventDefault();TKS.stopEdited=TKS.targetEdited=false;TKS.mode='risk';tkLoad()};return}
+  if(my!==TKS.seq)return;TK=r;tkDraw()}
+function tkSoon(){clearTimeout(TKS.t);TKS.t=setTimeout(tkLoad,220)}
+function tkDraw(){const t=TK;if(!t||!tkOn())return;const z=t.sizing,foc=document.activeElement;
+  $('tkEntry').textContent='PKR '+fmt(t.entry);
+  const put=(id,v)=>{if(foc!==$(id))$(id).value=v};
+  put('tkStop',t.stop.price.toFixed(2));put('tkStopPct',t.stop.pct.toFixed(1));put('tkTarget',t.target.price.toFixed(2));put('tkTargetPct',t.target.pct.toFixed(1));
+  $('tkStopLoss').textContent=`If hit: lose PKR ${fmt(t.stop.loss_per_share)} a share = PKR ${fmt(z.max_loss)} on ${fmt(z.shares,0)} sh`;
+  $('tkTargetGain').textContent=`If reached: gain PKR ${fmt(t.target.gain_per_share)} a share = PKR ${fmt(z.reward)}`;
+  $('tkRR').textContent=fmt(t.reward_risk,1)+':1 Reward/Risk';$('tkRR').className='rrb'+(t.reward_risk<1.5?' low':'');
+  $('tkBasis').innerHTML=`Automatic levels: stop = ${esc(t.auto.basis)} below the entry; target = 2x the stop distance above it. You can type your own.${TKS.stopEdited||TKS.targetEdited?' <a href="#" id="tkAuto">Reset to automatic</a>':''}`;
+  const ra=$('tkAuto');if(ra)ra.onclick=e=>{e.preventDefault();TKS.stopEdited=TKS.targetEdited=false;TKS.mode='risk';tkLoad()};
+  $('tkSizeHead').textContent=`Position size (1%-rule sizing) based on your total equity of PKR ${fmt(t.equity,0)}`;
+  $('tkRisk').innerHTML=t.risk_options.map(o=>`<button data-r="${o.risk_pct}" class="${TKS.mode==='risk'&&TKS.risk===o.risk_pct?'on':''}" title="Shares = floor(equity x ${o.risk_pct}% / (entry - stop))">${fmt(o.risk_pct,1)}% Risk (${o.label})<small>${fmt(o.shares,0)} sh${o.capped?' (cash limit)':''} &middot; max loss PKR ${fmt(o.max_loss,0)}</small></button>`).join('');
+  document.querySelectorAll('#tkRisk button').forEach(b=>b.onclick=()=>{TKS.mode='risk';TKS.risk=+b.dataset.r;tkLoad()});
+  if(TKS.mode==='risk'&&foc!==$('bmQty'))$('bmQty').value=z.shares;
+  $('bmQtyLbl').textContent=TKS.mode==='risk'?'Shares (worked out for you; type your own to override)':'Shares (your own number)';
+  $('tkValue').textContent='PKR '+fmt(z.order_value);$('tkFee').textContent=`+ about PKR ${fmt(z.fee_est)} charges`;
+  $('tkMaxLoss').textContent='PKR '+fmt(z.max_loss);$('tkMaxLossPct').textContent=`${fmt(z.risk_of_equity_pct,2)}% of your equity`;
+  $('tkReward').textContent='PKR '+fmt(z.reward);$('tkAfter').textContent=`${t.symbol} would be ${fmt(z.position_pct_after,1)}% of your money`;
+  const ws=t.warnings;
+  $('tkCoach').innerHTML=ws.length?`<div class="coach${ws.some(w=>w.level==='block')?' bad':''}"><b>Pre-trade coach</b>${ws.map(w=>`<div>&#9888; ${esc(w.text)}</div>`).join('')}</div>`
+    :`<div class="coach ok"><b>Pre-trade coach</b>No warnings: the market, the stock, the sector and the size all fit the usual rules.</div>`;
+  $('bmOk').disabled=!t.can_buy}
 window.openBuy=s=>openTrade(s,'BUY','now');
 window.openTrade=async(s,side,when)=>{if(!S.pid)return toast('Create a profile first',true);
   let info;try{info=await api('/api/priceorders/range/'+s)}catch(e){return toast(e.message,true)}
   const h=(S.pf&&S.pf.holdings||[]).find(x=>x.symbol===s),held=h?h.shares:0;
   if(side==='SELL'&&!held)return toast(`You do not hold ${s}`,true);
-  TR={sym:s,side,when:when||'now',info,held,seq:0,need:false};
+  TR={sym:s,side,when:when||'now',info,held,seq:0,need:false};tkReset();
   $('bmQty').value=side==='SELL'?held:Math.max(1,Math.floor(50000/info.price_now));
   $('trPrice').value=info.price_now.toFixed(2);$('poConfirm').checked=false;trDraw();$('buyModal').classList.add('on')};
 function trDraw(){const i=TR.info,sell=TR.side==='SELL',pr=TR.when==='price';
@@ -818,6 +886,9 @@ function trDraw(){const i=TR.info,sell=TR.side==='SELL',pr=TR.when==='price';
   $('trHeld').textContent=sell?`You hold ${fmt(TR.held,0)} shares`:'';
   $('trChips').innerHTML=[-3,-1,1,3].map(p=>`<button class="sm" onclick="trChip(${p})">${p>0?'+':''}${p}%</button>`).join('')+`<span class="small mut">from the price now</span>`;
   $('bmOk').textContent=pr?'Set price order':(sell?'Sell now':'Buy now');$('bmOk').className=sell&&!pr?'dng':'pri';
+  const tk=tkOn();$('buyBox').classList.toggle('tk',tk);$('tkTop').style.display=tk?'block':'none';$('tkBottom').style.display=tk?'block':'none';$('bmCost').style.display=tk?'none':'block';
+  if(!tk){$('bmQtyLbl').textContent='Shares';$('bmOk').disabled=false}
+  else if(!TK||TK.symbol!==TR.sym){$('bmOk').disabled=true;tkLoad()}else tkDraw();
   trCost();if(pr)trCheck()}
 function trCost(){const i=TR.info,q=+$('bmQty').value||0,fee=(S.settings?.fee_all_in_bps??S.settings?.fee_bps??15)/10000,pr=TR.when==='price',px=pr?(+$('trPrice').value||i.price_now):i.price_now,sell=TR.side==='SELL';
   $('bmCost').textContent=sell?`${pr?'About':'Estimated'} proceeds PKR ${fmt(q*px*(1-fee))} (after ~${fmt(q*px*fee)} fees)`:`${pr?'About':'Estimated'} cost PKR ${fmt(q*px*(1+fee))} (incl. ~${fmt(q*px*fee)} fees)`}
@@ -837,14 +908,19 @@ function trCheck(){clearTimeout(trT);$('trBar').innerHTML=trBar();trT=setTimeout
    r.cautions.map(c=>`<div class="pocau${c.confirm?' bad':''}">&#9888; ${esc(c.text)}</div>`).join('')+r.notes.map(n=>`<div class="ponote">${esc(n)}</div>`).join('');trOk()},250)}
 function trOk(){$('bmOk').disabled=TR.when==='price'&&TR.need&&!$('poConfirm').checked}
 window.trChip=p=>{$('trPrice').value=(TR.info.price_now*(1+p/100)).toFixed(2);trCost();trCheck()};
-document.querySelectorAll('#trSide button').forEach(b=>b.onclick=()=>{if(b.disabled)return;TR.side=b.dataset.side;$('bmQty').value=TR.side==='SELL'?TR.held:Math.max(1,Math.floor(50000/TR.info.price_now));$('poConfirm').checked=false;trDraw()});
+document.querySelectorAll('#trSide button').forEach(b=>b.onclick=()=>{if(b.disabled)return;TR.side=b.dataset.side;tkReset();$('bmQty').value=TR.side==='SELL'?TR.held:Math.max(1,Math.floor(50000/TR.info.price_now));$('poConfirm').checked=false;trDraw()});
 document.querySelectorAll('#trWhen button').forEach(b=>b.onclick=()=>{TR.when=b.dataset.w;$('poConfirm').checked=false;trDraw()});
-$('bmQty').oninput=()=>{trCost();if(TR.when==='price')trCheck()};$('trPrice').oninput=()=>{trCost();trCheck()};$('poConfirm').onchange=trOk;
+$('bmQty').oninput=()=>{trCost();if(TR.when==='price')trCheck();if(tkOn()){TKS.mode='manual';tkSoon()}};
+$('tkStop').oninput=()=>{TKS.stopEdited=true;tkSoon()};$('tkTarget').oninput=()=>{TKS.targetEdited=true;tkSoon()};
+$('tkStopPct').oninput=()=>{const e=TR.info.price_now,v=+$('tkStopPct').value;if(!(v>0))return;$('tkStop').value=(e*(1-v/100)).toFixed(2);TKS.stopEdited=true;tkSoon()};
+$('tkTargetPct').oninput=()=>{const e=TR.info.price_now,v=+$('tkTargetPct').value;if(!(v>0))return;$('tkTarget').value=(e*(1+v/100)).toFixed(2);TKS.targetEdited=true;tkSoon()};
+$('trPrice').oninput=()=>{trCost();trCheck()};$('poConfirm').onchange=trOk;
 $('bmCancel').onclick=()=>$('buyModal').classList.remove('on');
 $('bmOk').onclick=async()=>{const sell=TR.side==='SELL',q=+$('bmQty').value;
   if(TR.when==='price'){const r=await act(()=>api('/api/priceorders',{profile_id:S.pid,symbol:TR.sym,side:TR.side,shares:q,price:+$('trPrice').value,confirm:$('poConfirm').checked}));
     if(r){$('buyModal').classList.remove('on');toast('Price order set: '+r.order.fires_when);loadPortfolio()}return}
-  const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:TR.sym,side:TR.side,shares:q}));
+  const lv=tkOn()&&TK&&$('tkSave').checked?{stop:+$('tkStop').value,target:+$('tkTarget').value}:{};
+  const r=await act(()=>api('/api/orders',{profile_id:S.pid,symbol:TR.sym,side:TR.side,shares:q,...lv}));
   if(r){$('buyModal').classList.remove('on');toast(`${sell?'Sold':'Bought'} ${r.trade.shares} ${r.trade.symbol} @ ${fmt(r.trade.price)}`);loadProfiles();loadPortfolio();if($('t-stk').classList.contains('on'))loadStockLists()}};
 async function loadPriceOrders(){const el=$('poTable');if(!S.pid){el.innerHTML='';return}
   let r;try{r=await api(`/api/priceorders/${S.pid}?status=all`)}catch(e){el.innerHTML='';return}
@@ -873,15 +949,15 @@ function renderManagers(pf){const m=pf.managers;if(!m||!(pf.holdings||[]).length
 function holdRow(h,aw){const sw=h.vol_pct==null?'swing not measured':`swings ${fmt(h.vol_pct,1)}% a day`;
   return `<tr><td class="l"><b>${h.symbol}</b>${ownTag(h.owner)}${h.over_limit?'<span class="tag over" title="Bigger than your Max allocation per stock">over limit</span>':''}<div class="mut small">${esc(h.name||'')}</div>
    <div class="hsub" title="${esc(h.risk_why)}">${sw} &middot; ${fmt(h.weight_pct,1)}% of portfolio</div></td>
-   <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td class="l drc" id="dr-${h.symbol}"><span class="mut small">loading...</span></td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
+   <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td class="l drc" id="dr-${h.symbol}"><span class="mut small">loading...</span></td>${lvlCell(h)}<td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
    <td>${h.rsi==null?'-':fmt(h.rsi,1)}</td><td>${h.ma_buy??0} / ${h.ma_sell??0}</td><td>${verdict(h.verdict,h.signal_source)}</td>${agCell(aw,h)}
    <td><button class="sm dng" onclick="sellH('${h.symbol}',${h.shares},true)">Sell all</button> <button class="sm" onclick="sellH('${h.symbol}',${h.shares},false)">Sell some</button> <button class="sm" title="Buy or sell when the price reaches a level you choose" onclick="openTrade('${h.symbol}','SELL','price')">Set price</button></td></tr>`}
 function renderHoldings(pf){
-  renderManagers(pf);const aw=pf.agent_watch,mix=pf.risk_mix||{},hs=pf.holdings||[],cols=12+((aw&&aw.mode!=='off')?1:0);
+  renderManagers(pf);const aw=pf.agent_watch,mix=pf.risk_mix||{},hs=pf.holdings||[],cols=13+((aw&&aw.mode!=='off')?1:0);
   const tiers=['high','mid','low','unrated'].filter(t=>mix[t]&&mix[t].count);
   $('riskMix').innerHTML=hs.length?`<div class="rmix"><div class="rbar">${tiers.map(t=>`<span class="${t}" style="width:${mix[t].pct||(100/tiers.length)}%" title="${RK[t][0]}: ${mix[t].pct}% of holdings"></span>`).join('')}</div>
     <div class="rleg">${tiers.map(t=>`<span class="rk ${t}">${RK[t][0]} &middot; ${mix[t].count} stock${mix[t].count>1?'s':''} &middot; ${fmt(mix[t].pct,1)}%</span>`).join('')}</div></div>`:'';
-  const head=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th class="l">Today's range</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th>${cols>12?'<th class="l">Asad says</th>':''}<th></th></tr>`;
+  const head=`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th class="l">Today's range</th><th class="l">Stop / target</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th>RSI</th><th>MA b/s</th><th>Verdict</th>${cols>13?'<th class="l">Asad says</th>':''}<th></th></tr>`;
   let body='';
   tiers.forEach(t=>{body+=`<tr class="grp ${t}"><td colspan="${cols}"><b>${RK[t][0]}</b><span class="gd">${mix[t].count} stock${mix[t].count>1?'s':''} &middot; PKR ${fmt(mix[t].value)} &middot; ${fmt(mix[t].pct,1)}% of holdings &middot; ${RK[t][1]}</span></td></tr>`+hs.filter(h=>h.risk===t).map(h=>holdRow(h,aw)).join('')});
   $('holdTable').innerHTML=head+(body||`<tr><td colspan="${cols}" class="l mut">No open positions.</td></tr>`)}
@@ -1225,7 +1301,7 @@ function stkDraw(r){
 // ---------- Stock Detail: top 10 and my stocks ----------
 S.topKind='setups';
 window.pickStock=s=>{$('stkSym').value=s;loadStock(false).then(()=>{const o=$('stkOut');if(o&&o.firstElementChild)o.scrollIntoView({behavior:'smooth',block:'start'})});
-  document.querySelectorAll('#topTable tr[data-s],#myTable tr[data-s]').forEach(r=>r.classList.toggle('sel',r.dataset.s===s))};
+  document.querySelectorAll('#topTable tr[data-s]').forEach(r=>r.classList.toggle('sel',r.dataset.s===s))};
 function stkBtns(s){return `<button class="sm pri" onclick="event.stopPropagation();pickStock('${s}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${s}')">Buy</button>`}
 const scoreTip=c=>{const p=c.score_parts,w=p.weights;return `Score ${fmt(c.score,1)} out of 100\nTechnicals ${fmt(p.technicals,0)}/100 x ${w.technicals}% = ${fmt(p.technicals_pts,1)}\nLiquidity ${fmt(p.liquidity,0)}/100 x ${w.liquidity}% = ${fmt(p.liquidity_pts,1)}\nSector flow ${fmt(p.flow,0)}/100 x ${w.flow}% = ${fmt(p.flow_pts,1)}`+(c.smart_money.available?'':'\n(no NCCPL data yet: sector flow counts as neutral 50)')};
 const smartPill=c=>{const m=c.smart_money;return m.available?`<span class="pill ${m.tone==='up'?'up':m.tone==='down'?'down':''}" title="Institutions' net buying (+) or selling (-) in ${esc(m.sector)} over ${m.days} of ${m.days_wanted} saved days, regular market only">${esc(m.inst_label)}</span><span class="sub">${esc(m.sector)} · ${m.days}/${m.days_wanted} d</span>`:`<span class="pill" title="NCCPL data has not been saved yet. Put the daily XML in the folder under Research > Market Data.">No NCCPL data</span>`};
@@ -1244,10 +1320,14 @@ function pulseHtml(p){const t=p.trend,f=p.flow,cls=t.label==='Uptrend'?'up':t.la
   return `<div title="${esc(t.text)}"><span class="dot ${cls}"></span><b>KSE-100: ${esc(t.label)}</b><span class="mut">${esc(t.text)}${esc(ix)}</span></div>
     <div title="Institutions' net buying in the regular market, summed over the newest ${f.days_wanted} saved days">${f.sector?`<span class="mut">Top institutional inflow</span><b>${esc(f.sector)}</b><span class="pill up">${esc(f.label)}</span><span class="mut">${f.days}/${f.days_wanted} d</span>`:f.available?'<span class="mut">No sector has net institutional buying</span>':'<span class="mut">NCCPL sector flow: no data saved yet</span>'}</div>
     <div class="tip"><b>Tip</b> ${esc(p.tip)}</div>`}
+const TOPK=[['setups','Best set-ups'],['speculative','Speculative / Low Vol'],['traded','Most traded'],['gainers','Top gainers'],['losers','Top losers'],['mine','My stocks']];
+function topTabs(){const n=S.pf&&S.pf.holdings?S.pf.holdings.length:null;
+  $('topKinds').innerHTML=TOPK.map(([k,l])=>`<button data-k="${k}" class="${k===S.topKind?'on':''}">${l}${k==='mine'&&n!=null?` (${n})`:''}</button>`).join('')}
 async function loadTop(){
+  topTabs();
+  if(S.topKind==='mine'){$('topPulse').style.display='none';return loadMine()}
   $('topTable').innerHTML='<tr><td class="l mut">Loading...</td></tr>';
   let r;try{r=await api('/api/stocks/top?kind='+S.topKind+(S.pid?'&profile_id='+S.pid:''))}catch(e){$('topTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
-  $('topKinds').innerHTML=r.kinds.map(k=>`<button data-k="${k.id}" class="${k.id===r.kind?'on':''}">${k.label}</button>`).join('');
   $('topNote').textContent=r.about+(r.shariah_only?' (Islamic stocks only, as set for this profile.)':'');
   const scored=!!r.pulse;
   $('topPulse').style.display=scored?'flex':'none';if(scored)$('topPulse').innerHTML=pulseHtml(r.pulse);
@@ -1267,17 +1347,19 @@ async function loadTop(){
       <td>${fmt(c.price)}</td><td>${c.change_pct==null?'-':pl(c.change_pct)+'%'}</td><td>${c.volume==null?'-':fmt(c.volume,0)}</td>
       <td class="l"><span class="rk ${c.risk}" title="${esc(c.risk_why)}">${esc(c.risk_label)}</span></td><td>${verdict(c.verdict,c.signal_source)}</td><td>${stkBtns(c.symbol)}</td></tr>`).join(''):empty)}
 window.toggleDrawer=s=>{const d=document.getElementById('dr-'+s),row=document.querySelector(`#topTable tr.clk[data-s="${s}"]`);if(!d)return;const open=d.style.display==='none';d.style.display=open?'table-row':'none';if(row)row.classList.toggle('open',open)};
+function lvlCell(h){return h.stop||h.target?`<td class="stack l">${h.stop?`<span class="neg" title="Stop-loss saved with this position">Stop ${fmt(h.stop)}</span><span class="sub">${h.stop_pct==null?'':fmt(Math.abs(h.stop_pct),1)+'% below now'}</span>`:'<span class="mut">no stop</span>'}${h.target?`<span class="pos" style="display:block;margin-top:3px" title="Target saved with this position">Target ${fmt(h.target)}</span><span class="sub">${h.target_pct==null?'':fmt(h.target_pct,1)+'% above now'}</span>`:''}${h.levels_state==='stop_hit'?'<span class="pill down" style="margin-top:3px">Stop reached</span>':h.levels_state==='target_hit'?'<span class="pill up" style="margin-top:3px">Target reached</span>':''}</td>`:'<td class="l mut small">none set</td>'}
 async function loadMine(){
-  if(!S.pid){$('myNote').textContent='';$('myTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';return}
-  let pf;try{pf=await api('/api/portfolio/'+S.pid)}catch(e){$('myTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
-  const hs=[...pf.holdings].sort((a,b)=>b.value-a.value);
-  $('myNote').textContent=hs.length?`${hs.length} stock${hs.length>1?'s':''} bought in this profile, largest first. Click a row to see its full detail.`:'';
-  $('myTable').innerHTML=hs.length?`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th class="l">Risk</th><th>Verdict</th><th></th></tr>`+
+  if(!S.pid){$('topNote').textContent='';$('topTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';return}
+  $('topTable').innerHTML='<tr><td class="l mut">Loading...</td></tr>';
+  let pf;try{pf=await api('/api/portfolio/'+S.pid)}catch(e){$('topTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
+  const hs=[...pf.holdings].sort((a,b)=>b.value-a.value);S.pf=pf;topTabs();
+  $('topNote').textContent=hs.length?`${hs.length} stock${hs.length>1?'s':''} bought in this profile, largest first. Click a row to see its full detail.`:'';
+  $('topTable').innerHTML=hs.length?`<tr><th class="l">Stock</th><th>Shares</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P/L (PKR)</th><th>P/L %</th><th class="l">Stop / target</th><th class="l">Risk</th><th>Verdict</th><th></th></tr>`+
     hs.map(h=>`<tr class="clk" data-s="${h.symbol}" onclick="pickStock('${h.symbol}')"><td class="l"><b>${h.symbol}</b><div class="mut small">${esc(h.name||'')}</div></td>
-      <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>
+      <td>${fmt(h.shares,0)}</td><td>${fmt(h.avg_cost)}</td><td>${fmt(h.price)}</td><td>${fmt(h.value)}</td><td>${pl(h.pl)}</td><td>${pl(h.pl_pct)}%</td>${lvlCell(h)}
       <td class="l"><span class="rk ${h.risk}" title="${esc(h.risk_why)}">${esc(h.risk_label)}</span></td><td>${verdict(h.verdict,h.signal_source)}</td><td>${stkBtns(h.symbol)}</td></tr>`).join('')
-    :'<tr><td class="l mut">You have not bought any stock in this profile yet. Pick one from the top 10 above, or from Opportunities.</td></tr>'}
-function loadStockLists(){loadTop();loadMine()}
+    :'<tr><td class="l mut">You have not bought any stock in this profile yet. Pick one from the lists, or from Opportunities.</td></tr>'}
+function loadStockLists(){loadTop()}
 $('topKinds').onclick=e=>{const k=e.target.dataset.k;if(k){S.topKind=k;loadTop()}};
 $('btnStk').onclick=()=>loadStock(false);$('btnStkRef').onclick=()=>loadStock(true);$('stkSym').onkeydown=e=>{if(e.key==='Enter')loadStock(false)};
 
