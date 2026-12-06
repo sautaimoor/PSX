@@ -75,6 +75,11 @@ def tick():
         except Exception:
             log.exception("stop and target checks")
         try:
+            from . import history
+            history.maybe_daily()
+        except Exception:
+            log.exception("history backfill")
+        try:
             from . import nccpl
             nccpl.run_inbox()
         except Exception:

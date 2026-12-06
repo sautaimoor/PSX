@@ -14,7 +14,7 @@ Honest limits: his opinion comes from past daily prices; it is not a forecast. S
 import logging
 import threading
 import time
-from . import agents, charges, db, market, scanner, trading
+from . import agents, charges, db, horizon, market, pipeline, scanner, trading
 from .agents import AgentError
 from .util import iso, now_pkt
 
@@ -104,7 +104,8 @@ def set_cfg(pid, raw):
 # ---------------------------------------------------------------- the run
 def _candidates(pid, cfg, p):
     out = []
-    for pre, sym, comp, mom in scanner._candidates(pid, {"risk": "all"}, p, need_investing=False):
+    sc = scanner.get_cfg(pid)                  # the liquidity floor is shared: Asad does not buy a stock Auto-buy would call too thin
+    for pre, sym, comp, mom in scanner._candidates(pid, {"risk": "all", "min_turnover": sc["min_turnover"]}, p, need_investing=False):
         if (comp["bars"] or 0) >= MIN_BARS:
             out.append((pre, sym, comp))
     return out
@@ -238,7 +239,15 @@ def _buy(pid, cfg, p, res, started):
             picks.append((r["score"], sym, comp, r))
         res["considered"].append(row)
     picks.sort(key=lambda x: x[0], reverse=True)
-    picks = picks[:slots]
+    sc_cfg = scanner.get_cfg(pid)               # horizons, caps and plan numbers are shared with Auto-buy: one pipeline
+    allowed, kept = pipeline.allowed_horizons(sc_cfg), []
+    for item in picks:
+        hz = horizon.classify(item[1], comp=item[2], cfg=sc_cfg)
+        if hz["horizon"] in allowed:
+            kept.append(item + (hz,))
+        else:
+            res["notes"].append(f"{item[1]}: {horizon.HORIZONS[hz['horizon']]['label']} is not switched on for the auto-trader")
+    picks = kept[:slots]
     if not picks:
         if cands:
             res["notes"].append("Asad found no stock whose rule says buy now with a good enough track record")
@@ -246,20 +255,23 @@ def _buy(pid, cfg, p, res, started):
     equity = trading.portfolio(pid)["scorecard"]["equity"]
     fee_mult = 1 + charges.all_in_rate()
     per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0)
-    for sc, sym, comp, r in picks:
+    exp = pipeline.exposure(pid)
+    for sc, sym, comp, r, hz in picks:
         cash = trading.get_profile(pid)["cash_p"] / 100.0
         spend = min(per, cash, remaining)
+        spend, cap_note = pipeline.fit_spend(pid, comp, spend, pipeline.cap_base(pid, cfg["budget"]), sc_cfg, exp)
         shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
         if shares < 1:
-            res["notes"].append(f"{sym}: share price is above the amount available for it (PKR {spend:,.0f})")
+            res["notes"].append(f"{sym}: " + (cap_note or f"share price is above the amount available for it (PKR {spend:,.0f})"))
             continue
         why = f"ASAD buy: {r['strategy_label']} says buy now (track-record score {sc:g}, {r['rating']})"
         try:
-            t = trading.place_order(pid, sym, "BUY", shares, "ASAD", why)
+            t, pl = pipeline.buy(pid, sym, comp, shares, "ASAD", why, sc_cfg, hz)
             res["trade_ids"].append(t["id"])
-            res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc,
-                                  "amount": round(t["shares"] * t["price"], 2), "why": why})
+            res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc, "horizon": hz["horizon"],
+                                  "target": pl["target"], "stop": pl["stop"], "amount": round(t["shares"] * t["price"], 2), "why": why})
             remaining -= t["shares"] * t["price"] * fee_mult
+            pipeline.bought(exp, comp, t["shares"] * t["price"])
         except trading.OrderError as e:
             res["notes"].append(f"{sym}: buy blocked ({e})")
 

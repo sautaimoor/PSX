@@ -16,7 +16,7 @@ os.environ["PSX_DEMO"] = "1"
 
 from psx_app import charges, config, db, util, performance  # noqa: E402
 from psx_app import indicators as ind, classify, xmlstore, psx_source, investing, signals, trading, universe, waha  # noqa: E402
-from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders, ticket  # noqa: E402
+from psx_app import stockview, symbol_catalog, autopilot, market, web, demo, urls, urlcheck, scanner, instance, scheduler, timeline, ledger, mobile, ranges, agents, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history  # noqa: E402
 from tests import fixtures  # noqa: E402
 
 
@@ -38,7 +38,11 @@ class Base(unittest.TestCase):
         # Demo prices move with the date, so the don't-chase and smallest-purchase guards are off here unless a test switches them on.
         saved = dict(scanner.DEFAULT_CFG)
         self.addCleanup(lambda: (scanner.DEFAULT_CFG.clear(), scanner.DEFAULT_CFG.update(saved)))
-        scanner.DEFAULT_CFG.update(max_rsi=0.0, max_gain_20d=0.0, max_gain_today=0.0, min_position=0)
+        # The Asad back-test check, the horizon filter and the portfolio caps are switched off here too; the pipeline tests switch them on.
+        scanner.DEFAULT_CFG.update(max_rsi=0.0, max_gain_20d=0.0, max_gain_today=0.0, min_position=0, validate=False, max_high_risk_pct=0.0, max_sector_pct=0.0)
+        from psx_app import horizon as _hz
+        _hz.clear_cache()
+        self.addCleanup(_hz.clear_cache)
 
     def seed(self):
         universe.refresh_universe()
@@ -4416,16 +4420,25 @@ class TestSettingsPageStructure(unittest.TestCase):
         self.assertIn('data-t="auto">Autopilot Settings</button>', self.html)
         self.assertNotIn("Autopilot &amp; WAHA", self.html)
 
-    def test_every_sub_tab_has_a_pane_and_a_how_to_block(self):
+    def test_settings_are_four_tabs_over_the_six_panes(self):
         import re
         bar = self.html.split('id="autoTabs"')[1].split("</div>")[0]
-        tabs = re.findall(r'<button data-s="(\w+)"', bar)
-        self.assertEqual(tabs, ["ap", "buy", "agents", "notify", "risk", "health"])
-        for t in tabs:
+        self.assertEqual(re.findall(r'<button data-s="(\w+)"', bar), ["auto", "agents", "risk", "data"])
+        for label in ("Auto-Trading &amp; Horizons", "Asad Agent", "Risk &amp; Costs", "Data &amp; Alerts"):
+            self.assertIn(label, bar)
+        # every pane is reachable from exactly one tab, and the old names still work as aliases (health.py links to auto:buy)
+        for pane in ("ap", "buy", "agents", "notify", "risk", "health"):
+            self.assertIn(f'id="s-{pane}"', self.html)
+        self.assertIn("AUTO_GROUPS={auto:['ap','buy'],agents:['agents'],risk:['risk'],data:['health','notify']}", self.html)
+        self.assertIn("AUTO_ALIAS={ap:'auto',buy:'auto',notify:'data',health:'data'}", self.html)
+
+    def test_every_pane_has_a_collapsed_guide_link_and_the_three_parts(self):
+        for t in ("ap", "buy", "agents", "notify", "risk", "health"):
             i = self.html.index(f'id="s-{t}"')
             nxt = self.html.find('class="spane', i + 10)
             block = self.html[i: nxt if nxt > 0 else len(self.html)]
-            self.assertIn("How this works", block, t)
+            self.assertIn('class="guidelink"', block, t)
+            self.assertIn('class="howto" hidden', block, t)
             for part in ("What it does", "How to set it up", "Good to know"):
                 self.assertIn(part, block, f"{t}: {part}")
 
@@ -5380,7 +5393,7 @@ class TestAsad(Base):
         from pathlib import Path
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
         for needle in ("Asad invests for me", "Let Asad invest", "asBudget", "btnAsSave", "btnAsRun", "splitAsad", "splitBuy",
-                       "function ownTag", "mgrStrip", "<option>ASAD</option>", "Asad (agent)", "Money for Asad (PKR)"):
+                       "function ownTag", "mgrStrip", "<option>ASAD</option>", "Asad Agent", "Money for Asad (PKR)"):
             self.assertIn(needle, html)
         self.assertNotIn("Run agent</button>", html)
 
@@ -6858,10 +6871,10 @@ class TestAutoBuyGuards(Base):
 
     def test_defaults_and_validation(self):
         cfg = scanner.get_cfg(self.pid)
-        self.assertEqual((cfg["min_avg_volume"], cfg["max_per_sector"], cfg["max_buys_per_day"], cfg["stop_after_loss_pct"]), (50000, 2, 3, 0.0))
-        cfg = scanner.set_cfg(self.pid, {"min_avg_volume": 0, "max_per_sector": 0, "max_buys_per_day": 0, "stop_after_loss_pct": "2.5"})
-        self.assertEqual((cfg["min_avg_volume"], cfg["max_per_sector"], cfg["max_buys_per_day"], cfg["stop_after_loss_pct"]), (0, 0, 0, 2.5))
-        for bad in ({"min_avg_volume": -1}, {"max_per_sector": 2.5}, {"max_buys_per_day": 99}, {"stop_after_loss_pct": 80},
+        self.assertEqual((cfg["min_turnover"], cfg["max_per_sector"], cfg["max_buys_per_day"], cfg["stop_after_loss_pct"]), (10_000_000, 2, 3, 0.0))
+        cfg = scanner.set_cfg(self.pid, {"min_turnover": 0, "max_per_sector": 0, "max_buys_per_day": 0, "stop_after_loss_pct": "2.5"})
+        self.assertEqual((cfg["min_turnover"], cfg["max_per_sector"], cfg["max_buys_per_day"], cfg["stop_after_loss_pct"]), (0, 0, 0, 2.5))
+        for bad in ({"min_turnover": -1}, {"max_per_sector": 2.5}, {"max_buys_per_day": 99}, {"stop_after_loss_pct": 80},
                     {"max_per_sector": "x"}, {"max_buys_per_day": True}):
             with self.assertRaises(trading.OrderError, msg=bad):
                 scanner.set_cfg(self.pid, bad)
@@ -6888,7 +6901,7 @@ class TestAutoBuyGuards(Base):
         self.assertIsNone(scanner.chase_reason({"max_rsi": 0, "max_gain_20d": 0, "max_gain_today": 0}, 95.0, 300.0, 9.0))   # 0 = off
 
     def test_stocks_that_already_ran_are_left_out_and_the_scan_says_so(self):
-        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 0,
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_turnover": 0,
                                    "max_rsi": 70, "max_gain_20d": 30, "max_gain_today": 5, "min_position": 0})
         up = [{"d": (_date(2026, 1, 1) + timedelta(days=i)).isoformat(), "c": 100.0 * (1.0 + 0.4 * max(0, i - 4) / 21), "v": 90000, "provisional": False} for i in range(26)]
         xmlstore.save_history("DEM01", up, "test")                                        # +40% over the last 20 sessions
@@ -6904,7 +6917,7 @@ class TestAutoBuyGuards(Base):
         self.assertTrue({"DEM01", "DEM02"} <= set(syms))                                 # guards off: back in the list
 
     def test_a_fresh_verdict_with_a_stretched_rsi_is_not_bought(self):
-        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 0,
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_turnover": 0,
                                    "max_rsi": 70, "max_gain_20d": 0, "max_gain_today": 0, "min_position": 0})
         first = scanner.scan(self.pid, force=True)                                        # which stock would be bought today (the demo ranking moves with the date)
         target = first["bought"][0]["symbol"]
@@ -6917,7 +6930,7 @@ class TestAutoBuyGuards(Base):
         self.assertEqual(row["result"], "not chasing: RSI 75 is above 70")
 
     def test_a_leftover_too_small_to_be_worth_the_charges_is_skipped(self):
-        scanner.set_cfg(self.pid, {"budget": 30000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 0, "min_position": 20000})
+        scanner.set_cfg(self.pid, {"budget": 30000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_turnover": 0, "min_position": 20000})
         r = scanner.scan(self.pid, force=True)                                            # 30,000 shared by five picks: PKR 6,000 each
         self.assertEqual(r["bought"], [])
         self.assertTrue(any("under the smallest purchase of PKR 20,000" in n for n in r["notes"]), r["notes"])
@@ -6925,13 +6938,26 @@ class TestAutoBuyGuards(Base):
         self.assertGreater(len(scanner.scan(self.pid, force=True)["bought"]), 0)          # off: it buys them
 
     def test_thin_stocks_are_left_out_and_the_scan_says_so(self):
-        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_avg_volume": 50000})
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0, "min_turnover": 10_000_000})
         self.set_volumes("DEM01", 1000)
-        self.set_volumes("DEM02", 80000)
+        self.set_volumes("DEM02", 150000)
         r = scanner.scan(self.pid, force=True)
         self.assertNotIn("DEM01", self.bought(r))
         self.assertIn("DEM02", self.bought(r))
-        self.assertTrue(any("average volume under 50,000" in n for n in r["notes"]), r["notes"])
+        self.assertTrue(any("average daily turnover under PKR 10,000,000" in n for n in r["notes"]), r["notes"])
+
+    def test_a_penny_stock_with_huge_share_volume_still_fails_the_turnover_floor(self):
+        """GEMPAPL-style: 3 million shares a day at PKR 2 is only PKR 6 million of trading, so a share-count filter would let it through."""
+        scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0})
+        bars = [{"d": (_date(2026, 1, 1) + timedelta(days=i)).isoformat(), "c": 2.0, "v": 3_000_000, "provisional": False} for i in range(25)]
+        xmlstore.save_history("DEM01", bars, "test")
+        mom, avg, turn = scanner._hist_stats("DEM01")
+        self.assertEqual((avg, turn), (3_000_000, 6_000_000))
+        syms = [x[1] for x in scanner._candidates(self.pid, scanner.get_cfg(self.pid), trading.get_profile(self.pid))]
+        self.assertNotIn("DEM01", syms)
+        scanner.set_cfg(self.pid, {"min_turnover": 5_000_000})
+        syms = [x[1] for x in scanner._candidates(self.pid, scanner.get_cfg(self.pid), trading.get_profile(self.pid))]
+        self.assertIn("DEM01", syms)
 
     def test_missing_volume_history_counts_as_unknown_and_zero_switches_the_guard_off(self):
         scanner.set_cfg(self.pid, {"budget": 300000, "max_positions": 5, "max_per_sector": 0, "max_buys_per_day": 0})
@@ -6939,7 +6965,7 @@ class TestAutoBuyGuards(Base):
         r = scanner.scan(self.pid, force=True)
         self.assertNotIn("DEM01", self.bought(r))
         self.assertTrue(any("not enough volume history" in n for n in r["notes"]), r["notes"])
-        scanner.set_cfg(self.pid, {"min_avg_volume": 0})
+        scanner.set_cfg(self.pid, {"min_turnover": 0})
         syms = [x[1] for x in scanner._candidates(self.pid, scanner.get_cfg(self.pid), trading.get_profile(self.pid))]
         self.assertIn("DEM01", syms)                                                    # guard off: it is a candidate again
 
@@ -6948,13 +6974,13 @@ class TestAutoBuyGuards(Base):
         bars = [{"d": (_date(2026, 1, 1) + timedelta(days=i)).isoformat(), "c": 100.0, "v": 90000, "provisional": False} for i in range(25)]
         bars.append({"d": "2026-02-01", "c": 100.0, "v": 10, "provisional": True})
         xmlstore.save_history("DEM01", bars, "test")
-        mom, avg = scanner._hist_stats("DEM01")
-        self.assertEqual(avg, 90000)
+        mom, avg, turn = scanner._hist_stats("DEM01")
+        self.assertEqual((avg, turn), (90000, 9_000_000))
 
     def test_sector_cap_counts_what_you_hold_and_what_one_scan_buys(self):
         self.strong = {"DEM02", "DEM10", "DEM11", "DEM12"}
         self.set_sector("0801", "DEM02", "DEM10", "DEM11")
-        scanner.set_cfg(self.pid, {"budget": 400000, "max_positions": 5, "min_avg_volume": 0, "max_buys_per_day": 0, "max_per_sector": 2})
+        scanner.set_cfg(self.pid, {"budget": 400000, "max_positions": 5, "min_turnover": 0, "max_buys_per_day": 0, "max_per_sector": 2})
         r = scanner.scan(self.pid, force=True)
         in_sector = self.bought(r) & {"DEM02", "DEM10", "DEM11"}
         self.assertEqual(len(in_sector), 2, r)
@@ -6963,14 +6989,14 @@ class TestAutoBuyGuards(Base):
         other = trading.create_profile("Hand", 1_000_000)
         trading.place_order(other, "DEM02", "BUY", 10)
         trading.place_order(other, "DEM11", "BUY", 10)
-        scanner.set_cfg(other, {"budget": 400000, "max_positions": 5, "min_avg_volume": 0, "max_buys_per_day": 0, "max_per_sector": 2})
+        scanner.set_cfg(other, {"budget": 400000, "max_positions": 5, "min_turnover": 0, "max_buys_per_day": 0, "max_per_sector": 2})
         r2 = scanner.scan(other, force=True)
         self.assertNotIn("DEM10", self.bought(r2))
         scanner.set_cfg(other, {"max_per_sector": 0})
         self.assertIn("DEM10", self.bought(scanner.scan(other, force=True)))
 
     def test_daily_buy_limit(self):
-        scanner.set_cfg(self.pid, {"budget": 800000, "max_positions": 5, "min_avg_volume": 0, "max_per_sector": 0, "max_buys_per_day": 2})
+        scanner.set_cfg(self.pid, {"budget": 800000, "max_positions": 5, "min_turnover": 0, "max_per_sector": 0, "max_buys_per_day": 2})
         r = scanner.scan(self.pid, force=True)
         self.assertEqual(len(r["bought"]), 2, r)
         self.assertEqual(scanner.buys_today(self.pid), 2)
@@ -6985,7 +7011,7 @@ class TestAutoBuyGuards(Base):
         self.assertEqual(scanner.buys_today(self.pid), 0)
 
     def test_stop_buying_after_a_loss_today(self):
-        scanner.set_cfg(self.pid, {"budget": 500000, "max_positions": 5, "min_avg_volume": 0, "max_per_sector": 0, "max_buys_per_day": 0})
+        scanner.set_cfg(self.pid, {"budget": 500000, "max_positions": 5, "min_turnover": 0, "max_per_sector": 0, "max_buys_per_day": 0})
         trading.place_order(self.pid, "DEM03", "BUY", 1000)
         with db.tx() as c:                                                              # price falls 20%, then it is sold at a loss
             c.execute("UPDATE companies SET price_p=price_p*8/10 WHERE symbol='DEM03'")
@@ -7011,17 +7037,17 @@ class TestAutoBuyGuards(Base):
         c = app.test_client()
         c.post("/login", data={"password": "secret123"})
         html = c.get("/").get_data(as_text=True)
-        for needle in ('id="scVol"', 'id="scSec"', 'id="scDay"', 'id="scLoss"', "min_avg_volume"):
+        for needle in ('id="scTurn"', 'id="scHiRisk"', 'id="scSecPct"', 'id="scValidate"', 'id="scSec"', 'id="scDay"', 'id="scLoss"', "min_turnover"):
             self.assertIn(needle, html)
         with c.session_transaction() as s:
             h = {"X-CSRF": s["csrf"]}
-        r = c.post(f"/api/scan/{self.pid}/config", json={"min_avg_volume": 12345, "max_per_sector": 1}, headers=h)
+        r = c.post(f"/api/scan/{self.pid}/config", json={"min_turnover": 12345, "max_per_sector": 1}, headers=h)
         self.assertEqual(r.status_code, 200, r.get_json())
-        self.assertEqual(r.get_json()["config"]["min_avg_volume"], 12345)
+        self.assertEqual(r.get_json()["config"]["min_turnover"], 12345)
         self.assertEqual(c.post(f"/api/scan/{self.pid}/config", json={"max_per_sector": -3}, headers=h).status_code, 400)
         tok = mobile.create_token("Phone", "read")
         j = c.get(f"/api/m/v1/profiles/{self.pid}", headers={"Authorization": "Bearer " + tok["token"]}).get_json()
-        self.assertEqual((j["auto_buy"]["min_avg_volume"], j["auto_buy"]["max_per_sector"]), (12345, 1))
+        self.assertEqual((j["auto_buy"]["min_turnover"], j["auto_buy"]["max_per_sector"]), (12345, 1))
 
 
 class TestDayScore(Base):
@@ -7465,6 +7491,485 @@ class TestTicket(Base):
         self.assertEqual(pf["holdings"][0]["stop"], t["stop"]["price"])
         r = self.c.post("/api/orders", json={"profile_id": self.pid, "symbol": "DEM01", "side": "BUY", "shares": 1, "stop": 99999}, headers={"X-CSRF": self.csrf})
         self.assertEqual(r.status_code, 400)
+
+
+# ---------------------------------------------------------------- horizons, backfill and the unified pipeline
+class TestEodBackfill(Base):
+    """PSX data portal history: parsing, merging into the stored bars, and the backfill run."""
+
+    def _bar(self, d, c, prov=False, **kw):
+        return dict({"d": d, "c": c, "v": 1000, "provisional": prov}, **kw)
+
+    def test_parse_eod_reads_arrays_objects_and_sorts_oldest_first(self):
+        from psx_app import psx_source
+        rows = psx_source.parse_eod({"status": 1, "data": [["2026-03-03", 12.5, 4000, 12.0], ["2026-03-02", 12.0, 3000, 11.8], ["2026-03-02", 12.1, 3500, 11.8],
+                                                           ["2026-03-01", 0, 10, 1], [None, 5, 5, 5]]})
+        self.assertEqual([r["d"] for r in rows], ["2026-03-02", "2026-03-03"])        # sorted, one row per day, bad rows skipped
+        self.assertEqual((rows[1]["c"], rows[1]["v"], rows[1]["o"]), (12.5, 4000, 12.0))
+        objs = psx_source.parse_eod([{"date": "2026-03-04", "close": "13.0", "volume": "50", "high": 13.4, "low": 12.8}])
+        self.assertEqual((objs[0]["c"], objs[0]["h"], objs[0]["l"]), (13.0, 13.4, 12.8))
+        from datetime import datetime
+        ep = int(datetime(2026, 3, 5, 12, 0, tzinfo=config.TZ).timestamp())
+        self.assertEqual(psx_source.parse_eod({"data": [[ep, 9.0, 1, 9.0]]})[0]["d"], "2026-03-05")
+        self.assertEqual(psx_source.parse_eod({"data": [[ep * 1000, 9.0, 1, 9.0]]})[0]["d"], "2026-03-05")      # milliseconds too
+        with self.assertRaises(psx_source.PSXError):
+            psx_source.parse_eod("not json")
+        with self.assertRaises(psx_source.PSXError):
+            psx_source.parse_eod({"data": "oops"})
+
+    def test_merge_adds_missing_days_and_never_replaces_official_bars(self):
+        stored = [self._bar("2026-03-03", 100.0, h=101.0, l=99.0), self._bar("2026-03-04", 102.0)]
+        eod = [{"d": "2026-03-01", "c": 98.0, "v": 5}, {"d": "2026-03-02", "c": 99.0, "v": 6}, {"d": "2026-03-03", "c": 100.0, "v": 7, "o": 99.5},
+               {"d": "2026-03-04", "c": 150.0, "v": 8}]
+        r = history.merge_eod(stored, eod)
+        self.assertEqual([b["d"] for b in stored], ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"])
+        self.assertEqual(r["added"], 2)
+        self.assertEqual(stored[3]["c"], 102.0)                                        # the stored close wins
+        self.assertEqual(stored[2]["h"], 101.0)                                        # and keeps its high and low
+        self.assertEqual((r["opened"], stored[2]["o"]), (1, 99.5))                     # a missing open is filled in
+
+    def test_merge_meets_the_stored_prices_at_the_seam(self):
+        stored = [self._bar("2026-03-10", 50.0), self._bar("2026-03-11", 51.0)]
+        eod = [{"d": f"2026-03-0{i}", "c": 100.0 + i, "v": 1} for i in range(1, 10)] + [{"d": "2026-03-10", "c": 100.0, "v": 1}]
+        history.merge_eod(stored, eod)
+        closes = {b["d"]: b["c"] for b in stored}
+        self.assertEqual(closes["2026-03-10"], 50.0)
+        self.assertAlmostEqual(closes["2026-03-09"], 109.0 * 0.5, places=2)           # the older portal prices were rescaled by the same factor
+
+    def test_merge_removes_a_bonus_cliff(self):
+        eod = [{"d": f"2026-02-{i:02d}", "c": 100.0, "v": 1} for i in range(1, 11)] + [{"d": f"2026-02-{i:02d}", "c": 50.0, "v": 1} for i in range(11, 21)]
+        bars = []
+        r = history.merge_eod(bars, eod)
+        self.assertEqual(r["adjusted"], 1)
+        self.assertTrue(all(abs(b["c"] - 50.0) < 0.01 for b in bars))
+        small = [{"d": f"2026-02-{i:02d}", "c": 100.0 if i < 11 else 93.0, "v": 1} for i in range(1, 21)]      # -7%: inside the circuit, not a cliff
+        self.assertEqual(history.merge_eod([], small)["adjusted"], 0)
+
+    def test_merge_keeps_only_the_newest_bars_asked_for(self):
+        eod = [{"d": f"2025-{1 + i // 28:02d}-{1 + i % 28:02d}", "c": 100.0 + (i % 3) * 0.1, "v": 1} for i in range(300)]
+        bars = []
+        history.merge_eod(bars, eod, keep=250)
+        self.assertEqual(len(bars), 250)
+        self.assertEqual(bars[-1]["d"], max(b["d"] for b in eod))
+
+    def test_backfill_fills_a_short_stock_and_survives_a_failure(self):
+        from unittest import mock
+        from datetime import date, timedelta
+        self.seed()
+        with db.tx() as c:
+            c.execute("UPDATE companies SET bars=100")
+        self.assertIn("DEM01", history.short_of_history())
+        d0 = date(2025, 1, 1)
+        eod = [{"d": (d0 + timedelta(days=i)).isoformat(), "c": 100.0 + i * 0.05, "v": 10000} for i in range(400)]
+
+        def fake(sym):
+            if sym == "DEM02":
+                raise psx_source.PSXError("portal down")
+            return eod
+        with mock.patch.object(history.psx_source, "fetch_eod", side_effect=fake):
+            r = history.backfill(["DEM01", "DEM02"])
+        self.assertEqual((r["stocks"], r["failed"]), (2, 1))
+        self.assertIn("DEM02", r["errors"][0])
+        bars, meta = xmlstore.load_history("DEM01")
+        self.assertGreaterEqual(len(bars), 320)
+        self.assertEqual(db.get_setting("backfill_bars"), 400)
+        self.assertNotIn("DEM01", history.short_of_history())
+        st = history.backfill_state()
+        self.assertEqual(st["total_stocks"], db.row("SELECT COUNT(*) n FROM companies")["n"])
+        self.assertFalse(st["running"])
+
+    def test_the_daily_backfill_respects_the_switch_and_the_interval(self):
+        from unittest import mock
+        self.seed()
+        with db.tx() as c:
+            c.execute("UPDATE companies SET bars=100")
+        db.set_setting("backfill_auto", False)
+        with mock.patch.object(history, "start_backfill", return_value=True) as sb:
+            self.assertFalse(history.maybe_daily())
+            db.set_setting("backfill_auto", True)
+            self.assertTrue(history.maybe_daily())
+            sb.assert_called_once()
+            db.set_kv("backfill_last_at", util.iso())
+            self.assertFalse(history.maybe_daily())                                    # ran a moment ago
+
+    def test_the_backfill_endpoints(self):
+        from unittest import mock
+        self.seed()
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        st = c.get("/api/history/backfill").get_json()
+        self.assertIn("short", st)
+        self.assertIn("running", st)
+        with mock.patch.object(history, "start_backfill", return_value=True) as sb:
+            r = c.post("/api/history/backfill", json={"all": True}, headers={"X-CSRF": csrf})
+            self.assertEqual(r.status_code, 200, r.get_json())
+            self.assertFalse(sb.call_args.kwargs.get("only_short", sb.call_args[1].get("only_short", True)))
+
+
+class TestHorizonEngine(Base):
+    """One primary horizon per stock, and the exit plan that goes with it."""
+
+    TECH = {"n": 260, "price": 100.0, "sma20": 98.0, "sma50": 95.0, "sma200": 90.0, "rsi": 55.0, "rsi_bounce": False, "macd_cross": False,
+            "ma20_breakout": False, "atr": 2.0}
+    FLOW = {"sector": "Cement", "code": "S1", "days": 15, "known": True, "inflow_5d": 5e7, "inst_15d": 4e8, "positive_days": 11, "sustained": True,
+            "foreign_15d": 1e8, "foreign_buying": True}
+
+    def test_plans_use_the_default_numbers_and_the_profiles_own(self):
+        s = horizon.plan("short", 100.0)
+        self.assertEqual((s["target"], s["stop"], s["trail_pct"]), (106.0, 97.5, None))
+        m = horizon.plan("medium", 200.0)
+        self.assertEqual((m["target"], m["trail_pct"], m["stop"]), (230.0, 5.0, 190.0))
+        lg = horizon.plan("long", 50.0)
+        self.assertEqual((lg["target"], lg["trail_pct"], lg["stop"]), (62.5, 8.0, 46.0))
+        self.assertEqual(horizon.plan("short", 100.0, cfg={"hz_short_target": 10, "hz_short_stop": 3})["target"], 110.0)
+        self.assertEqual(horizon.plan("long", 100.0, cfg={"hz_long_trail": 12})["stop"], 88.0)
+
+    def test_the_short_stop_follows_one_and_a_half_ranges_between_2_5_and_4_percent(self):
+        self.assertEqual(horizon.plan("short", 100.0, atr=1.0)["stop_pct"], 2.5)
+        self.assertEqual(horizon.plan("short", 100.0, atr=2.4)["stop_pct"], 3.6)
+        self.assertEqual(horizon.plan("short", 100.0, atr=9.0)["stop_pct"], 4.0)
+
+    def test_short_term_needs_a_bounce_a_cross_or_a_breakout_with_inflow(self):
+        t = dict(self.TECH)
+        self.assertFalse(horizon._short(t, self.FLOW)[0])
+        self.assertTrue(horizon._short(dict(t, rsi_bounce=True, rsi=35.0), self.FLOW)[0])
+        self.assertTrue(horizon._short(dict(t, macd_cross=True), self.FLOW)[0])
+        self.assertTrue(horizon._short(dict(t, ma20_breakout=True), self.FLOW)[0])
+        ok, why, miss, tp, trig = horizon._short(dict(t, ma20_breakout=True), dict(self.FLOW, inflow_5d=-1e6))
+        self.assertFalse(ok)                                                          # a breakout alone is not enough
+        self.assertIn("no institutional inflow", " ".join(miss))
+
+    def test_medium_term_needs_both_averages_and_sustained_accumulation(self):
+        self.assertTrue(horizon._medium(self.TECH, self.FLOW)[0])
+        self.assertFalse(horizon._medium(dict(self.TECH, sma50=105.0), self.FLOW)[0])
+        self.assertFalse(horizon._medium(dict(self.TECH, sma200=105.0), self.FLOW)[0])
+        self.assertFalse(horizon._medium(self.TECH, dict(self.FLOW, sustained=False, positive_days=5))[0])
+        ok, why, miss, tp, trig = horizon._medium(dict(self.TECH, n=120, sma200=None), self.FLOW)
+        self.assertFalse(ok)
+        self.assertIn("backfill", " ".join(miss))                                     # it says how to fix a short history
+
+    def test_long_term_needs_quality_and_foreign_buying(self):
+        strong = {"known": True, "pe": 6.0, "dividend_yield": 8.0, "strong": True}
+        weak = {"known": True, "pe": 20.0, "dividend_yield": 1.0, "strong": False}
+        self.assertTrue(horizon._long({"in_kse30": 1}, weak, self.FLOW)[0])
+        self.assertTrue(horizon._long({"in_psxdiv20": 1}, weak, self.FLOW)[0])
+        self.assertTrue(horizon._long({}, strong, self.FLOW)[0])
+        self.assertFalse(horizon._long({}, weak, self.FLOW)[0])
+        self.assertFalse(horizon._long({"in_kse30": 1}, weak, dict(self.FLOW, foreign_buying=False))[0])
+
+    def test_the_primary_horizon_is_the_rarest_fit_and_a_miss_is_partial(self):
+        from unittest import mock
+        self.seed()
+        yes = (True, ["fits"], [], None, "Buy now")
+        no = (False, [], ["not yet"], None, "Wait")
+        with mock.patch.object(horizon, "_short", return_value=yes), mock.patch.object(horizon, "_medium", return_value=yes), \
+                mock.patch.object(horizon, "_long", return_value=yes):
+            c = horizon.classify("DEM01")
+        self.assertEqual((c["horizon"], c["fit"], c["also"]), ("long", "full", ["medium", "short"]))
+        with mock.patch.object(horizon, "_short", return_value=yes), mock.patch.object(horizon, "_medium", return_value=yes), \
+                mock.patch.object(horizon, "_long", return_value=no):
+            self.assertEqual(horizon.classify("DEM01")["horizon"], "medium")
+        with mock.patch.object(horizon, "_short", return_value=yes), mock.patch.object(horizon, "_medium", return_value=no), \
+                mock.patch.object(horizon, "_long", return_value=no):
+            self.assertEqual(horizon.classify("DEM01")["horizon"], "short")
+        with mock.patch.object(horizon, "_short", return_value=no), mock.patch.object(horizon, "_medium", return_value=no), \
+                mock.patch.object(horizon, "_long", return_value=no):
+            c = horizon.classify("DEM01")
+        self.assertEqual((c["horizon"], c["fit"]), ("short", "partial"))
+        self.assertEqual(set(c["cards"]), {"short", "medium", "long"})
+        self.assertEqual(c["cards"]["medium"]["status"], "watching")
+        self.assertTrue(c["plan"]["target"] > c["plan"]["entry"] > c["plan"]["stop"])
+
+    def test_the_trailing_stop_follows_the_peak_and_the_exit_label_follows_the_price(self):
+        h = {"stop_p": util.to_p(95.0), "trail_pct": 5.0, "peak_p": util.to_p(130.0), "target_p": util.to_p(130.0), "cost_p": util.to_p(100.0) * 10, "shares": 10}
+        self.assertEqual(horizon.effective_stop(h), 123.5)                             # 5% under the high of 130
+        self.assertEqual(horizon.effective_stop(dict(h, peak_p=util.to_p(100.0))), 95.0)   # never under the saved stop
+        self.assertEqual(horizon.exit_status(h, 124.0)[1], "Hold - Trend Intact")
+        self.assertEqual(horizon.exit_status(h, 124.0, trend_ok=False)[1], "Hold - Trend Weak")
+        self.assertEqual(horizon.exit_status(h, 123.0), ("stop", "Stop Triggered"))
+        self.assertEqual(horizon.exit_status(dict(h, peak_p=util.to_p(100.0)), 129.0)[1], "Near Target")
+        self.assertEqual(horizon.exit_status(dict(h, peak_p=util.to_p(100.0)), 131.0)[0], "target")
+        self.assertEqual(horizon.exit_status({"stop_p": None, "target_p": None, "cost_p": 1, "shares": 1}, 5.0), (None, None))
+
+    def test_peaks_only_go_up_and_only_on_fresh_quotes(self):
+        self.seed()
+        pid = trading.create_profile("Pk", 1_000_000)
+        px = db.row("SELECT price_p FROM companies WHERE symbol='DEM01'")["price_p"]
+        trading.place_order(pid, "DEM01", "BUY", 10, "AUTOPILOT", "t", stop_p=int(px * 0.9), target_p=int(px * 1.2), horizon="medium", trail_pct=5.0)
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=?, quote_updated=? WHERE symbol='DEM01'", (px + 500, util.iso()))
+        self.assertEqual(horizon.track_peaks(), 1)
+        self.assertEqual(db.row("SELECT peak_p FROM holdings")["peak_p"], px + 500)
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=?, quote_updated=? WHERE symbol='DEM01'", (px - 500, util.iso()))
+        horizon.track_peaks()
+        self.assertEqual(db.row("SELECT peak_p FROM holdings")["peak_p"], px + 500)   # never lowered
+        with db.tx() as c:
+            c.execute("UPDATE companies SET price_p=?, quote_updated='2020-01-01T10:00:00+05:00' WHERE symbol='DEM01'", (px + 5000,))
+        self.assertEqual(horizon.track_peaks(), 0)                                     # an old quote is ignored
+
+
+class TestPipeline(Base):
+    """Scanner -> Asad validation -> auto-trader: the caps, the saved plan, and the horizon exits."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        self.pid = trading.create_profile("Pl", 1_000_000)
+
+    def set(self, sym, **cols):
+        with db.tx() as c:
+            for k, v in cols.items():
+                c.execute(f"UPDATE companies SET {k}=? WHERE symbol=?", (v, sym))
+        topstocks._cache.clear()
+
+    def test_the_high_risk_cap_limits_the_spend_to_20_percent_of_the_budget(self):
+        exp = {"high": 150_000.0, "sectors": {}, "total": 150_000.0}
+        spend, note = pipeline.fit_spend(self.pid, {"tier": "HIGH", "sector": "X"}, 100_000, 1_000_000, {"max_high_risk_pct": 20, "max_sector_pct": 0}, exp)
+        self.assertLess(spend, 50_001)
+        self.assertGreater(spend, 49_000)
+        self.assertIn("High Risk cap", note)
+        spend, note = pipeline.fit_spend(self.pid, {"tier": "MID", "sector": "X"}, 100_000, 1_000_000, {"max_high_risk_pct": 20, "max_sector_pct": 0}, exp)
+        self.assertEqual((spend, note), (100_000, ""))                                 # other risk tiers are not limited
+        spend, note = pipeline.fit_spend(self.pid, {"tier": "HIGH"}, 100_000, 1_000_000, {"max_high_risk_pct": 0, "max_sector_pct": 0}, exp)
+        self.assertEqual(spend, 100_000)                                               # 0 switches the cap off
+
+    def test_the_sector_cap_is_25_percent_and_a_stock_without_a_sector_is_exempt(self):
+        exp = {"high": 0.0, "sectors": {"0804": 240_000.0}, "total": 240_000.0}
+        spend, note = pipeline.fit_spend(self.pid, {"tier": "LOW", "sector": "0804"}, 100_000, 1_000_000, {"max_sector_pct": 25, "max_high_risk_pct": 0}, exp)
+        self.assertLess(spend, 10_000)
+        self.assertIn("Sector cap", note)
+        self.assertEqual(pipeline.fit_spend(self.pid, {"tier": "LOW", "sector": "0805"}, 100_000, 1_000_000, {"max_sector_pct": 25, "max_high_risk_pct": 0}, exp)[0], 100_000)
+        self.assertEqual(pipeline.fit_spend(self.pid, {"tier": "LOW", "sector": None}, 100_000, 1_000_000, {"max_sector_pct": 25, "max_high_risk_pct": 0}, exp)[0], 100_000)
+        pipeline.bought(exp, {"tier": "HIGH", "sector": "0805"}, 5000.0)
+        self.assertEqual((exp["high"], exp["sectors"]["0805"]), (5000.0, 5000.0))
+
+    def test_exposure_counts_robot_positions_only(self):
+        self.set("DEM01", tier="HIGH", sector="0804")
+        self.set("DEM02", tier="HIGH", sector="0804")
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "AUTOPILOT", "robot")
+        trading.place_order(self.pid, "DEM02", "BUY", 10, "MANUAL", "by hand")
+        e = pipeline.exposure(self.pid)
+        one = util.pkr(db.row("SELECT cost_p FROM holdings WHERE symbol='DEM01'")["cost_p"])
+        self.assertAlmostEqual(e["high"], one, places=2)
+        self.assertAlmostEqual(e["sectors"]["0804"], one, places=2)
+
+    def test_buy_saves_the_horizon_plan_with_the_position(self):
+        comp = db.row("SELECT * FROM companies WHERE symbol='DEM01'")
+        hz = {"horizon": "medium", "tech": {"atr": 2.0}}
+        t, pl = pipeline.buy(self.pid, "DEM01", comp, 10, "AUTOPILOT", "test", hz=hz)
+        h = db.row("SELECT * FROM holdings WHERE symbol='DEM01'")
+        self.assertEqual((h["horizon"], h["trail_pct"]), ("medium", 5.0))
+        self.assertEqual(h["target_p"], util.to_p(pl["target"]))
+        self.assertAlmostEqual(util.pkr(h["target_p"]) / util.pkr(comp["price_p"]), 1.15, places=2)
+        self.assertEqual(h["peak_p"], comp["price_p"])
+        self.assertIn("Medium-Term plan", db.row("SELECT reason FROM trades")["reason"])
+
+    def test_the_validator_says_why_it_is_off(self):
+        self.assertEqual(pipeline.validator({"agent": "x"})[0], "x")
+        agent, note = pipeline.validator({"validate": False})
+        self.assertIsNone(agent)
+        self.assertIn("switched off", note)
+
+    def test_exits_sell_at_the_stop_the_target_and_the_trailing_stop(self):
+        sold, notes = [], []
+
+        def sell(h, why, source):
+            sold.append((h["symbol"], why))
+            trading.place_order(self.pid, h["symbol"], "SELL", h["shares"], source, why)
+        note = lambda t, k: notes.append((t, k))
+        p = {"manage_manual": 0}
+        px = lambda s_: db.row("SELECT price_p FROM companies WHERE symbol=?", (s_,))["price_p"]
+        e = px("DEM01")
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "AUTOPILOT", "a", stop_p=int(e * 0.95), target_p=int(e * 1.10), horizon="short")
+        trading.place_order(self.pid, "DEM02", "BUY", 10, "AUTOPILOT", "b", stop_p=int(px("DEM02") * 0.5), target_p=int(px("DEM02") * 9), horizon="medium", trail_pct=5.0)
+        self.assertEqual(pipeline.exits(self.pid, p, True, sell, note), 0)             # nothing reached
+        self.set("DEM01", price_p=int(e * 0.94), quote_updated=util.iso())
+        self.assertEqual(pipeline.exits(self.pid, p, True, sell, note), 1)
+        self.assertIn("Short-Term stop reached", sold[0][1])
+        self.assertIsNone(db.row("SELECT * FROM holdings WHERE symbol='DEM01'"))
+        e2 = db.row("SELECT price_p FROM companies WHERE symbol='DEM02'")["price_p"]
+        self.set("DEM02", price_p=int(e2 * 1.5), quote_updated=util.iso())
+        horizon.track_peaks()                                                          # high is now 1.5x
+        self.set("DEM02", price_p=int(e2 * 1.5 * 0.94), quote_updated=util.iso())      # 6% under the high: through the 5% trail
+        self.assertEqual(pipeline.exits(self.pid, p, True, sell, note), 1)
+        self.assertIn("trailing stop", sold[1][1])
+        e3 = px("DEM03")
+        trading.place_order(self.pid, "DEM03", "BUY", 10, "AUTOPILOT", "c", stop_p=int(e3 * 0.5), target_p=int(e3 * 1.05), horizon="long", trail_pct=8.0)
+        self.set("DEM03", price_p=int(e3 * 1.06), quote_updated=util.iso())
+        self.assertEqual(pipeline.exits(self.pid, p, True, sell, note), 1)
+        self.assertIn("target reached", sold[2][1])
+
+    def test_exits_respect_auto_sell_off_hand_bought_positions_and_old_quotes(self):
+        sold, notes = [], []
+        sell = lambda h, why, source: sold.append(h["symbol"])
+        note = lambda t, k: notes.append((t, k))
+        px = lambda s_: db.row("SELECT price_p FROM companies WHERE symbol=?", (s_,))["price_p"]
+        e1, e2 = px("DEM01"), px("DEM02")
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "AUTOPILOT", "a", stop_p=int(e1 * 0.95), target_p=int(e1 * 1.1), horizon="short")
+        trading.place_order(self.pid, "DEM02", "BUY", 10, "MANUAL", "hand", stop_p=int(e2 * 0.95), target_p=int(e2 * 1.1), horizon="short")
+        self.set("DEM01", price_p=int(e1 * 0.9), quote_updated=util.iso())
+        self.set("DEM02", price_p=int(e2 * 0.9), quote_updated=util.iso())
+        self.assertEqual(pipeline.exits(self.pid, {"manage_manual": 0}, False, sell, note), 0)
+        self.assertEqual(sold, [])
+        self.assertTrue(any("Auto-sell is OFF" in t for t, k in notes))                # it tells you instead
+        self.assertEqual(pipeline.exits(self.pid, {"manage_manual": 0}, True, sell, note), 1)
+        self.assertEqual(sold, ["DEM01"])                                              # the hand-bought one stays yours
+        self.assertEqual(pipeline.exits(self.pid, {"manage_manual": 1}, True, sell, note), 2)
+        self.set("DEM01", quote_updated="2020-01-01T10:00:00+05:00")
+        self.set("DEM02", quote_updated="2020-01-01T10:00:00+05:00")
+        sold.clear()
+        self.assertEqual(pipeline.exits(self.pid, {"manage_manual": 1}, True, sell, note), 0)      # an old quote never sells
+
+    def test_place_order_checks_the_horizon_and_the_trail(self):
+        with self.assertRaises(trading.OrderError):
+            trading.place_order(self.pid, "DEM01", "BUY", 1, "MANUAL", "x", horizon="weekly")
+        for bad in (0, -1, 60, "abc"):
+            with self.assertRaises(trading.OrderError):
+                trading.place_order(self.pid, "DEM01", "BUY", 1, "MANUAL", "x", horizon="long", trail_pct=bad)
+        with self.assertRaises(trading.OrderError):
+            trading.place_order(self.pid, "DEM01", "SELL", 1, "MANUAL", "x", horizon="long")
+
+    def test_set_plan_gives_a_held_stock_its_exit_levels(self):
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "MANUAL", "no plan")
+        h = [x for x in trading.portfolio(self.pid)["holdings"] if x["symbol"] == "DEM01"][0]
+        self.assertIsNone(h["horizon"])
+        self.assertIn(h["horizon_suggested"], ("short", "medium", "long"))
+        pl = trading.set_plan(self.pid, "DEM01", "long")
+        h = [x for x in trading.portfolio(self.pid)["holdings"] if x["symbol"] == "DEM01"][0]
+        self.assertEqual((h["horizon"], h["trail_pct"]), ("long", 8.0))
+        self.assertEqual(h["target"], pl["target"])
+        self.assertIn(h["exit_label"], ("Hold - Trend Intact", "Hold - Trend Weak", "Near Target"))
+        with self.assertRaises(trading.OrderError):
+            trading.set_plan(self.pid, "DEM02")
+        with self.assertRaises(trading.OrderError):
+            trading.set_plan(self.pid, "DEM01", "nope")
+
+    def test_the_autopilot_guardrail_leaves_horizon_holdings_to_their_own_exits(self):
+        e = db.row("SELECT price_p FROM companies WHERE symbol='DEM01'")["price_p"]
+        trading.place_order(self.pid, "DEM01", "BUY", 10, "AUTOPILOT", "a", stop_p=int(e * 0.5), target_p=int(e * 3), horizon="long", trail_pct=8.0)
+        self.set("DEM01", price_p=int(e * 1.6), quote_updated=util.iso())              # far above the profile's max-profit line
+        autopilot.run_cycle(self.pid, force=True, notify=False)
+        self.assertIsNotNone(db.row("SELECT * FROM holdings WHERE symbol='DEM01'"))   # the profile max-profit guardrail did not sell a Long-Term holding
+
+    def test_the_web_endpoints(self):
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            csrf = s["csrf"]
+        hdr = {"X-CSRF": csrf}
+        r = c.get(f"/api/horizon/DEM01?profile_id={self.pid}")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        j = r.get_json()
+        self.assertEqual(set(j["cards"]), {"short", "medium", "long"})
+        self.assertIn(j["horizon"], ("short", "medium", "long"))
+        self.assertEqual(c.get("/api/horizon/..%2Fx").status_code, 404)
+        o = c.post("/api/orders", json={"profile_id": self.pid, "symbol": "DEM01", "side": "BUY", "shares": 5, "horizon": "medium", "trail": 6,
+                                        "stop": 1.0, "target": 99999.0}, headers=hdr)
+        self.assertEqual(o.status_code, 200, o.get_json())
+        h = db.row("SELECT horizon, trail_pct FROM holdings WHERE symbol='DEM01'")
+        self.assertEqual((h["horizon"], h["trail_pct"]), ("medium", 6.0))
+        pf = c.get(f"/api/portfolio/{self.pid}").get_json()["holdings"][0]
+        self.assertEqual(pf["horizon"], "medium")
+        self.assertIn("exit_label", pf)
+        c.post("/api/orders", json={"profile_id": self.pid, "symbol": "DEM02", "side": "BUY", "shares": 5}, headers=hdr)
+        r = c.post("/api/holdings/plan", json={"profile_id": self.pid, "symbol": "DEM02", "horizon": "short"}, headers=hdr)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["plan"]["horizon"], "short")
+        self.assertEqual(c.post("/api/holdings/plan", json={"profile_id": self.pid, "symbol": "DEM09"}, headers=hdr).status_code, 400)
+        pl = c.get(f"/api/pipeline/{self.pid}").get_json()
+        self.assertEqual([s["id"] for s in pl["stages"]], ["scanner", "validation", "trader"])
+        self.assertIn("high_risk_used", pl["caps"])
+        op = c.get(f"/api/opportunities?profile_id={self.pid}").get_json()
+        rows = op["companies"] if isinstance(op, dict) and "companies" in op else op
+        self.assertTrue(any(x.get("hz") for x in rows))
+        top = c.get(f"/api/stocks/top?kind=setups&profile_id={self.pid}").get_json()["items"]
+        if top:
+            self.assertIn(top[0]["hz"]["horizon"], ("short", "medium", "long"))
+
+
+class TestUnifiedPages(Base):
+    """What the page itself offers: horizon pills, cards and columns, the settings consolidation, no second purchasing desk."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pathlib import Path
+        cls.html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+
+    def test_trade_pages_offer_horizon_filters_badges_levels_and_three_cards(self):
+        for needle in ('data-h="${k}"', "'Short-Term'", "'Medium-Term'", "'Long-Term'", "const hzBadge", "const hzLevels", "function hzDrawer", "toggleOpp(",
+                       "Entry / sell / stop", "async function loadHzCards", "Short-Term Setup", "Medium-Term Trend", "Long-Term Fundamentals", "Buy trigger",
+                       "Sell target", "Buy with this plan", "id=\"hzCards\"", "/api/horizon/"):
+            self.assertIn(needle, self.html, needle)
+
+    def test_my_money_shows_horizon_levels_and_a_live_exit_status_and_no_mock_desk(self):
+        for needle in ("function hzCell", "function exitCell", "exit_label", 'th class="l">Horizon', "Exit status", "setPlan(", "/api/holdings/plan"):
+            self.assertIn(needle, self.html, needle)
+        for gone in ("Mock purchasing desk", 'id="btnOrder"', 'id="mdSym"', 'id="mdQuote"', "Place mock order"):
+            self.assertNotIn(gone, self.html, gone)
+        self.assertIn('<datalist id="symlist">', self.html)                            # the stock search box still uses it
+
+    def test_settings_offer_turnover_caps_horizons_and_the_backfill_panel(self):
+        for needle in ("Minimum daily turnover (PKR)", "Most in High Risk stocks", "Most in one sector", "Asad must validate each buy", 'id="hzPanel"', 'id="hzOnShort"',
+                       'id="hzOnMedium"', 'id="hzOnLong"', 'id="bfPanel"', "/api/history/backfill", "dps.psx.com.pk/timeseries/eod", "/api/pipeline/"):
+            self.assertIn(needle, self.html, needle)
+        self.assertNotIn("Minimum daily volume (shares)", self.html)
+        self.assertNotIn("min_avg_volume", self.html)
+
+    def test_the_ticket_can_use_the_horizon_plan(self):
+        for needle in ('id="tkHz"', "async function tkUseHz", "Use the ${esc(hz.label)} plan", "horizon:TKS.hz"):
+            self.assertIn(needle, self.html, needle)
+
+    def test_the_page_renders_and_the_guide_links_are_labelled(self):
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        r = c.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_data(as_text=True).count('class="guidelink"'), 6)
+        self.assertEqual(self.html.count('class="hcols"'), 6)                          # the 3-column banners are all behind a guide link now
+        self.assertNotIn("<summary>How this works", self.html)
+
+
+class TestUnifiedPipelineScan(Base):
+    """The scan: turnover floor, horizon filter, validation stage and caps all in one pass."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        self.pid = trading.create_profile("Sc", 1_000_000)
+
+    def test_the_scan_config_validates_the_new_keys(self):
+        c = scanner.set_cfg(self.pid, {"min_turnover": 10_000_000, "horizons": ["long", "short"], "max_high_risk_pct": 20, "max_sector_pct": 25, "validate": True,
+                                       "hz_short_target": 7})
+        self.assertEqual(c["min_turnover"], 10_000_000)
+        self.assertEqual(c["horizons"], ["short", "long"])                            # kept in the standard order
+        self.assertEqual((c["max_high_risk_pct"], c["max_sector_pct"], c["hz_short_target"]), (20, 25, 7))
+        for bad in ({"horizons": ["weekly"]}, {"horizons": []}, {"max_sector_pct": 101}, {"min_turnover": -5}):
+            with self.assertRaises((ValueError, trading.OrderError)):
+                scanner.set_cfg(self.pid, bad)
+        self.assertEqual(scanner.get_cfg(self.pid)["min_turnover"], 10_000_000)
+
+    def test_the_default_floor_is_ten_million_rupees_and_the_caps_are_on(self):
+        for k, v in (("min_turnover", 10_000_000), ("max_high_risk_pct", 20.0), ("max_sector_pct", 25.0)):
+            self.assertEqual(REAL_SCAN_DEFAULTS[k], v)
+        self.assertNotIn("min_avg_volume", REAL_SCAN_DEFAULTS)
+
+    def test_the_scan_reports_its_stages(self):
+        scanner.set_cfg(self.pid, {"on": True, "budget": 200_000, "min_turnover": 0})
+        scanner._scan(self.pid, force=True)
+        last = db.get_kv(f"scan_last:{self.pid}", None) or {}
+        st = last.get("stages") or {}
+        for k in ("scanned", "passed_filters", "shortlist", "validated", "bought"):
+            self.assertIn(k, st)
 
 
 if __name__ == "__main__":

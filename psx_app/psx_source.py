@@ -188,6 +188,77 @@ def fetch_summary(date_iso):
     raise PSXError(f"{url}: {last}")
 
 
+def _eod_date(ts):
+    """A PSX time-series stamp (epoch seconds or milliseconds, or a date text) as a YYYY-MM-DD Pakistan date, or None."""
+    if ts is None or isinstance(ts, bool):
+        return None
+    if isinstance(ts, (int, float)) or (isinstance(ts, str) and re.fullmatch(r"\d{9,13}(\.\d+)?", ts.strip())):
+        v = float(ts)
+        if v > 1e11:
+            v /= 1000.0
+        try:
+            return datetime.fromtimestamp(v, config.TZ).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    t = str(ts).strip()[:32]
+    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%d-%m-%Y", "%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(t, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def parse_eod(payload):
+    """Daily bars from the PSX data portal's `timeseries/eod/<SYMBOL>` answer, oldest first: [{d, c, v, o, h, l}] (o, h, l only when the row has them).
+
+    The portal answers {"status":1,"message":"","data":[[epoch, close, volume, open], ...]} (newest first). Rows given as objects
+    ({"date"|"time"|"timestamp", "close"|"c", "volume"|"v", "open"|"o", "high"|"h", "low"|"l"}) are read too, so a small change on the
+    portal's side does not stop the backfill. Rows without a date or a positive close are skipped."""
+    if isinstance(payload, (str, bytes)):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            raise PSXError("The PSX history answer is not JSON")
+    data = payload.get("data") if isinstance(payload, dict) else payload
+    if isinstance(data, dict):
+        data = data.get("rows") or data.get("data") or []
+    if not isinstance(data, list):
+        raise PSXError("The PSX history answer has no data list")
+    out = {}
+    for row in data:
+        d = c = v = o = h = l = None
+        if isinstance(row, (list, tuple)):
+            d = _eod_date(row[0]) if row else None
+            c = _num(row[1]) if len(row) > 1 else None
+            v = _num(row[2]) if len(row) > 2 else None
+            o = _num(row[3]) if len(row) > 3 else None
+        elif isinstance(row, dict):
+            g = lambda *ks: next((row[k] for k in ks if row.get(k) is not None), None)
+            d = _eod_date(g("date", "time", "timestamp", "ts", "d"))
+            c, v, o = _num(g("close", "c", "price")), _num(g("volume", "v", "vol")), _num(g("open", "o"))
+            h, l = _num(g("high", "h")), _num(g("low", "l"))
+        if not d or not c or c <= 0:
+            continue
+        bar = {"d": d, "c": float(c), "v": int(v or 0)}
+        for k, val in (("o", o), ("h", h), ("l", l)):
+            if val and val > 0:
+                bar[k] = float(val)
+        out[d] = bar
+    return [out[k] for k in sorted(out)]
+
+
+def fetch_eod(symbol):
+    """A stock's whole daily history from the PSX data portal (one request). Raises PSXError when it cannot be read."""
+    symbol = safe_symbol(symbol)
+    if config.demo_mode():
+        return demo.eod(symbol)
+    bars = parse_eod(_get(urls.build("psx_eod", symbol=symbol)))
+    if not bars:
+        raise PSXError(f"{symbol}: the PSX portal returned no daily history")
+    return bars
+
+
 _name_cache = {}
 
 

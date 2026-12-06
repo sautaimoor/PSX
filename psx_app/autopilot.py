@@ -7,7 +7,7 @@ Manual buys are locked from autopilot *signal* sells unless the profile opts in
 import logging
 import threading
 from datetime import timedelta
-from . import charges, db, trading, signals, universe, market, waha, investing, xmlstore, config, scanner
+from . import charges, db, horizon, pipeline, trading, signals, universe, market, waha, investing, xmlstore, config, scanner
 from .util import iso, now_pkt, age_minutes, parse_iso
 
 log = logging.getLogger("psx.autopilot")
@@ -104,10 +104,13 @@ def _run_cycle(pid, force=False, notify=True):
     keep, trail = bool(p["keep_if_strong"]), p["trail_pct"]
     opened = {r["symbol"]: r["opened"] for r in db.rows("SELECT symbol, opened FROM holdings WHERE profile_id=?", (pid,))}
     _drop_stale_peaks(pid, opened)
+    planned = {r["symbol"] for r in db.rows("SELECT symbol FROM holdings WHERE profile_id=? AND horizon IS NOT NULL", (pid,))}
     for h in pf["holdings"]:
         sym, why = h["symbol"], None
         peak = _peak(pid, sym, opened.get(sym))
-        if h["pl_pct"] >= p["max_profit_pct"]:
+        if sym in planned and h["pl_pct"] > -p["max_loss_pct"]:
+            pass                                    # its horizon plan (target, stop, trailing stop) decides when it is sold; only the max loss limit still applies
+        elif h["pl_pct"] >= p["max_profit_pct"]:
             why = f"Max profit {p['max_profit_pct']:g}% reached ({h['pl_pct']:+.2f}%)"
             if keep:
                 sig = signals.get_signal(sym)
@@ -147,6 +150,16 @@ def _run_cycle(pid, force=False, notify=True):
         except trading.OrderError as e:
             notes.append(f"{h['symbol']}: guardrail sell blocked ({e})")
             kids.append({"t": f"{h['symbol']}: guardrail sell blocked ({e})", "k": "warn"})
+
+    # 1b) horizon exits: the target, stop-loss or trailing stop saved with the position when it was bought
+    try:
+        horizon.track_peaks()
+        if pipeline.exits(pid, p, auto_sell, sold, lambda t, k: kids.append({"t": t, "k": k})):
+            pass
+    except Exception as e:
+        log.exception("horizon exits")
+        notes.append(f"horizon exits failed: {e}")
+        kids.append({"t": f"Horizon exits failed: {e}", "k": "warn"})
 
     # 2) technical exits (STRONG SELL) + a status line for every holding
     pf = trading.portfolio(pid)
@@ -208,7 +221,7 @@ def _run_cycle(pid, force=False, notify=True):
             kids.append({"t": f"{sym}: not enough cash for 1 share within the allocation limit", "k": "warn"})
             continue
         try:
-            t = trading.place_order(pid, sym, "BUY", shares, "AUTOPILOT", f"STRONG BUY ({sig.get('source')})")
+            t, _pl = pipeline.buy(pid, sym, comp, shares, "AUTOPILOT", f"STRONG BUY ({sig.get('source')})", cfg)
             trade_ids.append(t["id"])
             actions.append(f"BOUGHT {t['shares']} {t['symbol']} @ {t['price']:,.2f} - STRONG BUY")
             kids.append({"t": f"Bought {t['symbol']} from your watchlist: STRONG BUY", "k": "buy"})

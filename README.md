@@ -104,7 +104,7 @@ Tab "Score Lab" (or `python psx_cli.py score-lab run|stock`). **Nothing trades f
 
 ## Phone push notifications
 
-The mobile app can be told about every buy and sell of the profile it is logged in with (automatic or by hand), autopilot and guardrail actions, price alerts and system warnings, as real push messages through Firebase Cloud Messaging. A phone gets only the profiles it registered for. Setup: create a Firebase project, generate a service-account key, save it as `data\firebase-service-account.json`, run `pip install cryptography`, restart. Check it in **Settings > Autopilot Settings > Notifications > Phone push** (ready / not sending, registered phones, **Send test push**). The app's side is in `MOBILE_API.md` (`POST /push/register`). Without the key the app still works; phones then use the `/notifications` feed.
+The mobile app can be told about every buy and sell of the profile it is logged in with (automatic or by hand), autopilot and guardrail actions, price alerts and system warnings, as real push messages through Firebase Cloud Messaging. A phone gets only the profiles it registered for. Setup: create a Firebase project, generate a service-account key, save it as `data\firebase-service-account.json`, run `pip install cryptography`, restart. Check it in **Settings > Autopilot Settings > Data & Alerts > Notifications > Phone push** (ready / not sending, registered phones, **Send test push**). The app's side is in `MOBILE_API.md` (`POST /push/register`). Without the key the app still works; phones then use the `/notifications` feed.
 
 ## Menu layout
 
@@ -181,8 +181,8 @@ ranking, not a forecast: it can't guarantee profit. All money is simulated.
 Eight guards sit beside those settings (each is per profile, and 0 switches it off). Four stop it chasing a stock that has already
 run, or opening a tiny position: **Highest RSI to buy** (default 70), **Biggest 20-day rise** (default 30%), **Biggest rise today**
 (default 5%) and **Smallest purchase** (default PKR 20,000: what is left of the spending limit can be too small to be worth the
-charges, so it is skipped). The other four: **Minimum daily volume** (default 50,000
-shares: skips stocks whose last 20 sessions averaged less, or that lack volume history), **Max stocks per sector** (default 2:
+charges, so it is skipped). The other four: **Minimum daily turnover** (default PKR 10,000,000:
+price x shares traded, averaged over the last 20 sessions; a penny stock can trade millions of shares and still be too thin to sell, so shares alone do not count; stocks that lack volume history are skipped), **Max stocks per sector** (default 2:
 counts everything the profile holds, hand-bought stocks included, and a stock with no sector on record is not limited),
 **Max new buys per day** (default 3) and **Stop buying after a loss of X%** (default off: stops buying for the day once
 today's realized sales losses exceed X% of the profile's value). A scan says in its notes what each guard left out.
@@ -209,7 +209,7 @@ The dashboard's **Mobile API** tab lists every endpoint with examples, creates t
 
 ## Day start and day end message
 
-Autopilot Settings > Notifications > **Day start & day end message**. Two switches (both on by default), each with its own time (09:30 and 15:30).
+Autopilot Settings > Data & Alerts > Notifications > **Day start & day end message**. Two switches (both on by default), each with its own time (09:30 and 15:30).
 
 - **One message for all profiles**, sent to every switched-on WhatsApp recipient. Per profile: cash, money in stocks (with the number of positions) and the total. The last block adds the totals for all profiles.
 - **Day end** adds, per profile: today's result in PKR and %, trades made today (buys, sells, realized profit) and the overall result since the profile started.
@@ -233,7 +233,7 @@ Each holding in **Portfolio Monitor** has a **Today's range** column, so you can
 - Simulated money. This is information, not investment advice.
 
 ## WhatsApp recipients
-Autopilot Settings > Notifications > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
+Autopilot Settings > Data & Alerts > Notifications > **Who receives messages** is a list of numbers and groups. Each has a switch (on = gets
 messages, off = kept in the list but skipped), a **Test** button that messages only that recipient, and **Remove**.
 Add a number (03001234567 or 923001234567) or a group (paste its invite link and press Find group, or pick it from the
 groups your WAHA account is in). Each profile with "WhatsApp each cycle" on sends its own message, so with two such
@@ -263,8 +263,36 @@ past prices, not a forecast.
 
 ## Autopilot Settings
 
-The menu is split into sub-tabs, each with a "How this works" block (what it does, how to set it up, good to know):
-**Autopilot** (sell limits, check interval, range guide), **Auto-buy**, **Asad (agent)**, **Notifications** (WhatsApp through WAHA, and a pointer to the Mobile API page), **Risk & costs**, and **Data health**.
+The menu has four tabs, and each opens with a small **? Guide** link (click it for what the tab does, how to set it up and what to know):
+**Auto-Trading & Horizons** (the Autopilot rules and sell limits, the Auto-buy scanner, the horizon plans and the caps), **Asad Agent**, **Risk & Costs**, and **Data & Alerts** (data health, the history backfill and the WhatsApp / mobile notifications). Links and old names such as `auto:buy` still land on the right tab.
+
+## Horizons, the unified pipeline and the history backfill
+
+**One primary horizon per stock.** Every stock gets the one holding horizon it fits best, with the exit plan that goes with it. Where a stock fits more than one, the rarest fit wins (Long, then Medium, then Short); the rest are listed as "also fits". A stock that fits none gets the Short-Term plan, marked **early** (a partial fit).
+
+| Horizon | Fits when | Target | Stop |
+|---|---|---|---|
+| **Short-Term** (2-10 day swing) | an RSI bounce (RSI under 40 and turning up), or a MACD cross, or a 20-day-average breakout together with net institutional buying of the sector over the last 5 saved NCCPL days | +6% | -2.5%, or 1.5 x the 20-day average range, kept between 2.5% and 4% |
+| **Medium-Term** (2-8 week positional) | price above both its 50-day and 200-day averages, and institutions have bought the sector on most of the last 15 saved days | +15% | trailing 5% below the highest price since the buy |
+| **Long-Term** (3+ month core) | a KSE-30 or PSX Dividend 20 member, or strong PSX fundamentals (P/E under 10 and a dividend yield of 5% or more), **and** foreign corporates net buying the sector over 15 days | +25% | trailing 8% below the highest price since the buy |
+
+Every number can be changed per profile in **Auto-Trading & Horizons > Horizons** (empty = the default above). Nothing here is a forecast: it is read from stored prices, the NCCPL sector flow files and the PSX company page.
+
+**Where you see it.**
+- **Trade > Opportunities**: pills **All / Short-Term / Medium-Term / Long-Term** (with counts), and on every row a horizon badge and the **entry, sell target and stop** prices. Click a row for the drawer (why this horizon, the exit plan, reward/risk, a Buy button).
+- **Trade > Stock Detail**: three side-by-side cards (**Short-Term Setup**, **Medium-Term Trend**, **Long-Term Fundamentals**), each with its status (set-up ready or watching), why, the **buy trigger**, the **sell target** and the **stop-loss or trailing stop**. **Buy with this plan** opens the ticket with that horizon's levels. The Top-10 rows and drawers show the same badge and levels.
+- **Buy window**: shows the suggested horizon and **Use the ... plan**; a bought position keeps its horizon, target, stop, trailing percent and highest price.
+- **My Money > Portfolio & Trade History**: each holding shows its **Horizon** tag, the **active stop** (a trailing stop follows the highest price), the **target** and a live **Exit status** pill: *Hold - Trend Intact*, *Hold - Trend Weak* (price under the 20-day average for Short, the 50-day for Medium and Long; the stop and target still apply), *Near Target* (85% of the way from the entry to the target), *Target Reached* or *Stop Triggered*. A position bought before horizons existed has a **Set plan** button. **Profiles & Buying** no longer has its own purchasing desk: every buy goes through the guarded ticket.
+
+**One sequential pipeline.** Each autopilot cycle runs: exits first (guardrails, horizon exits, STRONG SELL), then **1. Scanner** (PSX prices and indicators, the Investing.com verdict, NCCPL sector flow; liquidity floor, risk limits and the usual filters), **2. Asad back-test validation** (the PyBroker engine must say BUY with a track-record score above the minimum; switch it off with *Asad must validate each buy*; without the engine installed the buy goes ahead and the Timeline says so), **3. Auto-trader** (sized inside the budget and the caps, saved with its horizon plan). From then on the autopilot sells it at the target, or when the price falls to the stop or trailing stop. Auto-buy and Asad both buy through the same code. The Auto-buy tab shows the three stages and the last scan's counts (looked at / passed / checked / approved / bought).
+
+**Portfolio caps** (shares of the combined Auto-buy + Asad budget, counting what the robots already hold; 0 switches one off): at most **20%** in High Risk stocks and at most **25%** in any one sector. A buy that would pass a cap is cut down to what fits, or skipped. A stock with no sector on record is not held to the sector cap. Watchlist buys carry a plan but skip the turnover floor and the caps.
+
+**Which sales the plan makes.** The horizon plan sells only positions the autopilot may sell: the stock must have been bought by a robot, or handed over (*manage hand-bought stocks* on), and **Auto-sell** must be on. Otherwise you get one Timeline alert and decide yourself. A quote older than 20 minutes never sells. A horizon-managed holding skips the profile's max-profit guardrail (the plan has the target); the max-loss guardrail still applies.
+
+**History backfill (Settings > Data & Alerts).** Score Lab and Asad's back-tests need about 320 stored days per stock (200 days only warm up the 200-day average); the daily PSX files add one day at a time, so a new install starts short and shows "NO EDGE". The backfill asks the PSX data portal (`dps.psx.com.pk/timeseries/eod/<SYMBOL>`) once per stock for its whole daily history and merges it with what is stored: official bars are never replaced, a missing day is added, the older prices are scaled to meet the stored ones, and a bonus or split cliff in the portal's as-traded prices is smoothed away (a bonus under about 9% cannot be told from a normal move and is left alone). It keeps up to 400 days per stock (250-780, your choice), runs once a day for stocks under 320 days when *Fetch once a day* is on, and has two buttons: **Backfill stocks that are short** and **Backfill every stock**. API: `GET`/`POST /api/history/backfill`. The portal's answer format was written from its public description and could not be checked from where this was built, so the first run on your machine decides: if a stock fails, Data & Alerts shows the reason and nothing else is touched.
+
+New and changed endpoints: `GET /api/horizon/<symbol>?profile_id=`, `POST /api/holdings/plan` (`{profile_id, symbol, horizon?}`), `GET /api/pipeline/<profile_id>`, `POST /api/orders` accepts `horizon` and `trail`, `/api/opportunities?profile_id=` and `/api/stocks/top` carry `hz`, and the mobile holdings answer carries `horizon`, `trail_pct`, `exit_status`, `exit_label`. Auto-buy config: `min_turnover` (replaces `min_avg_volume`), `max_high_risk_pct`, `max_sector_pct`, `horizons`, `validate`, `hz_<horizon>_target|stop|trail`.
 
 ## Stock Detail: top 10 and my stocks
 
@@ -293,11 +321,11 @@ The Stock Detail tab opens with one list panel, then the full page for whichever
 
 ## Portfolio: holdings by risk
 
-Portfolio Monitor groups what you hold into **High risk**, **Mid risk**, **Low risk** and **Not rated yet**, riskiest first, with a bar showing how the invested value splits between them. The tier comes from how much the stock's price swings from day to day (the thresholds are in Autopilot Settings > Risk & costs, default 1.5% and 2.5%), and a low-risk stock must also be in the KSE-30 or PSX Dividend 20. Under each stock you see its daily swing, its share of the whole portfolio, and an "over limit" tag when it is bigger than your Max allocation per stock. A stock with fewer than about 21 days of history is Not rated yet. The tier describes the stock, not the size of the position.
+Portfolio Monitor groups what you hold into **High risk**, **Mid risk**, **Low risk** and **Not rated yet**, riskiest first, with a bar showing how the invested value splits between them. The tier comes from how much the stock's price swings from day to day (the thresholds are in Autopilot Settings > Risk & Costs, default 1.5% and 2.5%), and a low-risk stock must also be in the KSE-30 or PSX Dividend 20. Under each stock you see its daily swing, its share of the whole portfolio, and an "over limit" tag when it is bigger than your Max allocation per stock. A stock with fewer than about 21 days of history is Not rated yet. The tier describes the stock, not the size of the position.
 
 ## Data problems alert box
 
-When the app cannot get data it shows an alert box at the top of every page, and the same list under Autopilot Settings > Data health. Each alert says what happened, what it affects and what to do, and **Retry now** tries the failed fetches again. It covers: live prices or the daily market refresh from PSX failing or going stale, Investing.com unreachable or limiting requests (and that auto-buy is paused because of it), PSX daily price files that could not be downloaded, holdings with no live price or no Investing.com page, a failed auto-buy scan or autopilot cycle, a WhatsApp (WAHA) message that was not accepted, and the agent being unavailable or unable to check a stock. A failure is shown until the next fetch of that kind works; a failure that nothing has retried for 24 hours is dropped.
+When the app cannot get data it shows an alert box at the top of every page, and the same list under Autopilot Settings > Data & Alerts. Each alert says what happened, what it affects and what to do, and **Retry now** tries the failed fetches again. It covers: live prices or the daily market refresh from PSX failing or going stale, Investing.com unreachable or limiting requests (and that auto-buy is paused because of it), PSX daily price files that could not be downloaded, holdings with no live price or no Investing.com page, a failed auto-buy scan or autopilot cycle, a WhatsApp (WAHA) message that was not accepted, and the agent being unavailable or unable to check a stock. A failure is shown until the next fetch of that kind works; a failure that nothing has retried for 24 hours is dropped.
 
 ## Asad, the agent (optional)
 
@@ -307,7 +335,7 @@ Asad is the app's analyst agent. He is off until you ask for him. By himself he 
 
 ### Asad invests with his own budget
 
-Autopilot Settings > **Asad (agent)** > **Asad invests for me**. Tick **Let Asad invest**, enter **Money for Asad (PKR)** and **Most stocks at once**, press Save. That also switches the profile's autopilot on, because the autopilot cycle is what runs him. **Run Asad now** makes him check the market straight away.
+Autopilot Settings > **Asad Agent** > **Asad invests for me**. Tick **Let Asad invest**, enter **Money for Asad (PKR)** and **Most stocks at once**, press Save. That also switches the profile's autopilot on, because the autopilot cycle is what runs him. **Run Asad now** makes him check the market straight away.
 
 - **Auto-buy and Asad work at the same time**, in the same autopilot cycle, each with its **own budget and its own stocks**. A stock Auto-buy bought never uses up Asad's money or places, and the other way round. Stocks you bought by hand belong to neither.
 - **The two budgets share the profile's money.** Together they cannot be more than the profile is worth (cash plus the value of the stocks). The app refuses to save if they are, and says by how much. A bar under both Auto-buy and Asad shows the split: Auto-buy, Asad and not assigned. A profile that does not use Asad behaves exactly as before.
@@ -320,7 +348,7 @@ Autopilot Settings > **Asad (agent)** > **Asad invests for me**. Tick **Let Asad
 
 - **Install** (needs Python 3.11 or newer; it is a large download): `bat\install_agents.bat`, or `control.bat` option G. Restart the app afterwards.
 - **Already running on an older Python?** Install Python 3.11 or newer next to it, then run `bat\rebuild_venv.bat` (or `control.bat` option V). It stops the app, moves the old `.venv` aside as `.venv_old`, builds a new one with the newest Python 3.11+ it finds, installs the app packages and PyBroker, and puts the old environment back if anything fails. To force one Python, pass its path (`bat\rebuild_venv.bat "C:\Path\To\python.exe"`) or put the path on the first line of `bat\python.txt`. Python 3.15 was tested with every package this app and PyBroker need.
-- **Review my stocks (advice only):** Autopilot Settings > Asad (agent), second panel. Choose **My whole portfolio** (every stock you hold now and any you buy later) or **Only stocks I choose** (tick them in the list of everything you hold, each shown with its risk tier), then press **Save & review now**. Each watched stock gets Supports, Neutral or Concern, with the reasons behind a "Why?" link, and the answer also shows in the Agent column of the Portfolio. The agent re-checks about twice a day and when you buy a new stock it is watching. A Concern (the rule would sell) is written to the Timeline and the alert box. It is advice only: the agent never sells or buys.
+- **Review my stocks (advice only):** Autopilot Settings > Asad Agent, second panel. Choose **My whole portfolio** (every stock you hold now and any you buy later) or **Only stocks I choose** (tick them in the list of everything you hold, each shown with its risk tier), then press **Save & review now**. Each watched stock gets Supports, Neutral or Concern, with the reasons behind a "Why?" link, and the answer also shows in the Agent column of the Portfolio. The agent re-checks about twice a day and when you buy a new stock it is watching. A Concern (the rule would sell) is written to the Timeline and the alert box. It is advice only: the agent never sells or buys.
 - **Try it on any stock:** the same page, "Ask Asad about any stock".
 - **Use it before auto-buy:** Auto-buy panel, "Extra check before buying". A stock is bought only when Investing.com says STRONG BUY and the agent also agrees (BUY, or HOLD, with a score at or above your minimum). If the agent cannot answer, the stock is skipped, never bought.
 

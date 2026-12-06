@@ -9,7 +9,7 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import charges, config, db, trading, signals, investing, xmlstore, market, agents
+from . import charges, config, db, horizon, pipeline, trading, signals, investing, xmlstore, market, agents
 from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
@@ -17,7 +17,12 @@ RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE",
 DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5, "risk": "balanced", "min_score": 55.0, "shortlist": 12,
                "agent": "", "agent_min_score": 50.0,
                # guards (0 switches a guard off): thin stocks, one-sector portfolios, runaway buying
-               "min_avg_volume": 50000, "max_per_sector": 2, "max_buys_per_day": 3, "stop_after_loss_pct": 0.0,
+               # min_turnover = average daily turnover (price x volume, PKR, last 20 sessions): a penny stock trading millions of shares still has none
+               "min_turnover": 10_000_000, "max_per_sector": 2, "max_buys_per_day": 3, "stop_after_loss_pct": 0.0,
+               # portfolio risk caps, as % of the robots' budget: High Risk stocks together and any one sector (0 = off)
+               "max_high_risk_pct": 20.0, "max_sector_pct": 25.0,
+               # which horizons the auto-trader may buy; "validate": Asad's back-test must agree before a buy
+               "horizons": ["short", "medium", "long"], "validate": True,
                # don't chase a stock that has already run (0 switches each limit off) and don't open tiny positions
                "max_rsi": 70.0, "max_gain_20d": 30.0, "max_gain_today": 5.0, "min_position": 20000}
 MAX_SCAN_SECONDS = 300
@@ -28,6 +33,7 @@ _lock = threading.Lock()
 def get_cfg(pid):
     cfg = dict(DEFAULT_CFG)
     cfg.update(db.get_kv(f"scan:{pid}", {}) or {})
+    cfg.pop("min_avg_volume", None)             # replaced by min_turnover: shares traded say nothing about money traded
     return cfg
 
 
@@ -53,7 +59,12 @@ def set_cfg(pid, raw):
                 raise ValueError
     except (TypeError, ValueError):
         raise trading.OrderError("Budget must be a positive number, positions 1-20, minimum score 0-100")
-    for key, lo, hi, kind, label in (("min_avg_volume", 0, 100_000_000, int, "Minimum daily volume"),
+    for key, lo, hi, kind, label in (("min_turnover", 0, 10_000_000_000, int, "Minimum daily turnover (PKR)"),
+                                     ("max_high_risk_pct", 0, 100, float, "Most in High Risk stocks (% of the budget)"),
+                                     ("max_sector_pct", 0, 100, float, "Most in one sector (% of the budget)"),
+                                     ("hz_short_target", 0, 100, float, "Short-term target (%)"), ("hz_short_stop", 0, 50, float, "Short-term stop-loss (%)"),
+                                     ("hz_medium_target", 0, 200, float, "Medium-term target (%)"), ("hz_medium_trail", 0, 50, float, "Medium-term trailing stop (%)"),
+                                     ("hz_long_target", 0, 500, float, "Long-term target (%)"), ("hz_long_trail", 0, 50, float, "Long-term trailing stop (%)"),
                                      ("max_per_sector", 0, 20, int, "Max stocks per sector"),
                                      ("max_buys_per_day", 0, 50, int, "Max new buys per day"),
                                      ("stop_after_loss_pct", 0, 50, float, "Stop after a loss of"),
@@ -72,6 +83,13 @@ def set_cfg(pid, raw):
             except (TypeError, ValueError):
                 raise trading.OrderError(f"{label} must be a {'whole ' if kind is int else ''}number from {lo} to {hi:,} (0 switches it off)")
             cfg[key] = v
+    if "horizons" in raw:
+        hs = raw["horizons"]
+        if not isinstance(hs, (list, tuple)) or not hs or any(h not in horizon.HORIZONS for h in hs):
+            raise trading.OrderError("Choose at least one horizon: short, medium or long")
+        cfg["horizons"] = [h for h in horizon.HORIZONS if h in hs]
+    if "validate" in raw:
+        cfg["validate"] = bool(raw["validate"])
     if "risk" in raw:
         if raw["risk"] not in RISK_TIERS:
             raise trading.OrderError("Risk must be safe, balanced or all")
@@ -148,13 +166,14 @@ def _features(sym):
 
 
 def _hist_stats(sym):
-    """(20-day momentum %, average daily volume of the last 20 finished sessions). None where the history cannot say."""
+    """(20-day momentum %, average daily volume, average daily turnover in PKR) over the last 20 finished sessions. None where the history cannot say."""
     bars, _ = xmlstore.load_history(sym)
     closes = [b["c"] for b in bars]
     mom = (closes[-1] / closes[-21] - 1) * 100 if len(closes) > 21 and closes[-21] else None
-    vols = [b["v"] for b in bars if not b["provisional"] and b.get("v")][-20:]
-    avg = sum(vols) / len(vols) if len(vols) >= 5 else None          # a day still in progress is left out: its volume is partial
-    return mom, avg
+    done = [b for b in bars if not b["provisional"] and b.get("v")][-20:]         # a day still in progress is left out: its volume is partial
+    avg = sum(b["v"] for b in done) / len(done) if len(done) >= 5 else None
+    turn = sum(b["v"] * b["c"] for b in done) / len(done) if len(done) >= 5 else None
+    return mom, avg, turn
 
 
 def sector_counts(pid):
@@ -210,11 +229,12 @@ def _candidates(pid, cfg, p, need_investing=None, stats=None):
     tiers = RISK_TIERS[cfg["risk"]]
     held = {h["symbol"] for h in db.rows("SELECT symbol FROM holdings WHERE profile_id=?", (pid,))}
     cap, in_sector = cfg.get("max_per_sector") or 0, sector_counts(pid)
-    min_vol = cfg.get("min_avg_volume") or 0
+    min_turn = cfg.get("min_turnover") or 0
     today = now_pkt().date().isoformat()
     out = []
     for c in db.rows("SELECT * FROM companies WHERE price_p>0 AND tier IN (%s)" % ",".join("?" * len(tiers)), tiers):
         s = c["symbol"]
+        stats["scanned"] = stats.get("scanned", 0) + 1
         if s in held or trading.in_cooldown(pid, s):
             continue
         if p["shariah_only"] and c["shariah"] != "Islamic":
@@ -231,15 +251,15 @@ def _candidates(pid, cfg, p, need_investing=None, stats=None):
         if cap and c["sector"] and in_sector.get(c["sector"], 0) >= cap:
             stats["sector_full"] = stats.get("sector_full", 0) + 1
             continue
-        mom, avg_vol = _hist_stats(s)
+        mom, avg_vol, avg_turn = _hist_stats(s)
         if chase_reason(cfg, sig.get("rsi"), mom, c["change_pct"]):
             stats["chasing"] = stats.get("chasing", 0) + 1
             continue
-        if min_vol:
-            if avg_vol is None:
+        if min_turn:
+            if avg_turn is None:
                 stats["no_volume"] = stats.get("no_volume", 0) + 1
                 continue
-            if avg_vol < min_vol:
+            if avg_turn < min_turn:
                 stats["low_volume"] = stats.get("low_volume", 0) + 1
                 continue
         pre = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, c["volatility"], c["change_pct"])
@@ -294,11 +314,16 @@ def _scan(pid, force=False, log=True):
                 res["notes"].append(f"Already holding {n_open} auto-bought positions (maximum {cfg['max_positions']})")
         else:
             skipped, cap_sector = {}, cfg.get("max_per_sector") or 0
-            cands = _candidates(pid, cfg, p, stats=skipped)[:cfg["shortlist"]]
+            all_cands = _candidates(pid, cfg, p, stats=skipped)
+            cands = all_cands[:cfg["shortlist"]]
+            res["stages"] = {"scanned": skipped.get("scanned", 0), "passed_filters": len(all_cands), "shortlist": len(cands), "validated": 0, "bought": 0}
+            agent_id, agent_note = pipeline.validator(cfg)
+            if agent_note:
+                res["notes"].append(agent_note)
             if skipped.get("low_volume"):
-                res["notes"].append(f"{skipped['low_volume']} stocks left out: average volume under {cfg['min_avg_volume']:,} shares a day")
+                res["notes"].append(f"{skipped['low_volume']} stocks left out: average daily turnover under PKR {cfg['min_turnover']:,}")
             if skipped.get("no_volume"):
-                res["notes"].append(f"{skipped['no_volume']} stocks left out: not enough volume history to check")
+                res["notes"].append(f"{skipped['no_volume']} stocks left out: not enough volume history to check the turnover")
             if skipped.get("chasing"):
                 res["notes"].append(f"{skipped['chasing']} stocks left out: already ran too far (RSI, 20-day rise or today's rise past your limits)")
             if skipped.get("sector_full"):
@@ -327,12 +352,17 @@ def _scan(pid, force=False, log=True):
                         row["result"] = f"score {sc} below minimum {cfg['min_score']:g}"
                     else:
                         ok, why_agent, ar = True, "", None
-                        if cfg.get("agent"):                                    # optional extra check chosen by the user
-                            ok, why_agent, ar = agents.gate(cfg["agent"], sym, cfg["agent_min_score"])
+                        hz = horizon.classify(sym, comp=comp, cfg=cfg)
+                        row["horizon"] = hz["horizon"]
+                        if hz["horizon"] not in pipeline.allowed_horizons(cfg):
+                            ok, why_agent = False, f"horizon {horizon.HORIZONS[hz['horizon']]['label']} is not switched on for Auto-buy"
+                        elif agent_id:                                          # stage 2: Asad's back-test (or the agent chosen in the settings) must agree
+                            ok, why_agent, ar = agents.gate(agent_id, sym, cfg["agent_min_score"])
                             row["agent"] = {"verdict": ar["verdict"], "score": ar["score"]} if ar else {"verdict": "unavailable"}
                         if ok:
                             row["result"] = "qualified"
-                            strong.append((sc, sym, comp, sig, mom))
+                            strong.append((sc, sym, comp, sig, mom, hz))
+                            res["stages"]["validated"] += 1
                         else:
                             row["result"] = why_agent
                 res["considered"].append(row)
@@ -357,25 +387,33 @@ def _scan(pid, force=False, log=True):
                 equity = trading.portfolio(pid)["scorecard"]["equity"]
                 fee_mult = 1 + charges.all_in_rate()
                 per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0)
-                for sc, sym, comp, sig, mom in picks:
+                exp = pipeline.exposure(pid)
+                for sc, sym, comp, sig, mom, hz in picks:
                     cash = trading.get_profile(pid)["cash_p"] / 100.0
                     spend = min(per, cash, remaining)
+                    spend, cap_note = pipeline.fit_spend(pid, comp, spend, pipeline.cap_base(pid, cfg["budget"]), cfg, exp)
                     shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
                     if shares < 1:
-                        res["notes"].append(f"{sym}: share price is above the amount available for it (PKR {spend:,.0f})")
+                        res["notes"].append(f"{sym}: " + (cap_note or f"share price is above the amount available for it (PKR {spend:,.0f})"))
                         continue
                     floor = cfg.get("min_position") or 0
                     if floor and shares * comp["price_p"] / 100.0 < floor:
-                        res["notes"].append(f"{sym}: only PKR {shares * comp['price_p'] / 100.0:,.0f} is available for it, under the smallest purchase of PKR {floor:,.0f}; skipped")
+                        res["notes"].append(f"{sym}: only PKR {shares * comp['price_p'] / 100.0:,.0f} is available for it, under the smallest purchase of PKR {floor:,.0f}; skipped"
+                                            + (f" ({cap_note})" if cap_note else ""))
                         continue
+                    if cap_note:
+                        res["notes"].append(f"{sym}: bought a smaller amount. {cap_note}")
                     why = (f"AUTO-BUY score {sc:g}: MAs {sig.get('ma_buy')}b/{sig.get('ma_sell')}s, RSI {sig.get('rsi')}, "
                            f"20d {'-' if mom is None else f'{mom:+.1f}%'}, vol {comp['volatility'] and round(comp['volatility'], 1)}%")
                     try:
-                        t = trading.place_order(pid, sym, "BUY", shares, "AUTOPILOT", why)
+                        t, pl = pipeline.buy(pid, sym, comp, shares, "AUTOPILOT", why, cfg, hz)
                         res["trade_ids"].append(t["id"])
-                        res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc,
+                        res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc, "horizon": hz["horizon"],
+                                              "target": pl["target"], "stop": pl["stop"], "trail_pct": pl["trail_pct"],
                                               "amount": round(t["shares"] * t["price"], 2), "why": why})
                         remaining -= t["shares"] * t["price"] * fee_mult
+                        pipeline.bought(exp, comp, t["shares"] * t["price"])
+                        res["stages"]["bought"] += 1
                     except trading.OrderError as e:
                         res["notes"].append(f"{sym}: buy blocked ({e})")
             elif cands:
@@ -400,7 +438,9 @@ def scan_detail(res):
         q = sum(1 for c in cons if c.get("result") == "qualified")
         kids.append({"t": f"Checked the {len(cons)} best-looking stocks; {q} had a STRONG BUY with a high enough score", "k": "info"})
     for b in res["bought"]:
-        kids.append({"t": f"Picked {b['symbol']} (score {b['score']:g}): {b['why'].split(': ', 1)[-1]}", "k": "buy"})
+        hz = horizon.HORIZONS.get(b.get("horizon") or "", {}).get("label")
+        kids.append({"t": f"Picked {b['symbol']} (score {b['score']:g}" + (f", {hz}: target PKR {b['target']:,.2f}, " + (f"trailing stop {b['trail_pct']:g}%" if b.get("trail_pct") else f"stop PKR {b['stop']:,.2f}") if hz else "")
+                     + f"): {b['why'].split(': ', 1)[-1]}", "k": "buy"})
     for c in cons:
         if c.get("result") != "qualified":
             kids.append({"t": f"Skipped {c['symbol']}: {c['result']}", "k": "skip"})

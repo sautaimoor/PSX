@@ -20,7 +20,7 @@ Everything here is for learning: nothing buys or sells because of it, and it can
 import math
 import statistics
 import time
-from . import db, indicators as ind, nccpl, risk, scanner, signals, universe, xmlstore
+from . import db, horizon, indicators as ind, nccpl, risk, scanner, signals, universe, xmlstore
 from .util import pkr
 
 KINDS = {
@@ -310,7 +310,7 @@ def top(kind="setups", pid=None):
     ranked = _ranked(shariah_only) if scored else None
     items = []
     for i, it in enumerate(ranked[kind] if scored else _plain(kind, shariah_only), 1):
-        items.append(dict(it, rank=i, held=it["symbol"] in held))
+        items.append(dict(it, rank=i, held=it["symbol"] in held, hz=horizon.slim(horizon.cached(it["symbol"]))))
     label, about = KINDS[kind]
     out = {"kind": kind, "label": label, "about": about, "items": items, "shariah_only": shariah_only,
            "kinds": [{"id": k, "label": v[0]} for k, v in KINDS.items()]}

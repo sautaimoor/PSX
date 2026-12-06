@@ -17,7 +17,7 @@ Coaching (warnings, never a refusal, except for not having the cash)
 Everything is for learning with simulated money; none of it is investment advice.
 """
 import math
-from . import charges, db, nccpl, risk, topstocks, trading
+from . import charges, db, horizon, nccpl, risk, topstocks, trading
 from .util import now_pkt, pkr, safe_symbol, to_p
 
 RISK_OPTIONS = ((0.5, "Safe"), (1.0, "Standard"), (2.0, "Aggressive"))
@@ -127,6 +127,7 @@ def plan(pid, symbol, shares=None, risk_pct=None, stop=None, target=None):
     tier, tier_label, tier_why = risk.screen_tier(entry * (comp["volume"] or 0), st["vol20"])
     trend = topstocks.trend_now()
     sector = _sector_exposure(pid, symbol, comp["sector"])
+    hz = horizon.cached(symbol)
     held = db.row("SELECT shares, cost_p FROM holdings WHERE profile_id=? AND symbol=?", (pid, symbol))
     held_value = pkr(held["shares"] * comp["price_p"]) if held else 0.0
 
@@ -167,6 +168,7 @@ def plan(pid, symbol, shares=None, risk_pct=None, stop=None, target=None):
                    "total_cost": _r2(value + fee), "max_loss": max_loss, "reward": reward, "risk_of_equity_pct": risk_of_equity, "position_pct_after": after},
         "risk": {"tier": tier, "label": tier_label, "why": tier_why}, "market": trend,
         "sector_exposure": None if not sector else {"sector": sector[0], "invested": sector[1], "total_invested": sector[2], "after_pct": exposure},
+        "horizon": {k: hz[k] for k in ("horizon", "label", "fit", "reasons", "plan")},
         "warnings": warnings, "can_buy": not any(w["level"] == "block" for w in warnings) and n > 0,
     }
 
@@ -177,21 +179,26 @@ STALE_QUOTE_MIN = 20
 
 def run_checks():
     """Tell the person (a Timeline alert, which the phone feed and push pick up) when a position's price reaches its saved stop-loss or target.
-    Once per level: buying more shares with a new ticket sets the levels again. The app never sells because of a stop or target."""
+    For a trailing plan the stop is the highest price since the buy minus the trail. Once per level: buying more shares with a new ticket sets the
+    levels again. This check never sells; selling a horizon plan is the autopilot's job (pipeline.exits), and only for positions it may sell."""
+    from . import horizon
     from .util import age_minutes
+    horizon.track_peaks()
     fired = 0
     for h in db.rows("SELECT h.*, c.price_p AS px, c.quote_updated qu FROM holdings h JOIN companies c ON c.symbol=h.symbol "
                      "WHERE (h.stop_p IS NOT NULL OR h.target_p IS NOT NULL)"):
         age = age_minutes(h["qu"])
         if not h["px"] or age is None or age > STALE_QUOTE_MIN:
             continue
+        stop = horizon.effective_stop(h)
         hit = None
-        if h["stop_p"] and h["px"] <= h["stop_p"] and not h["stop_hit"]:
-            hit = ("stop_hit", f"Stop-loss reached: {h['symbol']} is PKR {pkr(h['px']):,.2f}, at or below your stop of PKR {pkr(h['stop_p']):,.2f}. "
-                               "Nothing was sold: decide whether to sell.")
+        if stop and pkr(h["px"]) <= stop and not h["stop_hit"]:
+            kind = "trailing stop" if h["trail_pct"] and stop > pkr(h["stop_p"] or 0) else "stop"
+            hit = ("stop_hit", f"Stop-loss reached: {h['symbol']} is PKR {pkr(h['px']):,.2f}, at or below your {kind} of PKR {stop:,.2f}. "
+                               + ("Its horizon plan applies: the autopilot sells it when Auto-sell is on. " if h["horizon"] and not h["manual_lock"] else "Nothing was sold: decide whether to sell."))
         elif h["target_p"] and h["px"] >= h["target_p"] and not h["target_hit"]:
             hit = ("target_hit", f"Target reached: {h['symbol']} is PKR {pkr(h['px']):,.2f}, at or above your target of PKR {pkr(h['target_p']):,.2f}. "
-                                 "Nothing was sold: decide whether to take the profit.")
+                                 + ("Its horizon plan applies: the autopilot sells it when Auto-sell is on. " if h["horizon"] and not h["manual_lock"] else "Nothing was sold: decide whether to take the profit."))
         if hit:
             with db.tx() as c:
                 c.execute(f"UPDATE holdings SET {hit[0]}=1 WHERE profile_id=? AND symbol=?", (h["profile_id"], h["symbol"]))

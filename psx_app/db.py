@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS profiles(
 CREATE TABLE IF NOT EXISTS holdings(
   profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, shares INTEGER NOT NULL, cost_p INTEGER NOT NULL,
   manual_lock INTEGER DEFAULT 0, opened TEXT, fee_p INTEGER, stop_p INTEGER, target_p INTEGER, stop_hit INTEGER DEFAULT 0, target_hit INTEGER DEFAULT 0,
+  horizon TEXT, trail_pct REAL, peak_p INTEGER,
   PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS trades(
   id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, epoch INTEGER NOT NULL,
@@ -125,7 +126,8 @@ def init():
         if "fee_p" not in [r[1] for r in c.execute("PRAGMA table_info(holdings)").fetchall()]:
             c.execute("ALTER TABLE holdings ADD COLUMN fee_p INTEGER")                          # upgrade: charges inside the cost (NULL = unknown, estimated)
         have_h = [r[1] for r in c.execute("PRAGMA table_info(holdings)").fetchall()]
-        for col, ddl in (("stop_p", "INTEGER"), ("target_p", "INTEGER"), ("stop_hit", "INTEGER DEFAULT 0"), ("target_hit", "INTEGER DEFAULT 0")):
+        for col, ddl in (("stop_p", "INTEGER"), ("target_p", "INTEGER"), ("stop_hit", "INTEGER DEFAULT 0"), ("target_hit", "INTEGER DEFAULT 0"),
+                         ("horizon", "TEXT"), ("trail_pct", "REAL"), ("peak_p", "INTEGER")):
             if col not in have_h:
                 c.execute(f"ALTER TABLE holdings ADD COLUMN {col} {ddl}")                       # upgrade: the stop-loss and target saved with a position
         have_t = [r[1] for r in c.execute("PRAGMA table_info(trades)").fetchall()]

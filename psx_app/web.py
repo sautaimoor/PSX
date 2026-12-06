@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket
+from . import dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
 from .util import pkr, iso, safe_symbol, age_minutes, to_p
 
 log = logging.getLogger("psx.web")
@@ -133,6 +133,8 @@ def create_app():
         islamic = request.args.get("islamic") == "1"
         rows = db.rows("SELECT * FROM companies ORDER BY symbol")
         maps = {m["symbol"]: m for m in db.rows("SELECT * FROM symbol_map")}
+        pid = request.args.get("profile_id", type=int)
+        hz_all = horizon.classify_all(scanner.get_cfg(pid) if pid else None)
         out = []
         for c in rows:
             if islamic and c["shariah"] != "Islamic":
@@ -147,7 +149,7 @@ def create_app():
                 "rsi": s.get("rsi"), "macd": s.get("macd"), "ma_buy": s.get("ma_buy"), "ma_sell": s.get("ma_sell"),
                 "reliable": s.get("reliable", 0),
                 "investing_url": investing.technical_url(slug) if slug else None,
-                "mapped": bool(slug),
+                "mapped": bool(slug), "hz": hz_all.get(c["symbol"]),
             })
         return {"companies": out, "macro": universe.macro_strip(), "status": universe.status(),
                 "kmiall_loaded": db.get_kv("kmiall_loaded", False)}
@@ -250,8 +252,43 @@ def create_app():
         stop = None if b.get("stop") in (None, "") else to_p(float(b["stop"]))
         target = None if b.get("target") in (None, "") else to_p(float(b["target"]))
         reason = b.get("reason", "") or (f"Trade ticket: stop PKR {float(b['stop']):,.2f}" + (f", target PKR {float(b['target']):,.2f}" if target else "") if stop else "")
-        t = trading.place_order(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], "MANUAL", reason, stop_p=stop, target_p=target)
+        t = trading.place_order(int(b["profile_id"]), b["symbol"], b["side"], b["shares"], "MANUAL", reason, stop_p=stop, target_p=target,
+                                horizon=b.get("horizon") or None, trail_pct=b.get("trail") or None)
         return {"trade": t}
+
+    @app.post("/api/holdings/plan")
+    @api
+    def holding_plan():
+        """Give an open position the exit plan of a horizon (blank = the one the engine picks): target, stop-loss and, for medium and long, a trailing stop."""
+        b = body()
+        pid = int(b["profile_id"])
+        return {"plan": trading.set_plan(pid, b["symbol"], b.get("horizon") or None, scanner.get_cfg(pid))}
+
+    @app.get("/api/horizon/<symbol>")
+    @api
+    def horizon_cards(symbol):
+        """The three horizon cards of a stock: set-up or watching, why, buy trigger, sell target and stop-loss. profile_id applies that profile's plan numbers."""
+        pid = request.args.get("profile_id", type=int)
+        return horizon.classify(safe_symbol(symbol), cfg=scanner.get_cfg(pid) if pid else None, fetch_fund=request.args.get("refresh") == "1")
+
+    @app.get("/api/history/backfill")
+    @api
+    def backfill_status():
+        return history.backfill_state()
+
+    @app.post("/api/history/backfill")
+    @api
+    def backfill_start():
+        """Fetch the full daily history from the PSX data portal. Default: stocks with under 320 stored days; {"all": true} does every stock."""
+        b = body()
+        syms = [safe_symbol(x) for x in b.get("symbols") or []] or None
+        started = history.start_backfill(syms, only_short=not b.get("all"))
+        return {"started": started, "state": history.backfill_state()}
+
+    @app.get("/api/pipeline/<int:pid>")
+    @api
+    def pipeline_status(pid):
+        return pipeline.status(pid)
 
     @app.get("/api/ticket/<symbol>")
     @api

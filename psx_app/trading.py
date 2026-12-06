@@ -98,7 +98,10 @@ def reset_profile(pid):
 
 
 # ---------------- orders ----------------
-def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=None, stop_p=None, target_p=None):
+HORIZONS = ("short", "medium", "long")
+
+
+def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=None, stop_p=None, target_p=None, horizon=None, trail_pct=None):
     symbol = safe_symbol(symbol)
     side = (side or "").upper()
     try:
@@ -107,8 +110,17 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
         raise OrderError("Shares must be a whole number")
     if side not in ("BUY", "SELL") or shares <= 0:
         raise OrderError("Order needs side BUY/SELL and a positive number of shares")
-    if (stop_p or target_p) and side != "BUY":
-        raise OrderError("A stop-loss and target can only be saved with a buy")
+    if (stop_p or target_p or horizon or trail_pct) and side != "BUY":
+        raise OrderError("A stop-loss, target and horizon can only be saved with a buy")
+    if horizon is not None and horizon not in HORIZONS:
+        raise OrderError("Horizon must be short, medium or long")
+    if trail_pct is not None:
+        try:
+            trail_pct = float(trail_pct)
+        except (TypeError, ValueError):
+            raise OrderError("The trailing stop must be a number of percent")
+        if not 0 < trail_pct < 50:
+            raise OrderError("The trailing stop must be more than 0% and less than 50%")
     with db.tx() as c:
         p = c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone()
         if not p:
@@ -145,10 +157,11 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                 c.execute("UPDATE holdings SET shares=shares+?, cost_p=cost_p+?, fee_p=?, manual_lock=? WHERE profile_id=? AND symbol=?",
                           (shares, total, _held_fee(h) + fee, 1 if (source == "MANUAL" or h["manual_lock"]) else 0, pid, symbol))
                 if stop_p is not None or target_p is not None:           # a new ticket replaces the levels of the position it adds to
-                    c.execute("UPDATE holdings SET stop_p=?, target_p=?, stop_hit=0, target_hit=0 WHERE profile_id=? AND symbol=?", (stop_p, target_p, pid, symbol))
+                    c.execute("UPDATE holdings SET stop_p=?, target_p=?, stop_hit=0, target_hit=0, horizon=?, trail_pct=?, peak_p=MAX(COALESCE(peak_p,0),?) "
+                              "WHERE profile_id=? AND symbol=?", (stop_p, target_p, horizon, trail_pct, price, pid, symbol))
             else:
-                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p,stop_p,target_p) VALUES(?,?,?,?,?,?,?,?,?)",
-                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee, stop_p, target_p))
+                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p,stop_p,target_p,horizon,trail_pct,peak_p) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee, stop_p, target_p, horizon, trail_pct, price))
             realized = 0
         else:
             if not h or h["shares"] < shares:
@@ -246,17 +259,60 @@ def watchlist(pid):
 
 # ---------------- portfolio & scorecard ----------------
 def _levels(h, price):
-    """The stop-loss and target saved with a position, and where the price stands against them (all PKR, None when not set)."""
-    stop, target = h.get("stop_p"), h.get("target_p")
+    """The exit plan saved with a position and where the price stands against it (all PKR, None when not set).
+
+    stop is the stop that applies NOW: for a trailing plan the larger of the saved stop and (highest price since the buy minus the trail).
+    exit_status / exit_label: Hold - Trend Intact | Hold - Trend Weak | Near Target | Target Reached | Stop Triggered (None without a plan).
+    A position bought before horizons existed has no plan: horizon_suggested says which one the engine would give it today."""
+    from . import horizon
+    stop, target = horizon.effective_stop(h), pkr(h["target_p"]) if h.get("target_p") else None
     state = None
+    px = pkr(price) if price else None
     if stop or target:
-        state = "stop_hit" if stop and price and price <= stop else "target_hit" if target and price and price >= target else "active"
-    return {"stop": pkr(stop) if stop else None, "target": pkr(target) if target else None,
-            "stop_pct": round((stop / price - 1) * 100, 1) if stop and price else None,          # negative: how far below the price now
-            "target_pct": round((target / price - 1) * 100, 1) if target and price else None,    # positive: how far above the price now
-            "loss_at_stop": pkr(h["cost_p"] - h["shares"] * stop) if stop else None,            # what is lost against cost if the stop is reached (before the sell charges)
-            "gain_at_target": pkr(h["shares"] * target - h["cost_p"]) if target else None,
-            "levels_state": state}
+        state = "stop_hit" if stop and px and px <= stop else "target_hit" if target and px and px >= target else "active"
+    status, label = (None, None)
+    if stop or target:
+        status, label = horizon.exit_status(h, px, horizon.trend_ok(h["symbol"], h.get("horizon")))
+    sug = None
+    if not h.get("horizon"):
+        try:
+            sug = horizon.cached(h["symbol"])["horizon"]
+        except Exception:
+            sug = None
+    hz = h.get("horizon")
+    return {"stop": stop, "target": target, "stop_saved": pkr(h["stop_p"]) if h.get("stop_p") else None,
+            "stop_pct": round((stop / px - 1) * 100, 1) if stop and px else None,                # negative: how far below the price now
+            "target_pct": round((target / px - 1) * 100, 1) if target and px else None,          # positive: how far above the price now
+            "loss_at_stop": pkr(h["cost_p"] - h["shares"] * to_p(stop)) if stop else None,       # what is lost against cost if the stop is reached (before the sell charges)
+            "gain_at_target": pkr(h["shares"] * to_p(target) - h["cost_p"]) if target else None,
+            "levels_state": state, "horizon": hz, "horizon_label": horizon.HORIZONS[hz]["label"] if hz in horizon.HORIZONS else None,
+            "trail_pct": h.get("trail_pct"), "peak": pkr(h["peak_p"]) if h.get("peak_p") else None,
+            "exit_status": status, "exit_label": label, "horizon_suggested": sug,
+            "horizon_suggested_label": horizon.HORIZONS[sug]["label"] if sug in horizon.HORIZONS else None}
+
+
+def set_plan(pid, symbol, horizon_key=None, cfg=None):
+    """Give an open position the exit plan of a horizon (default: the one the engine picks), worked out from its average cost.
+    Replaces any plan it has. Returns the plan."""
+    from . import horizon
+    symbol = safe_symbol(symbol)
+    h = db.row("SELECT * FROM holdings WHERE profile_id=? AND symbol=?", (pid, symbol))
+    if not h:
+        raise OrderError(f"You do not hold {symbol}")
+    comp = db.row("SELECT * FROM companies WHERE symbol=?", (symbol,))
+    if horizon_key is None:
+        horizon_key = horizon.classify(symbol, comp=comp, cfg=cfg)["horizon"]
+    if horizon_key not in horizon.HORIZONS:
+        raise OrderError("Horizon must be short, medium or long")
+    entry = pkr(h["cost_p"]) / h["shares"]
+    atr = (horizon.classify(symbol, comp=comp)["tech"] or {}).get("atr")
+    pl = horizon.plan(horizon_key, entry, atr, cfg)
+    peak = max(h["peak_p"] or 0, comp["price_p"] or 0, int(round(entry * 100)))
+    with db.tx() as c:
+        c.execute("UPDATE holdings SET stop_p=?, target_p=?, horizon=?, trail_pct=?, peak_p=?, stop_hit=0, target_hit=0 WHERE profile_id=? AND symbol=?",
+                  (to_p(pl["stop"]), to_p(pl["target"]), horizon_key, pl["trail_pct"], peak, pid, symbol))
+    db.log_event(pid, "user", f"{symbol}: exit plan set ({pl['label']}): {pl['text']}")
+    return pl
 
 
 def portfolio(pid):
