@@ -265,7 +265,7 @@ def cmd_nccpl(a):
                     print(f"  {key}", r)
             return 0
         if a.action == "inbox":
-            r = nccpl.run_inbox(quiet=0)
+            r = nccpl.run_inbox(quiet=0, force=True)
             print(f"Folder {nccpl.inbox_dir()}: {r['read']} file(s) read, {r['failed']} could not be read")
             for m in r["messages"]:
                 print("  ", m)
@@ -273,7 +273,7 @@ def cmd_nccpl(a):
         if a.action == "status":
             st = nccpl.status()
             ib = st["inbox"]
-            print(f"XML folder: {ib['dir']} ({len(ib['waiting'])} waiting, last read: {', '.join(ib['done'][:2]) or 'none'})")
+            print(f"XML folder: {ib['dir']} (newest file: {ib['newest'] or 'none'}; last read: {', '.join(ib['done'][:1]) or 'none'})")
             print(f"Engine: {st['engine']} ({st['mode']}); daily save {'on' if st['daily'] else 'off'}")
             print("Scrapling HTTP mode:", "ok" if st["scrapling_http"]["ok"] else st["scrapling_http"]["reason"])
             s = st["summary"]

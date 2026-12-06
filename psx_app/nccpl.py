@@ -421,12 +421,13 @@ XML_TABS = [("fipi sector", "fipi_sector"), ("lipi sector", "lipi_sector"), ("fi
 MAX_XML = 20 * 1024 * 1024
 INBOX_NOTE = """NCCPL inbox
 ===========
-Drop the daily NCCPL XML file here (for example NCCPL_FIPI_LIPI_20261205.xml), about 6 PM.
+Drop the daily NCCPL XML file here (for example NCCPL_FIPI_LIPI_20261206.xml), about 6 PM.
 
 - The PSX Smart Advisor app looks in this folder every minute while it is running.
-- A file is read once it has not changed for 10 seconds, then moved to the "done" folder.
-- A file that cannot be read is moved to the "failed" folder, with a .txt note next to it saying why.
-- The date of the data is taken from inside the file, not from the file name or the clock.
+- It reads only the newest file (the date in the file name decides; the file time breaks a tie),
+  once it has not changed for 10 seconds, and reads each file only once.
+- Your files are never moved, renamed or deleted.
+- The date of the data is taken from inside the file, not from the file name.
 - Reading the same day twice is harmless: the day is simply replaced.
 """
 INBOX_QUIET_SECONDS = 10           # a file is read only when it has not been touched for this long (the other program may still be writing it)
@@ -530,8 +531,8 @@ def inbox_files(quiet=None):
     try:
         d.mkdir(parents=True, exist_ok=True)
         note = d / "README.txt"
-        if not note.exists():
-            note.write_text(INBOX_NOTE, encoding="utf-8")
+        if not note.exists() and not str(db.get_setting("nccpl_inbox_dir") or "").strip():
+            note.write_text(INBOX_NOTE, encoding="utf-8")        # only in the app's own folder, never in a folder the person chose
         for p in sorted(d.glob("*.xml")):
             if not p.is_file():
                 continue
@@ -541,16 +542,23 @@ def inbox_files(quiet=None):
     return ready, busy
 
 
-def _move(p, sub, note=None):
-    dest = p.parent / sub
-    dest.mkdir(exist_ok=True)
-    target = dest / p.name
-    if target.exists():
-        target = dest / f"{p.stem}-{now_pkt().strftime('%H%M%S')}{p.suffix}"
-    shutil.move(str(p), str(target))
-    if note:
-        target.with_name(target.name + ".txt").write_text(note, encoding="utf-8")
-    return target
+NAME_DAY = re.compile(r"(20\d\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])")
+
+
+def _file_day(p):
+    """The day written in a file name (NCCPL_FIPI_LIPI_20261206.xml -> 2026-12-06), or '' when there is none."""
+    m = NAME_DAY.search(p.stem)
+    return "-".join(m.groups()) if m else ""
+
+
+def _newest(files):
+    """The latest file: the day in its name decides, the file time breaks a tie (or decides when no name has a day)."""
+    return max(files, key=lambda p: (_file_day(p), p.stat().st_mtime), default=None)
+
+
+def _sig(p):
+    st = p.stat()
+    return [int(st.st_mtime), st.st_size]
 
 
 def import_xml(text, filename="file.xml"):
@@ -571,39 +579,56 @@ def import_xml(text, filename="file.xml"):
     return rec
 
 
-def run_inbox(quiet=None):
-    """Read every XML file waiting in the inbox. A file that is read is moved to done/, a file that cannot be read to failed/ (with a .txt that says why),
-    so nothing is read twice and nothing is lost. Returns {read, failed, waiting, messages}."""
+def run_inbox(quiet=None, force=False):
+    """Read the newest XML file in the inbox, once. Files are never moved: what was read is remembered by name, time and size, so a file
+    is read again only when it changes (or when force=True, the "Read folder now" button). Older files are left alone.
+    Returns {read, failed, waiting, messages}."""
     ready, busy = inbox_files(quiet)
-    out = {"read": 0, "failed": 0, "waiting": len(busy), "messages": []}
-    for p in ready:
-        try:
-            if p.stat().st_size > MAX_XML:
-                raise ValueError("The file is larger than 20 MB")
-            rec = import_xml(p.read_text(encoding="utf-8-sig"), p.name)
-            _move(p, "done")
-            out["read"] += 1
-            out["messages"].append(rec["message"])
-        except (ValueError, UnicodeDecodeError, OSError) as e:
-            why = str(e)[:300] if not isinstance(e, UnicodeDecodeError) else "The file is not UTF-8 text"
-            try:
-                _move(p, "failed", why)
-            except OSError:
-                log.exception("nccpl inbox move")
-            out["failed"] += 1
-            out["messages"].append(f"{p.name}: {why}")
-            db.set_kv("nccpl_last", {"at": iso(), "ok": False, "message": f"{p.name}: {why}", "done": [], "failed": {p.name: why}, "stopped": False})
-            db.log_event(0, "system", f"NCCPL file {p.name} could not be read: {why}")
+    out = {"read": 0, "failed": 0, "waiting": 0, "messages": []}
+    newest = _newest(ready + busy)
+    if newest is None:
+        return out
+    if newest in busy:
+        out["waiting"] = 1                                   # the newest file is still being written: wait, do not fall back to an older one
+        return out
+    seen = db.get_kv("nccpl_inbox_seen") or {}
+    old = seen.get(newest.name)
+    if old and old.get("sig") == _sig(newest) and not force:
+        return out
+    entry = {"sig": _sig(newest), "at": iso(), "ok": False, "why": "", "date": ""}
+    try:
+        if newest.stat().st_size > MAX_XML:
+            raise ValueError("The file is larger than 20 MB")
+        rec = import_xml(newest.read_text(encoding="utf-8-sig"), newest.name)
+        entry.update(ok=True, date=rec["date"])
+        out["read"] = 1
+        out["messages"].append(rec["message"])
+    except (ValueError, UnicodeDecodeError, OSError) as e:
+        why = "The file is not UTF-8 text" if isinstance(e, UnicodeDecodeError) else str(e)[:300]
+        entry["why"] = why
+        out["failed"] = 1
+        out["messages"].append(f"{newest.name}: {why}")
+        db.set_kv("nccpl_last", {"at": iso(), "ok": False, "message": f"{newest.name}: {why}", "done": [], "failed": {newest.name: why}, "stopped": False})
+        db.log_event(0, "system", f"NCCPL file {newest.name} could not be read: {why}")
+    seen[newest.name] = entry
+    for k in sorted(seen, key=lambda n: seen[n]["at"])[:-20]:
+        seen.pop(k)
+    db.set_kv("nccpl_inbox_seen", seen)
     return out
 
 
 def inbox_status():
     d = inbox_dir()
     ready, busy = inbox_files(0)
-    done = sorted((d / "done").glob("*.xml"), key=lambda p: p.stat().st_mtime, reverse=True)[:5] if (d / "done").exists() else []
-    failed = sorted((d / "failed").glob("*.xml"), key=lambda p: p.stat().st_mtime, reverse=True)[:5] if (d / "failed").exists() else []
-    return {"dir": str(d), "custom": bool(str(db.get_setting("nccpl_inbox_dir") or "").strip()), "waiting": [p.name for p in ready + busy],
-            "done": [p.name for p in done], "failed": [p.name for p in failed]}
+    files = ready + busy
+    seen = db.get_kv("nccpl_inbox_seen") or {}
+    newest = _newest(files)
+    pending = newest is not None and (newest in busy or (seen.get(newest.name) or {}).get("sig") != _sig(newest))
+    recent = sorted(seen.items(), key=lambda kv: kv[1]["at"], reverse=True)
+    return {"dir": str(d), "custom": bool(str(db.get_setting("nccpl_inbox_dir") or "").strip()), "files": len(files),
+            "newest": newest.name if newest else "", "waiting": [newest.name] if pending else [],
+            "done": [f"{n} (data of {e['date']})" for n, e in recent if e.get("ok")][:3],
+            "failed": [f"{n}: {e['why']}" for n, e in recent if not e.get("ok")][:2]}
 
 
 # ---------------- storing ----------------

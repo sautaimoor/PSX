@@ -588,7 +588,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
       <div id="ncOut"></div>
     </div>
     <div class="spane" id="m-set"><div class="panel"><h3>Daily XML folder (recommended)</h3>
-      <div class="small mut">Your own scheduler saves NCCPL's investor-flow tables as an XML file. Drop each day's file into the folder below (about 6 PM, after NCCPL publishes). The app looks at the folder every minute, reads each new file once, and moves it to <code>done</code> (or to <code>failed</code>, with a note saying why). The day of each table is read from the file's own date boxes, not from the file name or the clock, so a file saved on a Saturday that holds Friday's data is stored as Friday. Reading the same day twice just replaces it.</div>
+      <div class="small mut">Your own scheduler saves NCCPL's investor-flow tables as an XML file. Point this at the folder that file lands in (any folder on this computer, for example <code>E:\NCCPL</code>; blank = the app's own <code>data\nccpl_inbox</code>). The app looks every minute and reads only the <b>newest</b> file (the date in the file name decides), once it has stopped changing, and reads each file only once. Your files are never moved, renamed or deleted. The day of the data is read from inside the file, not from the file name or the clock, so a file saved on a Saturday that holds Friday's data is stored as Friday. Reading the same day twice just replaces it.</div>
       <div class="form" style="margin-top:8px"><label class="f" style="min-width:380px">Folder<input id="ncInboxDir" placeholder="blank = the app's data\nccpl_inbox folder"></label><button id="ncInboxSave">Save folder</button><button class="pri" id="ncInboxRun">Read folder now</button></div>
       <div class="small" id="ncInboxState" style="margin-top:6px"></div></div>
     <div class="panel"><h3>Optional: download from NCCPL directly</h3>
@@ -1475,8 +1475,8 @@ async function loadNc(){
   $('ncDay').textContent=!r.daily?'Daily saving is off.':d.done?`Today's data is saved (${d.day}).`:d.gave_up?'No new data appeared today, so it stopped trying (a holiday, or NCCPL did not update before 23:00).':d.next_at?`Waiting for NCCPL to publish today's data: try ${d.tries}, next try about ${String(d.next_at).slice(11,16)}.`:'Daily saving is on: it starts at 17:30 on weekdays.';
   $('ncFetch').disabled=!!r.running;
   const ib=r.inbox||{};if(document.activeElement!==$('ncInboxDir'))$('ncInboxDir').value=ib.custom?ib.dir:'';
-  $('ncInboxState').innerHTML='Folder in use: <code>'+esc(ib.dir||'')+'</code>. '+((ib.waiting||[]).length?'Waiting to be read: '+ib.waiting.map(esc).join(', ')+'. ':'Nothing waiting. ')
-    +((ib.done||[]).length?'Last read: '+ib.done.map(esc).join(', ')+'. ':'')+((ib.failed||[]).length?'<span style="color:var(--red)">Could not read: '+ib.failed.map(esc).join(', ')+' (see the .txt note next to it in the failed folder).</span>':'');
+  $('ncInboxState').innerHTML='Folder in use: <code>'+esc(ib.dir||'')+'</code> ('+(ib.files||0)+' XML file'+(ib.files===1?'':'s')+(ib.newest?', newest: '+esc(ib.newest):'')+'). '+((ib.waiting||[]).length?'Waiting to be read: '+ib.waiting.map(esc).join(', ')+'. ':'Nothing waiting. ')
+    +((ib.done||[]).length?'Last read: '+ib.done.map(esc).join('; ')+'. ':'')+((ib.failed||[]).length?'<span style="color:var(--red)">Could not read: '+ib.failed.map(esc).join('; ')+'</span>':'');
   const s=r.summary||{};let h='';
   if(!s.var_date&&!s.flow_date&&!s.mfs_date&&!s.settle_date){$('ncOut').innerHTML='<div class="panel small mut">No NCCPL data saved yet. Open <b>Download &amp; settings</b> and press <b>Fetch now</b>.</div>';return}
   h+=`<div class="small mut" style="margin-bottom:8px">Saved days so far: VaR ${s.var_days}, investor flows ${s.flow_days}. One day is a snapshot; the value grows as days are added.</div><div class="grid2">`;

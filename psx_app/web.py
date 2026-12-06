@@ -676,7 +676,7 @@ def create_app():
     @app.post("/api/nccpl/inbox/run")
     @api
     def nccpl_inbox_run():
-        out = nccpl.run_inbox(quiet=0)                      # the person pressed the button: read the folder now, even a file written a moment ago
+        out = nccpl.run_inbox(quiet=0, force=True)          # the person pressed the button: read the folder now, even a file written a moment ago
         if not (out["read"] or out["failed"]):
             out["messages"].append("No XML file is waiting in the folder")
         return out

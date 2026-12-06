@@ -2646,56 +2646,86 @@ class TestNccplXml(Base):
         self.assertEqual(p["tables"], {"var": 3, "mfs": 2, "settle": 3})
         self.assertEqual((p["date"], p["futures"]), ("2026-12-04", 2))
 
-    def test_the_inbox_reads_each_file_once_and_files_it_away(self):
+    def day_xml(self, day, net):
+        """A small file for one day with its own date box and one recognisable number."""
+        h = ["CLIENT TYPE", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
+        return nc_xml([("FIPI Normal", {"fipiNormalDateFilter": day}, h, [["X", "GRAND-TOTAL", "1", "2", "(3)", "(4)", "1", str(net), "1"]])])
+
+    def test_the_inbox_reads_only_the_newest_file_once_and_never_moves_files(self):
         self.assertEqual(self.nc.inbox_dir(), self.inbox)
         self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
-        self.drop("being_written.xml", self.xml, age=2)                                                    # touched a moment ago: the other program may still be writing it
+        self.drop("NCCPL_FIPI_LIPI_20261204.xml", self.day_xml("2026-12-03", 5))                            # older by its name: ignored
         self.drop("notes.txt", "not xml")
         r = self.nc.run_inbox()
-        self.assertEqual((r["read"], r["failed"], r["waiting"]), (1, 0, 1))
-        self.assertTrue((self.inbox / "done" / "NCCPL_FIPI_LIPI_20261205.xml").exists())
-        self.assertFalse((self.inbox / "NCCPL_FIPI_LIPI_20261205.xml").exists())
-        self.assertTrue((self.inbox / "being_written.xml").exists() and (self.inbox / "notes.txt").exists())
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 239)
+        self.assertEqual((r["read"], r["failed"], r["waiting"]), (1, 0, 0))
         self.assertIn("2026-12-04", r["messages"][0])
-        self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 1, "messages": []})        # nothing is read twice
-        self.assertEqual(self.nc.run_inbox(quiet=0)["read"], 1)                                              # "Read folder now" does not wait
-        st = self.nc.status()
-        self.assertEqual((st["inbox"]["dir"], st["inbox"]["waiting"]), (str(self.inbox), []))
-        self.assertEqual(sorted(st["inbox"]["done"]), ["NCCPL_FIPI_LIPI_20261205.xml", "being_written.xml"])
-        self.assertTrue(st["last"]["ok"] and st["last"]["engine"] == "xml")
-        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)                                                  # the same name again does not clash
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 239)                           # only the 5 December file was read
+        self.assertEqual(sorted(p.name for p in self.inbox.iterdir() if p.is_file()),
+                         ["NCCPL_FIPI_LIPI_20261204.xml", "NCCPL_FIPI_LIPI_20261205.xml", "README.txt", "notes.txt"])      # nothing moved or deleted
+        self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 0, "messages": []})        # nothing is read twice
+        st = self.nc.status()["inbox"]
+        self.assertEqual((st["newest"], st["waiting"], st["files"]), ("NCCPL_FIPI_LIPI_20261205.xml", [], 2))
+        self.assertIn("data of 2026-12-04", st["done"][0])
+        self.assertTrue(self.nc.status()["last"]["ok"] and self.nc.status()["last"]["engine"] == "xml")
+        self.assertEqual(self.nc.run_inbox(quiet=0, force=True)["read"], 1)                                  # "Read folder now" reads it again on purpose
+        # the next day's file arrives: the newest one is taken, by the date in its name
+        self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 7), age=60)
+        self.assertEqual(self.nc.status()["inbox"]["waiting"], ["NCCPL_FIPI_LIPI_20261206.xml"])
         self.assertEqual(self.nc.run_inbox()["read"], 1)
-        self.assertEqual(len(list((self.inbox / "done").glob("*.xml"))), 3)
-        self.assertFalse(self.nc.run_inbox(quiet=0)["read"])
+        self.assertEqual(db.row("SELECT net_val FROM nccpl_flows WHERE date='2026-12-05'")["net_val"], 7.0)
+        self.assertEqual(self.nc.run_inbox()["read"], 0)
+        # the file changes (the scheduler writes it again): it is read again
+        self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 9), age=30)
+        self.assertEqual(self.nc.run_inbox()["read"], 1)
+        self.assertEqual(db.row("SELECT net_val FROM nccpl_flows WHERE date='2026-12-05'")["net_val"], 9.0)
 
-    def test_a_file_that_cannot_be_read_goes_to_failed_with_a_note(self):
-        self.drop("broken.xml", "<NCCPL><Tab")
-        self.drop("wrong.xml", "<html></html>")
-        self.drop("latin.xml", "x")
-        (self.inbox / "latin.xml").write_bytes(b"\xff\xfe\xfa")
-        t = time.time() - 60
-        os.utime(self.inbox / "latin.xml", (t, t))
+    def test_a_file_still_being_written_is_waited_for_not_replaced_by_an_older_one(self):
+        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
+        self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 7), age=2)                      # touched a moment ago
         r = self.nc.run_inbox()
-        self.assertEqual((r["read"], r["failed"]), (0, 3))
-        for n in ("broken.xml", "wrong.xml", "latin.xml"):
-            self.assertTrue((self.inbox / "failed" / n).exists(), n)
-            self.assertTrue((self.inbox / "failed" / (n + ".txt")).read_text(encoding="utf-8").strip(), n)
-        self.assertIn("readable", (self.inbox / "failed" / "broken.xml.txt").read_text(encoding="utf-8"))
-        self.assertFalse(self.nc.status()["last"]["ok"])
+        self.assertEqual((r["read"], r["waiting"]), (0, 1))
         self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 0)
-        self.assertTrue(db.row("SELECT 1 FROM events WHERE message LIKE 'NCCPL file broken.xml could not%'"))
+        self.assertEqual(self.nc.run_inbox(quiet=0)["read"], 1)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 1)
 
-    def test_the_folder_can_be_moved_and_is_checked(self):
+    def test_without_a_day_in_the_name_the_file_time_decides(self):
+        self.drop("old.xml", self.day_xml("2026-12-03", 1), age=600)
+        self.drop("new.xml", self.day_xml("2026-12-04", 2), age=60)
+        self.assertEqual(self.nc.run_inbox()["read"], 1)
+        self.assertEqual([r["date"] for r in db.rows("SELECT date FROM nccpl_flows")], ["2026-12-04"])
+        self.assertEqual({self.nc._file_day(self.inbox / n) for n in ("a_2026-12-06.xml", "a_20261206_b.xml", "a.2026.12.06.xml")}, {"2026-12-06"})
+        self.assertEqual(self.nc._file_day(self.inbox / "report_final.xml"), "")
+
+    def test_a_file_that_cannot_be_read_is_reported_once_and_kept(self):
+        self.drop("NCCPL_FIPI_LIPI_20261206.xml", "<NCCPL><Tab")
+        r = self.nc.run_inbox()
+        self.assertEqual((r["read"], r["failed"]), (0, 1))
+        self.assertIn("readable", r["messages"][0])
+        self.assertTrue((self.inbox / "NCCPL_FIPI_LIPI_20261206.xml").exists())                              # never moved
+        self.assertEqual(self.nc.run_inbox()["failed"], 0)                                                    # not retried while it is unchanged
+        st = self.nc.status()
+        self.assertFalse(st["last"]["ok"])
+        self.assertIn("NCCPL_FIPI_LIPI_20261206.xml: ", st["inbox"]["failed"][0])
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 0)
+        self.assertTrue(db.row("SELECT 1 FROM events WHERE message LIKE 'NCCPL file NCCPL_FIPI_LIPI_20261206.xml could not%'"))
+        self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.xml, age=30)                                          # the scheduler writes a good copy
+        self.assertEqual(self.nc.run_inbox()["read"], 1)
+        f = self.inbox / "NCCPL_FIPI_LIPI_20261207.xml"
+        f.write_bytes(b"\xff\xfe\xfa")
+        t = time.time() - 60
+        os.utime(f, (t, t))
+        self.assertIn("UTF-8", self.nc.run_inbox()["messages"][0])
+
+    def test_any_folder_can_be_chosen_and_is_checked(self):
         other = config.DATA_DIR / "elsewhere" / "NCCPL"
         self.assertEqual(self.nc.set_inbox_dir(str(other)), str(other))
         self.assertTrue(other.is_dir())
-        f = other / "a.xml"
+        f = other / "NCCPL_FIPI_LIPI_20261205.xml"
         f.write_text(self.xml, encoding="utf-8")
         t = time.time() - 60
         os.utime(f, (t, t))
         self.assertEqual(self.nc.run_inbox()["read"], 1)
-        self.assertTrue((other / "done" / "a.xml").exists())
+        self.assertEqual(sorted(p.name for p in other.iterdir()), ["NCCPL_FIPI_LIPI_20261205.xml"])         # nothing added, moved or removed in the person's folder
         with self.assertRaises(ValueError):
             self.nc.set_inbox_dir("relative\\folder")
         blocker = config.DATA_DIR / "afile"
@@ -2714,6 +2744,7 @@ class TestNccplXml(Base):
         self.drop("fresh.xml", self.xml, age=0)                                                              # just written: the button still reads it
         r = c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()
         self.assertEqual((r["read"], r["failed"]), (1, 0))
+        self.assertEqual(c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()["read"], 1)           # and reads it again when pressed again
         other = str(config.DATA_DIR / "other_inbox")
         st = c.post("/api/nccpl/set", json={"inbox_dir": other}, headers=h).get_json()
         self.assertEqual((st["inbox"]["dir"], st["inbox"]["custom"]), (other, True))
