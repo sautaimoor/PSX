@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS nccpl_flows(
   date TEXT NOT NULL, kind TEXT NOT NULL, client TEXT NOT NULL, sec_code TEXT NOT NULL DEFAULT '', sector TEXT DEFAULT '', market TEXT NOT NULL DEFAULT '',
   buy_vol REAL, buy_val REAL, sell_vol REAL, sell_val REAL, net_vol REAL, net_val REAL, usd REAL, date_guess INTEGER DEFAULT 0,
   PRIMARY KEY(date, kind, client, sec_code, market));
+CREATE TABLE IF NOT EXISTS nccpl_settle(
+  date TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT DEFAULT '', trade_vol REAL, trade_val REAL, uin_vol REAL, uin_val REAL, pct_vol REAL, pct_val REAL,
+  PRIMARY KEY(date, symbol));
+CREATE TABLE IF NOT EXISTS nccpl_mfs(
+  date TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT DEFAULT '', open_vol REAL, open_val REAL, release_vol REAL, release_val REAL, takeup_vol REAL, takeup_val REAL,
+  markup REAL, net_vol REAL, net_val REAL, net_pct REAL, free_float REAL, pct_financed REAL,
+  PRIMARY KEY(date, symbol));
 CREATE TABLE IF NOT EXISTS symbol_map(
   symbol TEXT PRIMARY KEY, slug TEXT NOT NULL, verified INTEGER DEFAULT 0, manual INTEGER DEFAULT 0, updated TEXT);
 CREATE TABLE IF NOT EXISTS events(
@@ -55,6 +62,9 @@ CREATE INDEX IF NOT EXISTS ix_ledger_p ON ledger(profile_id, id);
 CREATE TABLE IF NOT EXISTS api_tokens(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token_hash TEXT UNIQUE, prefix TEXT, created TEXT, last_used TEXT, revoked INTEGER DEFAULT 0,
   scope TEXT DEFAULT 'read');
+CREATE TABLE IF NOT EXISTS push_devices(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, token_id INTEGER, fcm_token TEXT UNIQUE NOT NULL, profiles TEXT, platform TEXT DEFAULT 'android', name TEXT DEFAULT '',
+  created TEXT, last_seen TEXT, last_ok TEXT, last_error TEXT, fails INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS price_orders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL, shares INTEGER NOT NULL,
   price_p INTEGER NOT NULL, direction TEXT NOT NULL, price_at_create_p INTEGER, status TEXT NOT NULL DEFAULT 'pending',

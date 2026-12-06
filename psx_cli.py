@@ -255,7 +255,8 @@ def cmd_nccpl(a):
     db.init()
     try:
         if a.action == "parse":
-            parsed = nccpl.parse_page(Path(a.file).read_text(encoding="utf-8", errors="ignore"))
+            text = Path(a.file).read_text(encoding="utf-8-sig", errors="ignore")
+            parsed = nccpl.parse_xml(text) if a.file.lower().endswith(".xml") or text.lstrip().startswith("<?xml") else nccpl.parse_page(text)
             print(f"date {parsed['date']}; rows read per table: {parsed['tables'] or 'none'}; futures left out: {parsed['futures']}")
             for note in parsed["notes"]:
                 print("  note:", note)
@@ -263,8 +264,16 @@ def cmd_nccpl(a):
                 for r in parsed[key][:3]:
                     print(f"  {key}", r)
             return 0
+        if a.action == "inbox":
+            r = nccpl.run_inbox(quiet=0)
+            print(f"Folder {nccpl.inbox_dir()}: {r['read']} file(s) read, {r['failed']} could not be read")
+            for m in r["messages"]:
+                print("  ", m)
+            return 0 if not r["failed"] else 1
         if a.action == "status":
             st = nccpl.status()
+            ib = st["inbox"]
+            print(f"XML folder: {ib['dir']} ({len(ib['waiting'])} waiting, last read: {', '.join(ib['done'][:2]) or 'none'})")
             print(f"Engine: {st['engine']} ({st['mode']}); daily save {'on' if st['daily'] else 'off'}")
             print("Scrapling HTTP mode:", "ok" if st["scrapling_http"]["ok"] else st["scrapling_http"]["reason"])
             s = st["summary"]
@@ -376,9 +385,9 @@ def main():
     lb = sub.add_parser("score-lab", help="test the daily short-term score on stored history (nothing trades)")
     lb.add_argument("action", choices=["run", "stock"]); lb.add_argument("--tiers", default="HIGH"); lb.add_argument("--min-score", dest="min_score", type=float, default=60.0)
     lb.add_argument("--limit", type=int, default=600); lb.add_argument("--symbols", default="", help="run: only these; stock: the symbol"); lb.set_defaults(fn=cmd_lab)
-    nc = sub.add_parser("nccpl", help="fetch (with Scrapling by default), parse or show the NCCPL market data (VaR, investor flows, financing, settlement)")
-    nc.add_argument("action", choices=["fetch", "status", "parse"]); nc.add_argument("--engine", choices=["builtin", "scrapling"]); nc.add_argument("--mode", choices=["http", "browser"])
-    nc.add_argument("--file", default="", help="parse: a saved page, e.g. data/nccpl_raw/market.html"); nc.set_defaults(fn=cmd_nccpl)
+    nc = sub.add_parser("nccpl", help="read the XML inbox, fetch (with Scrapling by default), parse or show the NCCPL market data (VaR, investor flows, financing, settlement)")
+    nc.add_argument("action", choices=["fetch", "status", "parse", "inbox"]); nc.add_argument("--engine", choices=["builtin", "scrapling"]); nc.add_argument("--mode", choices=["http", "browser"])
+    nc.add_argument("--file", default="", help="parse: a saved page or an XML file, e.g. data/nccpl_raw/market.html"); nc.set_defaults(fn=cmd_nccpl)
     ie = sub.add_parser("investing-engine", help="status, test or update Investing.com signals with the built-in or Scrapling engine")
     ie.add_argument("action", choices=["status", "test", "update"]); ie.add_argument("--engine", choices=["builtin", "scrapling"]); ie.add_argument("--mode", choices=["http", "browser"])
     ie.add_argument("--symbols", default="", help="update only; blank = stocks you hold or watch"); ie.set_defaults(fn=cmd_ieng)

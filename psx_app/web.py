@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import dayscore, nccpl, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
+from . import dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders
 from .util import pkr, iso, safe_symbol, age_minutes
 
 log = logging.getLogger("psx.web")
@@ -301,7 +301,7 @@ def create_app():
     @api
     def trades(pid):
         return {"trades": trading.trade_history(pid, request.args.get("all") == "1"),
-                "events": db.rows("SELECT ts,kind,message FROM events WHERE profile_id=? ORDER BY id DESC LIMIT 60", (pid,))}
+                "events": db.rows("SELECT ts,kind,message FROM events WHERE profile_id=? AND kind<>'notice' ORDER BY id DESC LIMIT 60", (pid,))}
 
     @app.get("/api/news/<symbol>")
     @api
@@ -666,10 +666,61 @@ def create_app():
         b = body()
         if "daily" in b:
             db.set_setting("nccpl_daily", bool(b["daily"]))
+        if "inbox_dir" in b:
+            nccpl.set_inbox_dir(str(b["inbox_dir"] or ""))
         if "engine" in b or "mode" in b:
             e, m = nccpl.settings()
             nccpl.set_engine(b.get("engine", e), b.get("mode", m))
         return nccpl.status()
+
+    @app.post("/api/nccpl/inbox/run")
+    @api
+    def nccpl_inbox_run():
+        out = nccpl.run_inbox(quiet=0)                      # the person pressed the button: read the folder now, even a file written a moment ago
+        if not (out["read"] or out["failed"]):
+            out["messages"].append("No XML file is waiting in the folder")
+        return out
+
+    # ---------- phone push notifications ----------
+    @app.get("/api/push")
+    @api
+    def push_status():
+        return push.status()
+
+    @app.post("/api/push/set")
+    @api
+    def push_set():
+        db.set_setting("push_enabled", bool(body().get("enabled")))
+        return push.status()
+
+    @app.post("/api/push/test")
+    @api
+    def push_test():
+        pid = body().get("profile_id")
+        return push.send_test(int(pid) if pid else None)
+
+    @app.post("/api/push/remove")
+    @api
+    def push_remove():
+        with db.tx() as c:
+            c.execute("DELETE FROM push_devices WHERE id=?", (int(body().get("id")),))
+        return push.status()
+
+    @app.post("/api/nccpl/import")
+    @api
+    def nccpl_import():
+        f = request.files.get("file")
+        if f is None or not f.filename:
+            raise ValueError("Choose the saved NCCPL page first")
+        raw = f.read(30 * 1024 * 1024 + 1)
+        if len(raw) > 30 * 1024 * 1024:
+            raise ValueError("That file is too large to be the NCCPL page (limit 30 MB)")
+        text = raw.decode("utf-8-sig", errors="replace")
+        if f.filename.lower().endswith(".xml") or text.lstrip().startswith("<?xml"):
+            rec = nccpl.import_xml(text, f.filename)
+        else:
+            rec = nccpl.import_page(text, f.filename)
+        return {"ok": True, "message": rec["message"], "date": rec["date"], "new_date": rec["new_date"]}
 
     @app.post("/api/nccpl/fetch")
     @api

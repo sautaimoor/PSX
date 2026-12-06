@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -2516,6 +2517,31 @@ class TestNccpl(Base):
         for needle in ('id="ncFetch"', 'id="ncEngine"', 'id="ncDaily"', "/api/nccpl/fetch", "loadNc()", 'id="t-mkt"', 'id="ncOut"', "Clearing house (NCCPL)", "ncCell("):
             self.assertIn(needle, html)
 
+    def test_a_page_saved_from_the_browser_can_be_imported_without_any_download(self):
+        self.live()
+        self.serve(403)                                                                                     # NCCPL refuses downloads...
+        c = web.create_app().test_client()
+        self.assertEqual(c.post("/api/nccpl/import").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        post = lambda data, name="page.html": c.post("/api/nccpl/import", headers=h, data={"file": (io.BytesIO(data.encode("utf-8")), name)}, content_type="multipart/form-data")
+        self.assertEqual(post("<html></html>").status_code, 400)                                           # too small to be the page
+        bare = "<html><body>" + "<p>x</p>" * 100 + "</body></html>"
+        r = post(bare)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Webpage, Complete", r.get_json()["error"])
+        self.assertEqual(c.post("/api/nccpl/import", headers=h).status_code, 400)                           # no file chosen
+        r = post(NC_PAGE, "Market Information.html")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        j = r.get_json()
+        self.assertEqual((j["date"], j["new_date"]), ("2026-12-03", True))
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_var")["n"], 3)
+        self.assertEqual(self.calls, [])                                                                    # nothing was requested from NCCPL
+        self.assertEqual(self.nc.status()["last"]["engine"], "import")
+        self.assertIn("imported from Market Information.html", self.nc.status()["last"]["message"])
+        self.assertFalse(post(NC_PAGE).get_json()["new_date"])                                              # the same day again replaces it
+
     def test_a_background_fetch_runs_and_reports(self):
         self.live()
         self.serve()
@@ -2528,6 +2554,470 @@ class TestNccpl(Base):
         self.assertFalse(st["running"])
         self.assertTrue(st["last"]["ok"], st["last"])
         self.assertEqual(st["summary"]["var_stocks"], 3)
+
+
+NC_XML_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "NCCPL_FIPI_LIPI_20261205.xml")
+
+
+def nc_xml(tabs):
+    """A small NCCPL scraper file: tabs = [(name, {filter: value}, headers, rows)]."""
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<NCCPL source="https://www.nccpl.com.pk/market-information" scrapedAt="2026-12-05T16:58:22.527Z">']
+    for name, filt, heads, rows in tabs:
+        f = " ".join(f'{k}="{v}"' for k, v in filt.items())
+        out.append(f'<Tab name="{name}"><Filters {f}/><Headers>' + "".join(f"<Header>{h}</Header>" for h in heads) + "</Headers><Rows>"
+                   + "".join("<Row>" + "".join(f"<Cell>{c}</Cell>" for c in r) + "</Row>" for r in rows) + "</Rows></Tab>")
+    out.append("</NCCPL>")
+    return "\n".join(out)
+
+
+class TestNccplXml(Base):
+    """The daily XML a separate scheduler drops into a folder: reading it, the folder, and the screens."""
+
+    def setUp(self):
+        super().setUp()
+        from psx_app import nccpl
+        self.nc = nccpl
+        self.xml = open(NC_XML_FILE, encoding="utf-8").read()
+        self.inbox = config.DATA_DIR / "nccpl_inbox"
+
+    def drop(self, name, text, age=60):
+        self.inbox.mkdir(parents=True, exist_ok=True)
+        f = self.inbox / name
+        f.write_text(text, encoding="utf-8")
+        t = time.time() - age
+        os.utime(f, (t, t))
+        return f
+
+    def test_the_real_file_is_read_in_full_and_dated_by_its_own_date_boxes(self):
+        p = self.nc.parse_xml(self.xml)
+        self.assertEqual(p["date"], "2026-12-04")                                                           # the file is named ..._20261205 but holds Friday 4 December
+        self.assertEqual(p["tables"], {"fipi": 10, "fipi_sector": 41, "lipi": 37, "lipi_sector": 130, "fipi_sum": 5, "lipi_sum": 16})   # the debt total under the debt rows is left out
+        self.assertEqual(len(p["flows"]), 239)
+        self.assertEqual({r["date"] for r in p["flows"]}, {"2026-12-04"})
+        self.assertEqual(p["notes"], [])
+        g = {(r["kind"], r["client"], r["market"]): r for r in p["flows"]}
+        self.assertEqual(g[("fipi", "ALL", "GRAND-TOTAL")]["net_val"], 637675072.0)
+        self.assertEqual(g[("lipi", "ALL", "GRAND-TOTAL")]["net_val"], -637675072.0)                       # foreign and local mirror each other
+        self.assertEqual(g[("fipi", "OVERSEAS PAKISTANI", "TOTAL")]["net_val"], 898903066.0)
+        self.assertEqual(g[("fipi_sum", "FOREIGN CORPORATES", "EQUITY")]["net_val"], -258607137.0)
+        self.assertEqual(g[("fipi_sum", "ALL", "TOTAL")]["buy_val"], 2930856298.0)
+        self.assertEqual(g[("fipi", "FOREIGN CORPORATES", "NDM")]["sell_val"], -510503350.0)
+        sec = [r for r in p["flows"] if r["kind"] == "lipi_sector" and r["market"] == "TOTAL"]
+        self.assertTrue(sec and all(r["sec_code"] == "" and r["sector"] == "" and r["client"] != "ALL" for r in sec))     # empty cells in a total row stay with their client
+        self.assertEqual(self.nc.save(p), {"var": 0, "flows": 239, "mfs": 0, "settle": 0})
+        self.nc.save(p)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 239)                            # the same day again replaces it
+        s = self.nc.summary()
+        self.assertEqual(s["flow_date"], "2026-12-04")
+        self.assertEqual([r["client"] for r in s["flows"]["fipi"]][-1], "ALL")
+        self.assertTrue(any(x["sector"] == "Commercial Banks" for x in s["flows"]["sectors"]))
+        self.assertNotIn("Debt Market", [x["sector"] for x in s["flows"]["sectors"]])
+
+    def test_files_that_cannot_be_trusted_are_refused_with_a_clear_reason(self):
+        for text, why in (("<NCCPL><Tab name='x'", "readable"), ("<other/>", "not an NCCPL file"),
+                          ('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><NCCPL/>', "DOCTYPE"), ("", "readable")):
+            with self.assertRaises(ValueError, msg=text) as cm:
+                self.nc.parse_xml(text)
+            self.assertIn(why, str(cm.exception))
+        h = ["CLIENT TYPE", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
+        row = ["X", "REG", "1", "2", "(3)", "(4)", "(2)", "(2)", "(1)"]
+        two_days = nc_xml([("FIPI Normal", {"fromDate": "2026-12-01", "toDate": "2026-12-04"}, h, [row])])
+        p = self.nc.parse_xml(two_days)
+        self.assertEqual((p["flows"], p["date"]), ([], None))                                                # a range of days cannot be attributed to one day
+        self.assertIn("no single day", p["notes"][0])
+        future = nc_xml([("FIPI Normal", {"fipiNormalDateFilter": "2099-01-01"}, h, [row])])
+        self.assertIn("future", self.nc.parse_xml(future)["notes"][0])
+        mixed = nc_xml([("FIPI Normal", {"fipiNormalDateFilter": "2026-12-03"}, h, [row]), ("LIPI Normal", {"lipiNormalDateFilter": "2026-12-04"}, h, [row]),
+                        ("Something New", {}, h, [row]), ("FIPI Sector Wise", {"a": "2026-12-04"}, h, [])])
+        p = self.nc.parse_xml(mixed)
+        self.assertEqual(p["date"], "2026-12-04")
+        self.assertEqual({(r["kind"], r["date"]) for r in p["flows"]}, {("fipi", "2026-12-03"), ("lipi", "2026-12-04")})        # each table keeps its own day
+        notes = " | ".join(p["notes"])
+        for part in ("different days", "Something New", "no rows"):
+            self.assertIn(part, notes)
+        with self.assertRaises(ValueError):
+            self.nc.import_xml(nc_xml([]), "empty.xml")
+
+    def test_other_tabs_are_read_when_the_scheduler_adds_them(self):
+        var = nc_xml([("VaR Margins", {}, NC_VAR_HEAD, [["04-DEC-26"] + r[1:] for r in NC_VAR_ROWS[:5]]),
+                      ("MFS Open Position", {"mfsDate": "2026-12-04"}, ["Symbol", "Name"] + ["c"] * 12, NC_MFS_ROWS),
+                      ("Sett Info UIN Wise", {"settleDate": "2026-12-04"}, NC_SET_HEAD, NC_SET_ROWS)])
+        p = self.nc.parse_xml(var)
+        self.assertEqual(p["tables"], {"var": 3, "mfs": 2, "settle": 3})
+        self.assertEqual((p["date"], p["futures"]), ("2026-12-04", 2))
+
+    def test_the_inbox_reads_each_file_once_and_files_it_away(self):
+        self.assertEqual(self.nc.inbox_dir(), self.inbox)
+        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
+        self.drop("being_written.xml", self.xml, age=2)                                                    # touched a moment ago: the other program may still be writing it
+        self.drop("notes.txt", "not xml")
+        r = self.nc.run_inbox()
+        self.assertEqual((r["read"], r["failed"], r["waiting"]), (1, 0, 1))
+        self.assertTrue((self.inbox / "done" / "NCCPL_FIPI_LIPI_20261205.xml").exists())
+        self.assertFalse((self.inbox / "NCCPL_FIPI_LIPI_20261205.xml").exists())
+        self.assertTrue((self.inbox / "being_written.xml").exists() and (self.inbox / "notes.txt").exists())
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 239)
+        self.assertIn("2026-12-04", r["messages"][0])
+        self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 1, "messages": []})        # nothing is read twice
+        self.assertEqual(self.nc.run_inbox(quiet=0)["read"], 1)                                              # "Read folder now" does not wait
+        st = self.nc.status()
+        self.assertEqual((st["inbox"]["dir"], st["inbox"]["waiting"]), (str(self.inbox), []))
+        self.assertEqual(sorted(st["inbox"]["done"]), ["NCCPL_FIPI_LIPI_20261205.xml", "being_written.xml"])
+        self.assertTrue(st["last"]["ok"] and st["last"]["engine"] == "xml")
+        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)                                                  # the same name again does not clash
+        self.assertEqual(self.nc.run_inbox()["read"], 1)
+        self.assertEqual(len(list((self.inbox / "done").glob("*.xml"))), 3)
+        self.assertFalse(self.nc.run_inbox(quiet=0)["read"])
+
+    def test_a_file_that_cannot_be_read_goes_to_failed_with_a_note(self):
+        self.drop("broken.xml", "<NCCPL><Tab")
+        self.drop("wrong.xml", "<html></html>")
+        self.drop("latin.xml", "x")
+        (self.inbox / "latin.xml").write_bytes(b"\xff\xfe\xfa")
+        t = time.time() - 60
+        os.utime(self.inbox / "latin.xml", (t, t))
+        r = self.nc.run_inbox()
+        self.assertEqual((r["read"], r["failed"]), (0, 3))
+        for n in ("broken.xml", "wrong.xml", "latin.xml"):
+            self.assertTrue((self.inbox / "failed" / n).exists(), n)
+            self.assertTrue((self.inbox / "failed" / (n + ".txt")).read_text(encoding="utf-8").strip(), n)
+        self.assertIn("readable", (self.inbox / "failed" / "broken.xml.txt").read_text(encoding="utf-8"))
+        self.assertFalse(self.nc.status()["last"]["ok"])
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 0)
+        self.assertTrue(db.row("SELECT 1 FROM events WHERE message LIKE 'NCCPL file broken.xml could not%'"))
+
+    def test_the_folder_can_be_moved_and_is_checked(self):
+        other = config.DATA_DIR / "elsewhere" / "NCCPL"
+        self.assertEqual(self.nc.set_inbox_dir(str(other)), str(other))
+        self.assertTrue(other.is_dir())
+        f = other / "a.xml"
+        f.write_text(self.xml, encoding="utf-8")
+        t = time.time() - 60
+        os.utime(f, (t, t))
+        self.assertEqual(self.nc.run_inbox()["read"], 1)
+        self.assertTrue((other / "done" / "a.xml").exists())
+        with self.assertRaises(ValueError):
+            self.nc.set_inbox_dir("relative\\folder")
+        blocker = config.DATA_DIR / "afile"
+        blocker.write_text("x", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.nc.set_inbox_dir(str(blocker / "sub"))
+        self.assertEqual(self.nc.set_inbox_dir(""), str(self.inbox))                                         # blank = back to the default
+
+    def test_routes_and_the_scheduler_use_the_folder(self):
+        c = web.create_app().test_client()
+        self.assertEqual(c.post("/api/nccpl/inbox/run").status_code, 401)
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        self.assertEqual(c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()["messages"], ["No XML file is waiting in the folder"])
+        self.drop("fresh.xml", self.xml, age=0)                                                              # just written: the button still reads it
+        r = c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()
+        self.assertEqual((r["read"], r["failed"]), (1, 0))
+        other = str(config.DATA_DIR / "other_inbox")
+        st = c.post("/api/nccpl/set", json={"inbox_dir": other}, headers=h).get_json()
+        self.assertEqual((st["inbox"]["dir"], st["inbox"]["custom"]), (other, True))
+        self.assertEqual(c.post("/api/nccpl/set", json={"inbox_dir": "nope"}, headers=h).status_code, 400)
+        up = c.post("/api/nccpl/import", headers=h, data={"file": (io.BytesIO(self.xml.encode("utf-8")), "NCCPL_FIPI_LIPI_20261205.xml")}, content_type="multipart/form-data")
+        self.assertEqual((up.status_code, up.get_json()["date"]), (200, "2026-12-04"))                       # an XML file can also be picked by hand
+        self.assertEqual(c.post("/api/nccpl/import", headers=h, data={"file": (io.BytesIO(b"<NCCPL/>"), "x.xml")}, content_type="multipart/form-data").status_code, 400)
+        html = c.get("/").get_data(as_text=True)
+        for needle in ('id="ncInboxRun"', 'id="ncInboxDir"', "Daily XML folder", "/api/nccpl/inbox/run"):
+            self.assertIn(needle, html)
+        with open(os.path.join(os.path.dirname(web.__file__), "scheduler.py"), encoding="utf-8") as fh:
+            self.assertIn("nccpl.run_inbox()", fh.read())                                                    # the scheduler looks at the folder on every tick
+
+
+class TestPush(Base):
+    """Phone push through Firebase: who registers, who is told what, and what happens when Google or the key is not available."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from psx_app import push
+        self.push = push
+        self.seed()
+        mobile._fails.clear()
+        self.pa = trading.create_profile("Alpha", 1_000_000)
+        self.pb = trading.create_profile("Beta", 1_000_000)
+        ta, tb = mobile.create_token("Phone A", "trade"), mobile.create_token("Phone B", "trade")
+        self.ta, self.tb = ta["id"], tb["id"]
+        self.ha, self.hb = {"Authorization": "Bearer " + ta["token"]}, {"Authorization": "Bearer " + tb["token"]}
+        self.c = web.create_app().test_client()
+        self.sent = []
+        self.answer = lambda token, msg: "ok"
+        push._tok.update(value=None, exp=0.0)
+
+        def fake_send(cred, token, msg):
+            self.sent.append((token, msg))
+            r = self.answer(token, msg)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        for target, repl in ((push, "_send"),):
+            p = mock.patch.object(push, "_send", fake_send)
+            p.start()
+            self.addCleanup(p.stop)
+        self.ft_a, self.ft_b = "tokenA" + "x" * 30, "tokenB" + "y" * 30
+
+    def key(self, on=True):
+        f = config.DATA_DIR / self.push.CRED_FILE
+        if on:
+            f.write_text(json.dumps({"type": "service_account", "project_id": "psx-demo", "client_email": "x@psx-demo.iam.gserviceaccount.com",
+                                     "private_key": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"}), encoding="utf-8")
+        elif f.exists():
+            f.unlink()
+
+    def reg(self, h, tok, profiles=None, **kw):
+        body = {"fcm_token": tok, "name": "Phone", **kw}
+        if profiles is not None:
+            body["profile_ids"] = profiles
+        return self.c.post("/api/m/v1/push/register", headers=h, json=body)
+
+    def two_phones(self):
+        self.reg(self.ha, self.ft_a, [self.pa])
+        self.reg(self.hb, self.ft_b, [self.pb])
+
+    def started(self):
+        self.push.dispatch()                                    # the first pass only marks "now"
+        self.sent.clear()
+
+    def test_registering_checks_the_input_and_replaces_the_old_registration(self):
+        self.assertEqual(self.c.post("/api/m/v1/push/register", json={"fcm_token": self.ft_a}).status_code, 401)
+        for bad in ({}, {"fcm_token": "short"}, {"fcm_token": "has space " * 5}, {"fcm_token": self.ft_a, "profile_ids": [999]},
+                    {"fcm_token": self.ft_a, "profile_ids": "1"}, {"fcm_token": self.ft_a, "profile_ids": ["x"]}, {"fcm_token": self.ft_a, "platform": "palm"}):
+            self.assertEqual(self.c.post("/api/m/v1/push/register", headers=self.ha, json=bad).status_code, 400, bad)
+        r = self.reg(self.ha, self.ft_a, [self.pa, self.pa], platform="ios", name="Asad's <Pixel>")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.get_json()["profile_ids"], r.get_json()["platform"], r.get_json()["push_ready"]), ([self.pa], "ios", False))
+        d = db.row("SELECT * FROM push_devices")
+        self.assertEqual((d["token_id"], d["name"]), (self.ta, "Asads Pixel"))                      # odd characters are dropped from the name
+        self.reg(self.ha, self.ft_a, [self.pb])                                                     # logged in with another profile: replaced, not added
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM push_devices")["n"], 1)
+        self.assertEqual(json.loads(db.row("SELECT profiles p FROM push_devices")["p"]), [self.pb])
+        self.reg(self.ha, self.ft_a)                                                                # no profile list = all profiles
+        self.assertIsNone(db.row("SELECT profiles p FROM push_devices")["p"])
+        self.assertEqual(self.c.delete("/api/m/v1/push/register", headers=self.hb, json={"fcm_token": self.ft_a}).get_json(), {"unregistered": False})   # not their phone
+        self.assertEqual(self.c.delete("/api/m/v1/push/register", headers=self.ha, json={"fcm_token": self.ft_a}).get_json(), {"unregistered": True})
+        self.assertEqual(self.c.delete("/api/m/v1/push/register", headers=self.ha, json={}).status_code, 400)
+
+    def test_each_phone_gets_only_its_own_profiles_trades(self):
+        self.key()
+        self.two_phones()
+        self.started()
+        trading.place_order(self.pa, "DEM01", "BUY", 10, "MANUAL")                                  # a buy by hand on profile A
+        self.push.dispatch()
+        self.assertEqual([t for t, m in self.sent], [self.ft_a])
+        m = self.sent[0][1]
+        self.assertEqual(m["title"], "Alpha: Bought 10 DEM01")
+        self.assertIn("DEM01", m["body"])
+        self.assertEqual((m["data"]["profile_id"], m["data"]["symbol"], m["data"]["type"], m["data"]["level"]), (str(self.pa), "DEM01", "notice", "trade"))
+        self.sent.clear()
+        trading.place_order(self.pa, "DEM01", "SELL", 10, "MANUAL")                                 # a sell shows the result
+        trading.place_order(self.pb, "DEM01", "BUY", 5, "MANUAL")
+        self.push.dispatch()
+        got = {t: m["title"] for t, m in self.sent}
+        self.assertEqual(got, {self.ft_a: "Alpha: Sold 10 DEM01", self.ft_b: "Beta: Bought 5 DEM01"})
+        self.assertIn("realised", [m for t, m in self.sent if t == self.ft_a][0]["body"])
+        self.sent.clear()
+        self.push.dispatch()                                                                        # each thing is pushed once
+        self.assertEqual(self.sent, [])
+
+    def test_autopilot_trades_alerts_and_system_warnings(self):
+        self.key()
+        self.two_phones()
+        self.reg(self.ha, "tokenAll" + "z" * 30)                                                    # a phone that wants every profile
+        self.started()
+        t = trading.place_order(self.pb, "DEM01", "BUY", 20, "AUTOPILOT", "Auto-buy")
+        db.log_event(self.pb, "autopilot", "Autopilot bought", {"trade_ids": [t["id"]]})
+        db.log_event(0, "alert", "PSX is not answering", {"children": [{"k": "warn", "t": "No quotes for 20 minutes"}]})
+        self.push.dispatch()
+        by = {}
+        for tok, m in self.sent:
+            by.setdefault(tok, []).append(m["title"])
+        self.assertEqual(by[self.ft_b], ["Beta: Bought 20 DEM01", "PSX is not answering"])               # profile B's trade and the system warning
+        self.assertEqual(by[self.ft_a], ["PSX is not answering"])                                       # profile A's phone: warning only, nothing of B's
+        self.assertEqual(len(by["tokenAll" + "z" * 30]), 2)
+
+    def test_a_price_alert_goes_only_to_the_phone_that_set_it(self):
+        self.key()
+        self.two_phones()
+        self.started()
+        db.log_event(self.pb, "pricealert", "EFERT rose to PKR 185", {"token_id": self.ta, "symbol": "EFERT", "price": 185.0, "direction": "up", "alert_id": 1})
+        self.push.dispatch()
+        self.assertEqual([t for t, m in self.sent], [self.ft_a])                                        # set by phone A, although tagged with profile B
+        self.assertEqual(self.sent[0][1]["data"]["symbol"], "EFERT")
+        self.assertNotIn("token_id", json.dumps(self.c.get("/api/m/v1/notifications", headers=self.hb).get_json()))     # the public feed never shows token ids
+
+    def test_nothing_is_sent_and_nothing_is_replayed_without_a_key_or_phone(self):
+        self.two_phones()
+        self.started()
+        trading.place_order(self.pa, "DEM01", "BUY", 10, "MANUAL")
+        r = self.push.dispatch()                                                                        # no key yet
+        self.assertEqual(self.sent, [])
+        self.assertIn("no push can be sent", r["why"])
+        self.key()
+        self.push.dispatch()
+        self.assertEqual(self.sent, [])                                                                 # the old trade is not pushed late, when the key arrives
+        db.set_setting("push_enabled", False)
+        trading.place_order(self.pa, "DEM01", "SELL", 10, "MANUAL")
+        self.push.dispatch()
+        self.assertEqual(self.sent, [])
+        db.set_setting("push_enabled", True)
+        self.push.dispatch()
+        self.assertEqual(self.sent, [])
+        self.assertTrue(self.push.ready()[0])
+
+    def test_a_dead_token_is_forgotten_and_a_network_failure_is_retried(self):
+        self.key()
+        self.two_phones()
+        self.started()
+        trading.place_order(self.pa, "DEM01", "BUY", 10, "MANUAL")
+        self.answer = lambda tok, m: self.push.PushError("Could not reach Google: ConnectionError")
+        r = self.push.dispatch()
+        self.assertTrue(r.get("retry"))
+        self.answer = lambda tok, m: "gone"
+        self.push.dispatch()                                                                            # the same alert is tried again, and the dead phone is dropped
+        self.assertEqual([d["fcm_token"] for d in db.rows("SELECT fcm_token FROM push_devices")], [self.ft_b])
+        self.sent.clear()
+        self.answer = lambda tok, m: "ok"
+        self.push.dispatch()
+        self.assertEqual(self.sent, [])                                                                 # and it is not sent again
+        trading.place_order(self.pb, "DEM01", "BUY", 5, "MANUAL")
+        self.answer = lambda tok, m: "error: HTTP 500 INTERNAL"
+        r = self.push.dispatch()
+        self.assertEqual(r["failed"], 1)
+        self.assertEqual(db.row("SELECT fails, last_error e FROM push_devices")["fails"], 1)
+        self.assertIn("500", db.row("SELECT last_error e FROM push_devices")["e"])
+        self.sent.clear()
+        self.push.dispatch()
+        self.assertEqual(self.sent, [])                                                                 # a Google-side error is not retried forever
+
+    def test_a_manual_trade_is_in_the_phone_feed_but_not_twice_in_the_timeline(self):
+        self.key()
+        trading.place_order(self.pa, "DEM01", "BUY", 10, "MANUAL")
+        feed = self.c.get(f"/api/m/v1/notifications?profile_id={self.pa}", headers=self.ha).get_json()["notifications"]
+        self.assertEqual([(n["type"], n["level"], n["title"]) for n in feed], [("notice", "trade", "Bought 10 DEM01")])
+        self.assertEqual(feed[0]["trades"][0]["source"], "MANUAL")
+        self.assertEqual(self.c.get(f"/api/m/v1/notifications?profile_id={self.pb}", headers=self.ha).get_json()["notifications"], [])
+        import psx_app.timeline as tl
+        kinds = [n["kind"] for n in tl.build(self.pa)["nodes"]] if hasattr(tl, "build") else []
+        self.assertNotIn("notice", kinds)
+
+    def test_a_burst_becomes_one_summary_and_old_alerts_are_dropped(self):
+        self.key()
+        self.reg(self.ha, self.ft_a, [self.pa])
+        self.started()
+        for i in range(8):
+            db.log_event(self.pa, "scan", "Auto-buy needs your attention", {"children": [{"k": "warn", "t": f"w{i}"}]})
+        self.push.dispatch()
+        self.assertEqual(len(self.sent), self.push.MAX_PER_DEVICE)
+        self.assertEqual(self.sent[-1][1]["title"], "4 more updates")
+        self.sent.clear()
+        e = db.log_event(self.pa, "scan", "Auto-buy needs your attention", {"children": [{"k": "warn", "t": "old"}]})
+        with db.tx() as c:
+            c.execute("UPDATE events SET ts=? WHERE id=?", (util.iso(util.now_pkt() - timedelta(hours=5)), e))
+        self.push.dispatch()
+        self.assertEqual(self.sent, [])
+
+    def test_dashboard_status_test_push_and_switch(self):
+        c = self.c
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        st = c.get("/api/push").get_json()
+        self.assertEqual((st["ready"], st["has_key"], st["devices"]), (False, False, []))
+        self.assertEqual(c.post("/api/push/test", json={}, headers=h).status_code, 400)                  # no key
+        self.key()
+        self.assertEqual(c.post("/api/push/test", json={}, headers=h).status_code, 400)                  # no phone
+        self.two_phones()
+        st = c.get("/api/push").get_json()
+        self.assertEqual((st["ready"], st["project"], [d["profile_names"] for d in st["devices"]]), (True, "psx-demo", ["Alpha", "Beta"]))
+        self.assertNotIn("private_key", json.dumps(st))
+        r = c.post("/api/push/test", json={"profile_id": self.pa}, headers=h).get_json()
+        self.assertEqual((r["sent"], r["phones"]), (1, 1))
+        self.assertEqual([t for t, m in self.sent], [self.ft_a])
+        self.answer = lambda tok, m: "error: HTTP 500"
+        self.assertEqual(c.post("/api/push/test", json={}, headers=h).get_json()["problems"], ["error: HTTP 500", "error: HTTP 500"])
+        self.assertEqual(c.post("/api/push/set", json={"enabled": False}, headers=h).get_json()["enabled"], False)
+        self.assertEqual(c.post("/api/push/test", json={}, headers=h).status_code, 400)
+        did = db.row("SELECT id FROM push_devices")["id"]
+        self.assertEqual(len(c.post("/api/push/remove", json={"id": did}, headers=h).get_json()["devices"]), 1)
+        self.assertEqual(c.post("/api/push/set", json={"enabled": True}).status_code, 403)               # no CSRF token
+
+    def test_the_google_key_is_signed_and_exchanged_for_a_token(self):
+        import base64
+        from unittest import mock
+        try:
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+        except ImportError:
+            self.skipTest("cryptography is not installed")
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+        cred = {"type": "service_account", "project_id": "p", "client_email": "x@p.iam", "private_key": pem}
+        jwt = self.push._sign_jwt(cred, 1_800_000_000)
+        head, claim, sig = jwt.split(".")
+        pad = lambda x: x + "=" * (-len(x) % 4)
+        self.assertEqual(json.loads(base64.urlsafe_b64decode(pad(head))), {"alg": "RS256", "typ": "JWT"})
+        c = json.loads(base64.urlsafe_b64decode(pad(claim)))
+        self.assertEqual((c["iss"], c["aud"], c["exp"] - c["iat"]), ("x@p.iam", "https://oauth2.googleapis.com/token", 3300))
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+        key.public_key().verify(base64.urlsafe_b64decode(pad(sig)), f"{head}.{claim}".encode(), padding.PKCS1v15(), hashes.SHA256())    # a real RS256 signature
+
+        class R:
+            status_code = 200
+            def json(self):
+                return {"access_token": "ya29.abc", "expires_in": 3600}
+        with mock.patch.object(self.push.requests, "post", return_value=R()) as post:
+            self.assertEqual(self.push.access_token(cred), "ya29.abc")
+            self.assertEqual(self.push.access_token(cred), "ya29.abc")                                   # kept, not asked for again
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(post.call_args[0][0], "https://oauth2.googleapis.com/token")
+        self.push._tok.update(value=None, exp=0.0)
+        R.status_code = 400
+        with mock.patch.object(self.push.requests, "post", return_value=R()):
+            with self.assertRaises(self.push.PushError):
+                self.push.access_token(cred)
+        self.push._tok.update(value=None, exp=0.0)
+        with self.assertRaises(self.push.PushError):
+            self.push.access_token({**cred, "private_key": "not a key"})
+
+    def test_the_real_send_talks_only_to_google_and_reads_the_answer(self):
+        from unittest import mock
+        import requests as rq
+        self.key()
+        cred = self.push.load_credentials()
+
+        class R:
+            def __init__(self, code, body=None):
+                self.status_code, self._b = code, body or {}
+            def json(self):
+                return self._b
+        msg = {"title": "t", "body": "b", "data": {"id": "1"}}
+        real = self.push
+        mock.patch.stopall()                                                                            # the real _send, not the test double
+        real._tok.update(value="tok", exp=time.time() + 3000)
+        cases = [(200, {}, "ok"), (404, {"error": {"status": "NOT_FOUND"}}, "gone"), (400, {"error": {"status": "INVALID_ARGUMENT"}}, "gone"),
+                 (503, {"error": {"status": "UNAVAILABLE"}}, "error: HTTP 503 UNAVAILABLE")]
+        for code, body, want in cases:
+            with mock.patch.object(real.requests, "post", return_value=R(code, body)) as post:
+                self.assertEqual(real._send(cred, "t" * 30, msg), want)
+                self.assertTrue(post.call_args[0][0].startswith("https://fcm.googleapis.com/v1/projects/psx-demo/"))
+                self.assertEqual(post.call_args[1]["headers"]["Authorization"], "Bearer tok")
+        with mock.patch.object(real.requests, "post", return_value=R(403)):
+            with self.assertRaises(real.PushError):
+                real._send(cred, "t" * 30, msg)
+        with mock.patch.object(real.requests, "post", side_effect=rq.ConnectionError()):
+            with self.assertRaises(real.PushError):
+                real._send(cred, "t" * 30, msg)
+
+    def test_the_catalog_and_docs_list_the_new_endpoints(self):
+        ids = {e["id"] for e in mobile.CATALOG}
+        self.assertTrue({"push_register", "push_unregister"} <= ids)
+        spec = self.c.get("/api/m/v1/openapi.json", headers=self.ha).get_json()
+        self.assertIn("/push/register", " ".join(spec["paths"]))
 
 
 class TestMenu(Base):
@@ -4811,6 +5301,8 @@ class TestPriceOrders(Base):
         o = self.make("SELL", 10, round(self.px * 1.03, 2))["order"]
         day = db.row("SELECT expires FROM price_orders WHERE id=?", (o["id"],))["expires"]
         now = datetime.fromisoformat(day + "T11:00:00+05:00")             # mid-session on the order's day, whatever the real clock says
+        self.addCleanup(setattr, priceorders, "_windows_end", priceorders._windows_end)
+        priceorders._windows_end = lambda day: "15:30"                    # the session runs until 15:30 even if the real day is a weekend
         self.at(self.px * 1.05, fresh=False)
         self.assertEqual(priceorders.run_checks(now), 0)                  # quote is years old
         self.at(self.px * 1.05)

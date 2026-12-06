@@ -71,7 +71,7 @@ Errors: `401` bad/revoked token, `403` view-only token used for an order, `429` 
 Amounts are PKR as numbers. Times are ISO-8601 in Pakistan time (+05:00).
 
 ## Notifications
-The feed contains only things worth a phone alert: autopilot or guardrail trades, items that need your decision (for
+The feed contains only things worth a phone alert: autopilot or guardrail trades, every buy or sell made by hand (type `notice`), items that need your decision (for
 example a max-loss alert while auto-sell is off), and system problems (PSX unreachable, Investing.com limiting requests).
 Routine cycles with no trades are not included.
 
@@ -79,15 +79,28 @@ Routine cycles with no trades are not included.
     GET /notifications?after=123  later: only alerts newer than the cursor, oldest first
 
 Each item: `id, ts, profile_id, profile, type, level (trade | warning | price), title, body[], trades[]`.
-`type` is what produced it (`autopilot`, `scan`, `alert`, `priceorder` or `pricealert`). A `pricealert` item also carries `symbol`, `price`, `direction` (`up` or `down`) and `alert_id`.
+`type` is what produced it (`autopilot`, `scan`, `alert`, `priceorder`, `pricealert` or `notice`, a buy or sell made by hand). A `pricealert` item also carries `symbol`, `price`, `direction` (`up` or `down`) and `alert_id`.
 Store the returned `cursor` and send it as `after` next time, so each alert is shown once.
 
 How the app learns about new alerts:
 - **Polling** (works today): call `/notifications?after=<cursor>` every 1 to 5 minutes while the app is open, and from a
   background task (Android WorkManager / iOS Background App Refresh) otherwise, then show a local notification.
   Background timing is controlled by the phone's operating system, so alerts can be delayed by minutes.
-- **True push** (instant): needs a push service such as Firebase Cloud Messaging with a Firebase project of your own.
-  The server would send one push per new alert and the app would then fetch the details. Not built yet.
+- **True push** (instant, built): the server sends a Firebase Cloud Messaging push for every new item of this feed.
+  1. Set up Firebase once (your own project): Firebase console > Project settings > Service accounts > Generate new private key.
+     Save the file on the server PC as `data\firebase-service-account.json` (and `pip install cryptography`). The dashboard
+     (Autopilot Settings > Notifications > Phone push) shows "ready" when it is found and has a **Send test push** button.
+  2. In the app, after login and whenever the FCM token changes or another profile is chosen, call
+     `POST /push/register {"fcm_token": "...", "profile_ids": [1], "name": "Asad's phone"}`. On logout call `DELETE /push/register`
+     with the same `fcm_token`.
+  3. The phone then gets a push for each **buy and sell of its profiles** (automatic, or by hand on the dashboard or any phone),
+     autopilot and guardrail actions, and warnings. It never gets another profile's trades. Price alerts go only to the phone that set
+     them; system warnings go to every phone. `profile_ids` missing or empty means all profiles.
+  4. Each push has a `notification` (title like `Alpha: Sold 500 OGDC`, body with price and realised result) and `data`:
+     `id` (the `/notifications` id), `type`, `level`, `profile_id`, `symbol`. Open the matching screen from `data`; use `/notifications`
+     (or the profile's trades) for the full details. Use Android channel id `psx_alerts`.
+  Pushes older than 3 hours are dropped, a burst of more than 5 to one phone becomes one "N more updates", and a token that Google says is
+  dead is forgotten (register again when the app gets a new token). Pushes pass through Google's servers. Polling keeps working beside push.
 - WhatsApp alerts through WAHA keep working in parallel.
 
 ## Price alerts (rise or fall)

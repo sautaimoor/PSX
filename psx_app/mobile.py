@@ -15,7 +15,7 @@ import secrets
 import time
 from flask import jsonify, request, send_file
 from werkzeug.wrappers import Response as _Response
-from . import charges, performance, pricealerts, uploads, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders
+from . import charges, performance, pricealerts, uploads, db, trading, timeline, ledger, universe, scanner, signals, ranges, xmlstore, priceorders, push
 from . import indicators as ind
 from .util import iso, pkr, parse_iso, now_pkt, safe_symbol
 
@@ -314,7 +314,7 @@ def notifications(pid=None, after=0, limit=30, token_id=None):
         q += " AND (profile_id=? OR profile_id=0)"
         args.append(pid)
     order = "ASC" if after else "DESC"
-    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder','pricealert') ORDER BY id {order} LIMIT 400", args)
+    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder','pricealert','notice') ORDER BY id {order} LIMIT 400", args)
     if not after:
         rows.reverse()
     names = {p["id"]: p["name"] for p in trading.list_profiles()}
@@ -332,11 +332,12 @@ def notifications(pid=None, after=0, limit=30, token_id=None):
         warns = [c["t"] for c in det.get("children", []) if c.get("k") == "warn"]
         needs_you = "needs your attention" in (e["message"] or "")
         if e["kind"] == "pricealert":
-            if det.get("token_id") not in (None, token_id):               # another phone's alert
+            if token_id != "any" and det.get("token_id") not in (None, token_id):               # another phone's alert ("any" is the push sender)
                 continue
             out.append({"id": e["id"], "ts": e["ts"], "profile_id": e["profile_id"] or None, "profile": names.get(e["profile_id"]), "type": "pricealert",
                         "level": "price", "title": e["message"], "body": [x for x in (det.get("note"),) if x], "trades": [],
-                        "symbol": det.get("symbol"), "price": det.get("price"), "direction": det.get("direction"), "alert_id": det.get("alert_id")})
+                        "symbol": det.get("symbol"), "price": det.get("price"), "direction": det.get("direction"), "alert_id": det.get("alert_id"),
+                        **({"token_id": det.get("token_id")} if token_id == "any" else {})})
             continue
         if e["kind"] == "alert":
             level, title, body = "warning", e["message"], warns or [c["t"] for c in det.get("children", [])][:3]
@@ -611,9 +612,25 @@ CATALOG = [
          desc="Removes the file from the server. Only this phone's own files.",
          params=[{"name": "name", "in": "path", "required": True, "desc": "File name from the list", "example": "20261202-104530_a1b2c3_IMG_0042.jpg"}],
          response={"deleted": "20261202-104530_a1b2c3_IMG_0042.jpg", "mobile_id": "pixel-8-asad"}),
+    dict(id="push_register", group="Notifications", method="POST", path="/push/register", scope="read", title="Register this phone for push notifications",
+         desc="Tells the server to push alerts to this phone through Firebase Cloud Messaging. Send the phone's FCM token and the profile(s) the user is logged in with: the phone then gets a push for each buy, "
+              "sell, autopilot or guardrail action and price alert of those profiles (and system warnings), and nothing about other profiles. Call it again whenever the FCM token changes or the user logs in "
+              "with another profile; it replaces the earlier registration of the same token. Leave profile_ids out (or empty) to get every profile. Any token may register. "
+              "push_ready in the answer is false until the server has its Firebase key; registering still works and pushes start once it has. "
+              "Each push carries a notification (title, body) and data: id (the /notifications id), type, level, profile_id and symbol, so the app can open the right screen.",
+         params=[],
+         body=[{"name": "fcm_token", "required": True, "desc": "Firebase registration token of this phone", "example": "fGx3...:APA91b..."},
+               {"name": "profile_ids", "required": False, "desc": "Profiles this phone is logged in with. Missing or empty means all profiles", "example": [1], "type": "array"},
+               {"name": "platform", "required": False, "desc": "android (default), ios or web", "example": "android"},
+               {"name": "name", "required": False, "desc": "A name for this phone, shown on the dashboard", "example": "Asad's Pixel"}],
+         response={"registered": True, "profile_ids": [1], "platform": "android", "push_ready": True, "note": ""}),
+    dict(id="push_unregister", group="Notifications", method="DELETE", path="/push/register", scope="read", title="Stop push notifications for this phone",
+         desc="Forgets the phone (for example when the user logs out). Send the same fcm_token in the JSON body. Only the token that registered it can remove it.",
+         params=[], body=[{"name": "fcm_token", "required": True, "desc": "Firebase registration token to forget", "example": "fGx3...:APA91b..."}],
+         response={"unregistered": True}),
     dict(id="notifications", group="Notifications", method="GET", path="/notifications", scope="read", title="Notifications",
-         desc="Only things worth a phone alert: autopilot and guardrail trades, items needing your decision, system problems, and this phone's price alerts. First call returns the latest and a "
-              "cursor; send the cursor back as after to get only newer ones. Poll every 1-5 minutes. type says what it is (autopilot, scan, alert, priceorder or pricealert). "
+         desc="Only things worth a phone alert: autopilot and guardrail trades, every buy or sell made by hand (type notice), items needing your decision, system problems, and this phone's price alerts. First call returns the latest and a "
+              "cursor; send the cursor back as after to get only newer ones. Poll every 1-5 minutes. type says what it is (autopilot, scan, alert, priceorder, pricealert or notice). "
               "A pricealert item also has symbol, price, direction (up or down) and alert_id; it is shown only to the phone that set the alert.",
          params=[{"name": "after", "in": "query", "required": False, "desc": "Cursor from the previous answer (0 or missing = latest)", "example": 123},
                  {"name": "profile_id", "in": "query", "required": False, "desc": "Only this profile (system alerts always included)", "example": 1},
@@ -824,6 +841,8 @@ def register(app):
     add("/profiles/<int:pid>/price-orders/<int:order_id>", lambda pid, order_id: {"order": priceorders.cancel(pid, order_id, "Cancelled through the API")}, "m_po_cancel", methods=("DELETE",), scope="trade")
     add("/notifications", lambda token: notifications(int(request.args["profile_id"]) if request.args.get("profile_id") else None,
                                                       int(request.args.get("after") or 0), lim(30, 100), token["id"]), "m_notifications", pass_token=True)
+    add("/push/register", lambda token: push.register(token["id"], body()), "m_push_reg", methods=("POST",), pass_token=True)
+    add("/push/register", lambda token: push.unregister(token["id"], body()), "m_push_unreg", methods=("DELETE",), pass_token=True)
     add("/price-alerts", lambda token: {"alerts": pricealerts.list_alerts(token["id"], request.args.get("status") or "active", lim(100, 500))}, "m_pa_list", pass_token=True)
     add("/price-alerts", lambda token: pricealerts.create(token["id"], body()), "m_pa_create", methods=("POST",), pass_token=True)
     add("/price-alerts/<int:alert_id>", lambda token, alert_id: pricealerts.cancel(token["id"], alert_id), "m_pa_cancel", methods=("DELETE",), pass_token=True)

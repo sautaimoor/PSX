@@ -102,6 +102,10 @@ Tab "Score Lab" (or `python psx_cli.py score-lab run|stock`). **Nothing trades f
 - The report shows whether higher scores gave better results, how that compares with entering on any day, and how many stocks that fitted the tuning part also passed the unseen part.
 - Limits: signals are recomputed from stored daily bars (Investing.com's past verdicts were never saved); some days lack open/high/low and are judged on closes (marked ~); about three years per stock is thin; news is not tested. Demo data has no edge, so run it on the real data on the production machine.
 
+## Phone push notifications
+
+The mobile app can be told about every buy and sell of the profile it is logged in with (automatic or by hand), autopilot and guardrail actions, price alerts and system warnings, as real push messages through Firebase Cloud Messaging. A phone gets only the profiles it registered for. Setup: create a Firebase project, generate a service-account key, save it as `data\firebase-service-account.json`, run `pip install cryptography`, restart. Check it in **Settings > Autopilot Settings > Notifications > Phone push** (ready / not sending, registered phones, **Send test push**). The app's side is in `MOBILE_API.md` (`POST /push/register`). Without the key the app still works; phones then use the `/notifications` feed.
+
 ## Menu layout
 
 The top menu has four groups; pressing one opens the page you last used in it, and its pages show as small buttons underneath.
@@ -115,7 +119,17 @@ The top menu has four groups; pressing one opens the page you last used in it, a
 
 Data Sources (the old "URL Manager") is split into three small pages: Download engine, Source addresses, and Investing.com pages per stock.
 
-## NCCPL market data (Research > Market Data)
+## NCCPL daily XML folder (the recommended way)
+
+NCCPL often refuses downloads made by programs, so the app can read a file that **your own scheduler** saves instead. Drop each day's XML (for example `NCCPL_FIPI_LIPI_20261205.xml`, about 6 PM) into the inbox folder:
+
+- **Folder:** `data\nccpl_inbox` inside the app folder (created automatically). Change it under Research > Market Data > Download & settings > **Daily XML folder**, or in the setting `nccpl_inbox_dir`. Use a full path such as `E:\NCCPL`.
+- **Automatic:** the app looks at the folder every minute while it runs. A file is read once it has not changed for 10 seconds (so a file still being written is left alone), then moved to `done\`. A file that cannot be read goes to `failed\` with a `.txt` next to it saying why. **Read folder now** (or `python psx_cli.py nccpl inbox`) reads straight away.
+- **The day comes from the file's own date boxes** (the `Filters` of each tab), never from the file name or the clock. A file named `..._20261205` saved on Saturday that holds Friday's data is stored as Friday. A tab whose date boxes show a range, or a future day, is skipped with a note. Reading the same day again replaces it.
+- **Tabs understood:** `FIPI Normal`, `FIPI Sector Wise`, `LIPI Normal`, `LIPI Sector Wise`, `FIPI`, `LIPI` (foreign and local investor flows). Tabs named VaR, MFS or UIN/Settlement in the same table layout are also read if you add them later (not yet tried on real files). The debt total under the debt rows of the `LIPI` summary is left out, like all debt figures.
+- Safety: files over 20 MB, and XML that uses DOCTYPE/ENTITY, are refused. You can also pick an XML file by hand with **Import saved page**.
+
+## NCCPL market data (Research > Market Data): direct download
 
 Reads the one page [NCCPL Market Information](https://www.nccpl.com.pk/market-information), which holds every table, and saves what the app can use, **once per trading day, under the date the page shows** (never the computer's date):
 

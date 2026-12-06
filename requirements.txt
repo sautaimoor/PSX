@@ -5,3 +5,4 @@ requests>=2.31
 curl_cffi>=0.7
 tzdata
 waitress>=3.0
+cryptography>=42

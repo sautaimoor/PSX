@@ -42,7 +42,7 @@ def _event_node(e, trades_by_id):
 
 def build(pid, flt="all", limit=60, before=None):
     trading.get_profile(pid)
-    q_ev = "SELECT * FROM events WHERE (profile_id=? OR profile_id=0)"
+    q_ev = "SELECT * FROM events WHERE kind<>'notice' AND (profile_id=? OR profile_id=0)"
     args = [pid]
     if before:
         q_ev += " AND ts<?"

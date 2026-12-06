@@ -455,7 +455,15 @@ def status(include_report=True):
     with _lock:
         st = dict(_state)
     err = db.get_kv("dayscore_error", None)
-    return {"running": st["running"], "progress": st, "report": get_report() if include_report else None, "error": err}
+    report = get_report() if include_report else None
+    nc = {}
+    if report and report.get("rows"):
+        try:
+            from . import nccpl
+            nc = {k: v for k, v in nccpl.signals_for([r["symbol"] for r in report["rows"]]).items() if v}
+        except Exception:
+            log.exception("nccpl signals for the Score Lab")          # extra information only: never break the Score Lab
+    return {"running": st["running"], "progress": st, "report": report, "error": err, "nccpl": nc}
 
 
 def start(params=None):

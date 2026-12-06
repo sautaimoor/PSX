@@ -171,6 +171,8 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                                                   json.dumps(ch["items"]), buy_fee, buy_est))
         tid = cur.lastrowid
         ledger.add_trade(c, pid, p["epoch"], side, symbol, shares, price, gross, fee, p["cash_p"], tid, source, now_s)
+    if source == "MANUAL":                    # a buy or sell made by hand (dashboard or phone): the phone feed and push tell the profile's other devices
+        db.log_event(pid, "notice", f"{'Bought' if side == 'BUY' else 'Sold'} {shares:,} {symbol} @ PKR {pkr(price):,.2f}", {"trade_ids": [tid]})
     return {"id": tid, "symbol": symbol, "side": side, "shares": shares, "price": pkr(price), "fee": pkr(fee),
             "charges": [{"label": i["label"], "amount": pkr(i["p"])} for i in ch["items"]],
             "realized": pkr(realized), "source": source}

@@ -71,6 +71,16 @@ def tick():
             log.exception("price alerts")
         try:
             from . import nccpl
+            nccpl.run_inbox()
+        except Exception:
+            log.exception("nccpl inbox")
+        try:
+            from . import push
+            push.dispatch()
+        except Exception:
+            log.exception("push")
+        try:
+            from . import nccpl
             nccpl.maybe_daily()
         except Exception:
             log.exception("nccpl daily")

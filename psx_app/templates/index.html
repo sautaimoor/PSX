@@ -448,6 +448,11 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
         <div class="hc"><h4>What it does</h4><p>A <b>day start</b> and <b>day end</b> summary of every profile goes out as one WhatsApp message (set below). Updates reach you in two ways: <b>WhatsApp</b> through WAHA (a small program on your PC that connects to WhatsApp), and the <b>mobile app</b>, which reads the same notifications from this server.</p></div>
         <div class="hc"><h4>How to set it up</h4><ol><li>Start WAHA and link your WhatsApp account in WAHA's own page by scanning its QR code.</li><li>Enter the <b>WAHA URL</b>, the <b>session name</b> (usually <i>default</i>) and the <b>API key</b> if you set one. Press <b>Save</b>.</li><li>Under <b>Who receives messages</b>, add a phone number with its country code, or a group by its invite link.</li><li>Press <b>Test all switched-on</b>. Every recipient that is switched on should get a message.</li><li>On the Autopilot tab, tick <b>WhatsApp each cycle</b> to get an update after every check.</li></ol></div>
         <div class="hc"><h4>Good to know</h4><ul><li>Only recipients that are switched on get messages. Switch one off to pause it.</li><li>A group works only if the WhatsApp account connected to WAHA is a member of it.</li><li>If WAHA stops answering, an alert appears at the top of the page.</li><li>Phone app notifications and the connection addresses are on the Mobile API page.</li></ul></div></div></details>
+      <div class="panel" id="pushPanel" style="margin-bottom:14px"><h3>Phone push notifications (mobile app)</h3>
+        <div class="small mut">Every buy and sell of a profile (automatic or by hand), autopilot and guardrail actions, price alerts and system warnings are pushed to the phones registered for that profile. A phone logged in with Profile A gets only Profile A's activity; system warnings go to every phone. Needs your own Firebase project: Firebase console &gt; Project settings &gt; Service accounts &gt; Generate new private key, saved on this PC as <code>data\firebase-service-account.json</code>, plus <code>pip install cryptography</code>. The key is a secret and is never shown here. Messages pass through Google's push service.</div>
+        <div class="form" style="margin-top:8px"><label class="chk"><input type="checkbox" id="pushOn"> Send push notifications</label><button id="pushSave">Save</button>
+          <label class="f">Test profile<select id="pushProf"></select></label><button id="pushTest">Send test push</button></div>
+        <div class="small" id="pushState" style="margin:6px 0"></div><div class="wrap"><table id="pushTable"></table></div></div>
       <div class="panel" id="digestPanel" style="margin-bottom:14px"><h3>Day start &amp; day end message</h3>
         <div class="small mut">One WhatsApp message for <b>all profiles</b> goes to every switched-on recipient. It shows each profile's cash, money in stocks and total. The day-end message also shows how the day went and the overall result. Sent on trading days only (weekends and holidays are skipped).</div>
         <div class="form" style="margin-top:8px">
@@ -582,7 +587,11 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
       <div class="gnote" id="ncHead">Clearing-house data from NCCPL, saved once a trading day. It is shown for information and for the Score Lab; nothing buys or sells because of it.</div>
       <div id="ncOut"></div>
     </div>
-    <div class="spane" id="m-set"><div class="panel"><h3>NCCPL market data: download</h3>
+    <div class="spane" id="m-set"><div class="panel"><h3>Daily XML folder (recommended)</h3>
+      <div class="small mut">Your own scheduler saves NCCPL's investor-flow tables as an XML file. Drop each day's file into the folder below (about 6 PM, after NCCPL publishes). The app looks at the folder every minute, reads each new file once, and moves it to <code>done</code> (or to <code>failed</code>, with a note saying why). The day of each table is read from the file's own date boxes, not from the file name or the clock, so a file saved on a Saturday that holds Friday's data is stored as Friday. Reading the same day twice just replaces it.</div>
+      <div class="form" style="margin-top:8px"><label class="f" style="min-width:380px">Folder<input id="ncInboxDir" placeholder="blank = the app's data\nccpl_inbox folder"></label><button id="ncInboxSave">Save folder</button><button class="pri" id="ncInboxRun">Read folder now</button></div>
+      <div class="small" id="ncInboxState" style="margin-top:6px"></div></div>
+    <div class="panel"><h3>Optional: download from NCCPL directly</h3>
       <div class="small mut">Reads the <a href="https://www.nccpl.com.pk/market-information" target="_blank" rel="noopener">NCCPL Market Information</a> page (one page holds every table) and saves, for the day it shows: the VaR margin and haircut of each stock, what foreign (FIPI) and local (LIPI) investors bought and sold, the margin-financing (MFS) position of each stock, and how much of each stock's trading settled in investors' own accounts. Futures, bonds and government debt are left out of the stock tables.
         Downloaded with <a href="https://github.com/D4Vinci/Scrapling" target="_blank" rel="noopener">Scrapling</a> by default (<code>pip install "scrapling[fetchers]"</code>, Python 3.10+). If the tables stay empty, switch to Browser mode (run <code>scrapling install</code> once). It waits 2 to 4 seconds between requests and pauses 30 minutes if NCCPL says no. The raw page is kept in <code>data/nccpl_raw</code>.</div>
       <div class="form"><label class="f" style="min-width:200px">Engine<select id="ncEngine"><option value="scrapling">Scrapling</option><option value="builtin">Built-in</option></select></label>
@@ -590,6 +599,9 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
         <label class="chk" title="On weekdays from 17:30 the app opens the page; if it still shows the old day it asks again every 30 minutes until 23:00, and saves once when a new day appears."><input type="checkbox" id="ncDaily"> Save once a day after the market closes</label>
         <button id="ncSave">Save choice</button><button class="pri" id="ncFetch">Fetch now</button></div>
       <div class="small mut" id="ncState" style="margin:6px 0"></div>
+      <div class="panel" style="margin:10px 0;background:#f8fafc"><h3 style="margin-top:0">If NCCPL refuses the download (HTTP 403)</h3>
+        <div class="small mut">NCCPL sometimes turns away automated downloads, and this app does not try to get around that. Instead, use your own browser: open the <a href="https://www.nccpl.com.pk/market-information" target="_blank" rel="noopener">Market Information page</a>, wait until the tables are filled in, press <b>Ctrl+S</b>, choose <b>Webpage, Complete</b>, and then pick the saved file here (an XML file from your scheduler can be picked here too). It is read exactly like a download. Do this once a day after the data is published.</div>
+        <div class="form" style="margin-top:6px"><input type="file" id="ncFile" accept=".xml,.html,.htm,text/html,text/xml"><button class="pri" id="ncImport">Import saved page</button></div></div>
       <div class="small" id="ncMsg"></div>
       <div class="small mut" id="ncDay" style="margin-top:6px"></div></div></div>
   </section>
@@ -892,7 +904,7 @@ $('btnSendWA').onclick=()=>S.pid&&act(()=>api('/api/whatsapp/send',{profile_id:S
 async function loadAuto(){
   const [st,se]=await Promise.all([api('/api/settings'),api('/api/status')]);
   S.settings=st.settings;const s=st.settings;
-  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();loadDigest();
+  $('wUrl').value=s.waha_url;$('wSess').value=s.waha_session;$('wKey').value=s.waha_api_key;loadRecipients();loadDigest();loadPush();
   $('sLow').value=s.low_vol;$('sHigh').value=s.high_vol;$('sFee').value=s.fee_bps;$('sMinSh').value=s.broker_min_per_share;$('sTax').value=s.sales_tax_pct;$('sOth').value=s.other_charges_bps;$('sCool').value=s.cooldown_days;$('sLossCool').value=s.loss_cooldown_days??5;$('sUni').value=s.universe;$('revDays').textContent=s.review_days;
   if($('sSigSrc'))$('sSigSrc').value=s.signal_source||'auto';
   if($('sShowInvWarn'))$('sShowInvWarn').checked=!!s.show_investing_warnings;
@@ -913,6 +925,17 @@ async function loadAuto(){
 }
 
 // ---------- day start / day end message ----------
+async function loadPush(){
+  const r=await act(()=>api('/api/push'));if(!r)return;
+  $('pushOn').checked=r.enabled;
+  $('pushState').innerHTML=(r.ready?'<span class="tag isl">ready</span> Project <b>'+esc(r.project)+'</b>. ':'<span class="tag unv">not sending</span> '+esc(r.why)+' ')
+    +(r.last?'Last pass '+esc(String(r.last.at||'').slice(0,16).replace('T',' '))+': '+r.last.sent+' sent'+(r.last.error?', problem: '+esc(r.last.error):'')+'.':'No push sent yet.');
+  $('pushTable').innerHTML=r.devices.length?'<tr><th class="l">Phone</th><th class="l">Gets alerts of</th><th class="l">Last delivered</th><th class="l">Problem</th><th></th></tr>'+r.devices.map(d=>`<tr><td class="l"><b>${esc(d.name)}</b> <span class="mut small">${esc(d.platform)}</span></td><td class="l">${esc(d.profile_names)}</td><td class="l small">${esc(String(d.last_ok||'-').slice(0,16).replace('T',' '))}</td><td class="l small">${esc(d.last_error||'')}</td><td><button class="push-rm" data-id="${d.id}">Remove</button></td></tr>`).join(''):'<tr><td class="mut small">No phone has registered yet. It happens when someone logs in on the mobile app.</td></tr>';
+  document.querySelectorAll('.push-rm').forEach(b=>b.onclick=async()=>{if(await act(()=>api('/api/push/remove',{id:+b.dataset.id}),'Phone removed'))loadPush()});
+  const ps=await act(()=>api('/api/profiles'));if(ps){const o=$('pushProf'),cur=o.value;o.innerHTML='<option value="">All phones</option>'+(ps.profiles||ps).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');o.value=cur}
+}
+$('pushSave').onclick=async()=>{if(await act(()=>api('/api/push/set',{enabled:$('pushOn').checked}),'Saved'))loadPush()};
+$('pushTest').onclick=async()=>{const r=await act(()=>api('/api/push/test',{profile_id:$('pushProf').value||null}));if(r){toast(r.sent+' of '+r.phones+' phone(s) got the test'+(r.problems.length?' ('+r.problems[0]+')':''),r.sent===0);loadPush()}};
 async function loadDigest(){
   const se=(await api('/api/settings')).settings;
   $('dgStartOn').checked=!!se.digest_start_on;$('dgEndOn').checked=!!se.digest_end_on;$('dgStartT').value=se.digest_start_time||'09:30';$('dgEndT').value=se.digest_end_time||'15:30';
@@ -1451,6 +1474,9 @@ async function loadNc(){
   const d=r.daily_state||{};
   $('ncDay').textContent=!r.daily?'Daily saving is off.':d.done?`Today's data is saved (${d.day}).`:d.gave_up?'No new data appeared today, so it stopped trying (a holiday, or NCCPL did not update before 23:00).':d.next_at?`Waiting for NCCPL to publish today's data: try ${d.tries}, next try about ${String(d.next_at).slice(11,16)}.`:'Daily saving is on: it starts at 17:30 on weekdays.';
   $('ncFetch').disabled=!!r.running;
+  const ib=r.inbox||{};if(document.activeElement!==$('ncInboxDir'))$('ncInboxDir').value=ib.custom?ib.dir:'';
+  $('ncInboxState').innerHTML='Folder in use: <code>'+esc(ib.dir||'')+'</code>. '+((ib.waiting||[]).length?'Waiting to be read: '+ib.waiting.map(esc).join(', ')+'. ':'Nothing waiting. ')
+    +((ib.done||[]).length?'Last read: '+ib.done.map(esc).join(', ')+'. ':'')+((ib.failed||[]).length?'<span style="color:var(--red)">Could not read: '+ib.failed.map(esc).join(', ')+' (see the .txt note next to it in the failed folder).</span>':'');
   const s=r.summary||{};let h='';
   if(!s.var_date&&!s.flow_date&&!s.mfs_date&&!s.settle_date){$('ncOut').innerHTML='<div class="panel small mut">No NCCPL data saved yet. Open <b>Download &amp; settings</b> and press <b>Fetch now</b>.</div>';return}
   h+=`<div class="small mut" style="margin-bottom:8px">Saved days so far: VaR ${s.var_days}, investor flows ${s.flow_days}. One day is a snapshot; the value grows as days are added.</div><div class="grid2">`;
@@ -1473,6 +1499,13 @@ async function loadNc(){
 }
 $('ncSave').onclick=async()=>{const r=await act(()=>api('/api/nccpl/set',{engine:$('ncEngine').value,mode:$('ncMode').value,daily:$('ncDaily').checked}),'NCCPL choice saved');if(r)loadNc()};
 $('ncFetch').onclick=async()=>{const r=await act(()=>api('/api/nccpl/fetch',{}),'Fetch started');if(r){$('ncFetch').disabled=true;ncTimer=setTimeout(loadNc,1500)}};
+$('ncInboxSave').onclick=async()=>{if(await act(()=>api('/api/nccpl/set',{inbox_dir:$('ncInboxDir').value.trim()}),'Folder saved'))loadNc()};
+$('ncInboxRun').onclick=async()=>{const r=await act(()=>api('/api/nccpl/inbox/run',{}));if(r){toast(r.read?r.read+' file(s) read':(r.failed?'Could not read '+r.failed+' file(s)':'Nothing to read'),!!r.failed&&!r.read);$('ncMsg').textContent=(r.messages||[]).join(' | ');loadNc()}};
+$('ncImport').onclick=async()=>{const f=$('ncFile').files[0];if(!f){toast('Choose the saved page first',true);return}
+  const fd=new FormData();fd.append('file',f);$('ncImport').disabled=true;$('ncMsg').textContent='Reading the file...';
+  try{const r=await fetch('/api/nccpl/import',{method:'POST',headers:{'X-CSRF':CSRF},body:fd});const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));toast('Imported');$('ncMsg').textContent=j.message;loadNc()}
+  catch(e){toast(e.message,true);$('ncMsg').textContent=e.message}finally{$('ncImport').disabled=false}};
 $('ieSave').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/set',{engine:$('ieEngine').value,mode:$('ieMode').value}),'Investing.com engine saved');if(r)loadIe()};
 $('ieTest').onclick=async()=>{$('ieTest').disabled=true;$('ieMsg').textContent='Testing (this takes a few seconds)...';const r=await act(()=>api('/api/investing-engine/test',{engine:$('ieEngine').value,mode:$('ieMode').value}));$('ieTest').disabled=false;if(r)$('ieMsg').textContent=r.message;loadIe()};
 $('ieUpdate').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/update',{symbols:$('ieSyms').value}),'Update started');if(r)loadIe()};

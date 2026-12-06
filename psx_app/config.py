@@ -43,6 +43,7 @@ MACRO_INDICES = [
 # Known-good example given in the requirements (a seed, not a stock list).
 
 DEFAULT_SETTINGS = {
+    "push_enabled": True,       # send phone push notifications (needs data/firebase-service-account.json and a registered phone)
     "waha_url": "",
     "waha_session": "default",
     "waha_api_key": "",
@@ -65,6 +66,7 @@ DEFAULT_SETTINGS = {
     "cooldown_days": 2,         # no autopilot re-buy after an automated sell
     "nccpl_engine": "scrapling",  # how NCCPL pages are downloaded: "scrapling" (default) or "builtin"
     "nccpl_mode": "http",       # Scrapling mode: "http" (plain request) or "browser" (hidden browser, for pages filled in by JavaScript)
+    "nccpl_inbox_dir": "",      # folder where another program drops the daily NCCPL XML files; blank = data/nccpl_inbox
     "nccpl_daily": False,       # save the NCCPL VaR margins and investor flows once a day after the market closes (switch on once the page reads correctly)
     "nccpl_urls": {},           # optional address overrides: {"var": "https://www.nccpl.com.pk/..."}
     "loss_cooldown_days": 5,    # trading days (weekends and holidays skipped) before an automated sale at a loss can be bought again; 0 = same as cooldown_days
