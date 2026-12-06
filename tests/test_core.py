@@ -2301,7 +2301,7 @@ class TestNccpl(Base):
         self.assertEqual(stockview._nccpl("MEHT")["settled_pct"], 2.57)
         self.assertIsNone(stockview._nccpl("NOPE"))
         self.assertEqual(dayscore.status()["nccpl"], {})                                             # no report yet: nothing to attach
-        db.set_kv("dayscore_report", {"rows": [{"symbol": "ZUMA"}, {"symbol": "NOPE"}], "generated": util.iso()})
+        db.set_kv("dayscore_report", {"rows": [{"symbol": "ZUMA"}, {"symbol": "NOPE"}], "generated": util.iso(), "rules": dayscore.RULES})
         st = dayscore.status()
         self.assertEqual(list(st["nccpl"]), ["ZUMA"])
         self.assertEqual(st["nccpl"]["ZUMA"]["financed_pct"], 28.2)
@@ -3772,13 +3772,19 @@ class TestMacroStrip(Base):
         orig = investing.fetch_index_value
         investing.fetch_index_value = lambda src: (_ for _ in ()).throw(investing.Blocked("HTTP 429"))
         self.addCleanup(setattr, investing, "fetch_index_value", orig)
+        from unittest import mock
+        from psx_app import psx_source
+        psx_source._panels.update(at=0.0, data={}, fail_at=0.0)
+        self.addCleanup(psx_source._panels.update, at=0.0, data={}, fail_at=0.0)
         db.set_kv("macro:KSE-100", {"last": 1000.0, "change_pct": 0.1, "ts": "2026-11-27T15:30:00+05:00"})
-        universe.refresh_macro()
+        with mock.patch.object(psx_source, "_get", side_effect=psx_source.PSXError("HTTP 503")):         # the portal is down too
+            universe.refresh_macro()
         m = {x["label"]: x for x in universe.macro_strip()}
         self.assertEqual(m["KSE-100"]["last"], 1000.0)
-        self.assertIn("429", m["KSE-30"]["error"])
+        self.assertIn("429", m["KSE-30"]["error"])                                     # the first failure (Investing.com) is the one shown
         investing.fetch_index_value = lambda src: {"last": 2000.0, "change_pct": 1.0}
-        universe.refresh_macro()
+        with mock.patch.object(psx_source, "_get", side_effect=psx_source.PSXError("HTTP 503")):
+            universe.refresh_macro()
         m = {x["label"]: x for x in universe.macro_strip()}
         self.assertEqual(m["KSE-100"]["last"], 2000.0)
         self.assertFalse(m["KSE-100"]["stale"])
@@ -7684,7 +7690,7 @@ class TestHorizonEngine(Base):
         self.seed()
         no = (False, [], ["not yet"], None, "Wait")
         with mock.patch.object(horizon, "_short", return_value=no), mock.patch.object(horizon, "_medium", return_value=no), \
-                mock.patch.object(horizon, "_long", return_value=no):
+                mock.patch.object(horizon, "_long", return_value=no), mock.patch.object(horizon, "verdict_of", return_value="BUY"):
             c = horizon.classify("DEM01")
         self.assertEqual((c["horizon"], c["fit"]), ("short", "partial"))
         self.assertIn("early", c["label"].lower())
@@ -8024,9 +8030,9 @@ class TestHorizonRulesAndTableTask(Base):
     # ---- Score Lab: 120 stored days is enough ----
     def test_score_lab_warm_up_gives_80_tuning_and_40_unseen_days_from_120_stored(self):
         from psx_app import dayscore as ds
-        self.assertEqual((ds.MIN_BARS_TOTAL, ds.TUNE_DAYS, ds.TEST_DAYS), (120, 80, 40))
-        self.assertEqual(ds.warm_for(120), 40)                                         # 120 days: 40 warm-up, 80 tested (53 tuning + 27 unseen at one third)
-        self.assertEqual(ds.warm_for(160), 40)                                         # 120 tested days: 80 tune / 40 unseen
+        self.assertEqual((ds.MIN_BARS_TOTAL, ds.EVAL_DAYS, ds.TEST_FRAC), (120, 120, 0.35))
+        self.assertEqual(ds.warm_for(120), 40)                                         # 120 days: 40 warm-up, 80 tested (65% tune / 35% unseen)
+        self.assertEqual(ds.warm_for(160), 40)                                         # 120 tested days: 78 tune / 42 unseen
         self.assertEqual(ds.warm_for(205), 85)
         self.assertEqual(ds.warm_for(400), 200)                                        # a long history keeps the 200-day warm-up
         self.assertTrue(0 < ds.warm_for(120) <= ds.warm_for(205) <= ds.WARM)
@@ -8044,8 +8050,38 @@ class TestHorizonRulesAndTableTask(Base):
         self.assertIn("win_rate", row["train"])
         self.assertIn("profit_factor", row["train"])
         split = row["warm"] + int(round(row["tested_days"] * (1 - ds.TEST_FRAC)))
-        self.assertEqual(split - row["warm"], 80)                                      # 80 tuning days, then 40 unseen
+        self.assertEqual((split - row["warm"], row["tested_days"] - (split - row["warm"])), (78, 42))      # 65% tuning days, then 35% unseen
         self.assertTrue(all(t["test"] == (t["i"] >= split) for t in r["trades"]))
+
+    def test_a_report_saved_under_the_old_320_day_rules_is_cleared_and_rerun(self):
+        from unittest import mock
+        from psx_app import dayscore as ds
+        old = {"generated": "2026-12-06T10:00:00", "params": {"tiers": ["HIGH", "MEDIUM"], "min_score": 65.0, "limit": 50, "symbols": []},
+               "rows": [{"symbol": "CCM", "status": "not enough history", "reason": "205 finished days stored (need 320)", "own": None}], "counts": {}}
+        db.set_kv("dayscore_report", old)                                              # no "rules" stamp: made by the old code
+        self.assertIsNone(ds.get_report())
+        st = ds.status()
+        self.assertIsNone(st["report"])
+        self.assertTrue(st["cleared_old"])
+        with mock.patch.object(ds, "start") as go:
+            self.assertTrue(ds.refresh_stale())
+            go.assert_called_once_with(old["params"])                                  # same tiers and settings as the cleared report
+            self.assertFalse(ds.refresh_stale())                                       # once per rules stamp: a failing run is not retried every minute
+        db.set_kv("dayscore_report", dict(old, rules=ds.RULES))
+        self.assertIsNotNone(ds.get_report())
+        self.assertFalse(ds.status()["cleared_old"])
+
+    def test_run_report_stamps_the_rules_and_tests_ccm_at_205_days(self):
+        from psx_app import dayscore as ds
+        xmlstore.save_history("CCM", self.bars(205), "test", eod_fetched=True)
+        with db.tx() as c:
+            c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier,volume) VALUES('CCM','Cherat',10000,'HIGH',900000)")
+        rep = ds.run_report({"symbols": ["CCM"]})
+        self.assertEqual(rep["rules"], ds.RULES)
+        row = rep["rows"][0]
+        self.assertNotEqual(row["status"], "not enough history")
+        self.assertNotIn("need 320", str(rep))
+        self.assertEqual(ds.get_report()["rules"], ds.RULES)
 
     def test_119_days_are_still_refused_and_120_are_accepted(self):
         from psx_app import dayscore as ds
@@ -8096,6 +8132,68 @@ class TestHorizonRulesAndTableTask(Base):
         with mock.patch.object(ps, "_get", side_effect=OSError("down")):
             with self.assertRaises(ps.PSXError):
                 ps.fetch_index_value("PSXDIV20")
+
+    PORTAL_HOME = (
+        '<div class="tabs__panel marketIndices__details" data-name="KSE100" data-type="1" data-date="2026-12-04 16:50:00" data-close="173000.5">'
+        '<h1 class="marketIndices__price">173,000.50<span class="marketIndices__change change__text--neg"><i class="icon-down-dir"></i> -453.49 (-0.26%)</span></h1>'
+        '<div class="marketIndices__date">As of Dec 4, 2026 4:50 PM</div><div class="stats"><div class="stats_item"><div class="stats_label">High</div><div class="stats_value">173,900.00</div></div></div></div>'
+        '<div class="tabs__panel marketIndices__details" data-name="PSXDIV20" data-type="1" data-date="2026-12-04 16:50:00" data-close="80212.11">'
+        '<h1 class="marketIndices__price">80,212.11<span class="marketIndices__change change__text--pos"><i class="icon-up-dir"></i> 408.91 (0.51%)</span></h1>'
+        '<div class="marketIndices__date">As of Dec 4, 2026 4:50 PM</div><div class="stats"><div class="stats_item"><div class="stats_label">High</div><div class="stats_value">80,348.84</div></div>'
+        '<div class="stats_item"><div class="stats_label">Previous Close</div><div class="stats_value">79,803.20</div></div></div></div>')
+
+    def test_psx_div20_is_read_from_the_portal_home_page_panel(self):
+        from unittest import mock
+        from psx_app import psx_source as ps
+        ps._panels.update(at=0.0, data={}, fail_at=0.0)
+        self.addCleanup(ps._panels.update, at=0.0, data={}, fail_at=0.0)
+        p = ps.parse_index_panels(self.PORTAL_HOME)
+        self.assertEqual(set(p), {"KSE100", "PSXDIV20"})
+        d = p["PSXDIV20"]
+        self.assertEqual((d["last"], d["change"], d["change_pct"], d["prev_close"]), (80212.11, 408.91, 0.51, 79803.2))
+        self.assertEqual(d["asof"], "2026-12-04 16:50:00")
+        self.assertEqual(d["asof_text"], "As of Dec 4, 2026 4:50 PM")
+        self.assertEqual((p["KSE100"]["last"], p["KSE100"]["change_pct"]), (173000.5, -0.26))      # a falling index keeps its minus sign
+        with mock.patch.object(ps, "_get", return_value=self.PORTAL_HOME) as g:
+            v = ps.fetch_index_value("PSXDIV20")
+            self.assertEqual(ps.fetch_index_value("KSE100")["last"], 173000.5)
+            self.assertEqual(g.call_count, 1)                                          # all the cards share one request a minute
+        self.assertEqual((v["last"], v["change_pct"], v["asof"]), (80212.11, 0.51, "As of Dec 4, 2026 4:50 PM"))
+        self.assertEqual(ps.parse_index_panels("<html>no panels</html>"), {})
+
+    def test_the_div20_card_shows_level_change_and_time_like_the_other_indices(self):
+        from unittest import mock
+        from psx_app import psx_source as ps
+        ps._panels.update(at=0.0, data={}, fail_at=0.0)
+        self.addCleanup(ps._panels.update, at=0.0, data={}, fail_at=0.0)
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        orig = investing.fetch_index_value
+        investing.fetch_index_value = lambda src: (_ for _ in ()).throw(RuntimeError("Investing.com blocked"))
+        self.addCleanup(setattr, investing, "fetch_index_value", orig)
+        with mock.patch.object(ps, "_get", return_value=self.PORTAL_HOME):
+            universe.refresh_macro()
+        cards = {x["label"]: x for x in universe.macro_strip()}
+        d = cards["PSX Div 20"]
+        self.assertEqual((d["last"], d["change_pct"], d["source_asof"]), (80212.11, 0.51, "As of Dec 4, 2026 4:50 PM"))
+        k = cards["KSE-100"]                                                           # Investing.com failed, so the portal fills KSE-100 too
+        self.assertEqual((k["last"], k["change_pct"]), (173000.5, -0.26))
+        self.assertIsNone(cards["KMI-30"]["last"])                                     # a panel the page does not have stays empty, with the error kept
+        self.assertTrue(self.html.count("source_asof") >= 1)
+
+    def test_div20_falls_back_to_the_time_series_when_the_home_page_is_unreadable(self):
+        import json as _j
+        from unittest import mock
+        from psx_app import psx_source as ps
+        ps._panels.update(at=0.0, data={}, fail_at=0.0)
+        self.addCleanup(ps._panels.update, at=0.0, data={}, fail_at=0.0)
+
+        def fake(url, *a, **k):
+            if "/int/" in url:
+                return _j.dumps({"data": [[2000, 121.0, 1], [1000, 120.0, 1]]})
+            raise ps.PSXError("HTTP 404")
+        with mock.patch.object(ps, "_get", side_effect=fake):
+            self.assertEqual(ps.fetch_index_value("PSXDIV20")["last"], 121.0)
 
     def test_the_div20_card_falls_back_to_the_psx_portal_when_there_is_no_investing_page(self):
         from unittest import mock
@@ -8158,6 +8256,69 @@ class TestHorizonRulesAndTableTask(Base):
         self.assertGreaterEqual(len(every), len(top))
         for it in top:
             self.assertIn(it["symbol"], every)
+
+    # ---- horizon badges follow the verdict ----
+    def test_a_horizon_is_active_only_with_a_buy_or_strong_buy_verdict(self):
+        base = {"horizon": "long", "label": "Long-Term (3m+ Core)", "fit": "full", "also": [], "reason": "member of the KSE-30"}
+        for v in ("BUY", "STRONG BUY"):
+            a = horizon.align(base, v)
+            self.assertEqual((a["active"], a["label"], a["watch_note"]), (True, "Long-Term (3m+ Core)", None))
+        for v in ("NEUTRAL", "SELL", "STRONG SELL", None):
+            a = horizon.align(base, v)
+            self.assertFalse(a["active"], v)
+            self.assertEqual(a["label"], "Watchlist (Value)")
+            self.assertIn("BUY", a["watch_note"])
+        self.assertEqual(horizon.align(dict(base, horizon="medium"), "NEUTRAL")["label"], "Watchlist (Trend)")
+        self.assertEqual(horizon.align(dict(base, horizon="short"), "NEUTRAL")["label"], "Watchlist (Swing)")
+        self.assertEqual(horizon.align(dict(base, horizon="short", fit="partial", label="Short-Term (early)"), "SELL")["label"], "Watchlist")
+        w = horizon.align(base, "NEUTRAL")
+        self.assertEqual(horizon.align(w, "BUY")["label"], "Long-Term (3m+ Core)")      # a later BUY gives the real label back
+        self.assertEqual(horizon.align(w, "BUY")["horizon"], "long")
+        self.assertEqual(w["horizon"], "long")                                           # the plan and the horizon are kept either way
+
+    def test_a_kse30_value_stock_with_a_neutral_verdict_is_watchlist_value_not_long_term(self):
+        from unittest import mock
+        self.seed()
+        ok = (True, ["member of the KSE-30"], [], None, "Buy now")
+        no = (False, [], ["x"], None, "Wait")
+        for verdict, label, active in (("NEUTRAL", "Watchlist (Value)", False), ("SELL", "Watchlist (Value)", False), ("BUY", None, True), ("STRONG BUY", None, True)):
+            horizon.clear_cache()
+            with mock.patch.object(horizon, "_short", return_value=no), mock.patch.object(horizon, "_medium", return_value=no), \
+                    mock.patch.object(horizon, "_long", return_value=ok), mock.patch.object(horizon, "verdict_of", return_value=verdict):
+                c = horizon.classify("DEM01")
+            self.assertEqual((c["horizon"], c["fit"], c["active"]), ("long", "full", active), verdict)
+            self.assertEqual(c["label"], label or horizon.HORIZONS["long"]["label"], verdict)
+            self.assertEqual(c["cards"]["long"]["status"], "setup" if active else "wait", verdict)
+            self.assertEqual(horizon.slim(c)["active"], active)
+
+    def test_opportunities_and_top_lists_use_the_rows_own_verdict_for_the_badge(self):
+        self.seed()
+        topstocks._cache.clear()
+        horizon.clear_cache()
+        self.addCleanup(topstocks._cache.clear)
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        rows = c.get("/api/opportunities").get_json()["companies"]
+        seen = {True: 0, False: 0}
+        for r in rows:
+            h = r["hz"]
+            if not h:
+                continue
+            want = r["verdict"] in ("BUY", "STRONG BUY")
+            self.assertEqual(h["active"], want, (r["symbol"], r["verdict"]))
+            if not want:
+                self.assertTrue(h["label"].startswith("Watchlist"), (r["symbol"], h["label"]))
+            else:
+                self.assertFalse(h["label"].startswith("Watchlist"), (r["symbol"], h["label"]))
+            seen[want] += 1
+        self.assertTrue(seen[True] and seen[False], seen)                                # the demo data has both kinds
+        for it in topstocks.top("setups")["items"]:
+            self.assertTrue(it["hz"]["active"], it["symbol"])                            # the Top 10 only lists BUY / STRONG BUY set-ups
+
+    def test_the_page_shows_a_gray_watchlist_badge_and_a_watchlist_pill(self):
+        for needle in (".hz.watch{background:#eef0f3;color:#667085", "h.active===false?'watch':h.horizon", "['watch','Watchlist']", "c.hz.active===false",
+                       "Watchlist: wait for BUY", "r.active===false?"):
+            self.assertIn(needle, self.html, needle)
 
     def test_the_page_has_one_table_layout_for_every_risk_group(self):
         for needle in ("const OPP_HEAD", "function oppRow", "Stock &amp; sector", "Price &amp; change", "Liquidity (PKR)", "Smart money (NCCPL)",

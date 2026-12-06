@@ -189,7 +189,7 @@ def macro_strip():
         cached = db.get_kv("macro:" + label, None)
         if cached and cached.get("last"):      # keep showing the last known level (market closed / site briefly unreachable)
             age = age_minutes(cached.get("ts"))
-            item.update(last=cached["last"], change_pct=cached["change_pct"], asof=cached.get("ts"),
+            item.update(last=cached["last"], change_pct=cached["change_pct"], asof=cached.get("ts"), source_asof=cached.get("source_asof"),
                         stale=bool(age is None or age > 15))
         else:
             if db.get_setting("show_investing_warnings"):
@@ -211,12 +211,13 @@ def refresh_macro():
                 v = None
                 first_err = str(e)[:120]
                 db.set_kv("macro_err:" + label, first_err)
-        if not v and code and not config.demo_mode():            # no Investing.com page (PSX Div 20), or it failed: the PSX data portal has the index too
+        pcode = config.PORTAL_INDEX.get(label) or code
+        if not v and pcode and not config.demo_mode():           # no Investing.com page (PSX Div 20), or it failed: the PSX data portal home page has every index
             try:
                 from . import psx_source
-                v = psx_source.fetch_index_value(code)
+                v = psx_source.fetch_index_value(pcode)
                 db.set_kv("macro_err:" + label, None)
             except Exception as e:
                 db.set_kv("macro_err:" + label, first_err or str(e)[:120])      # the first failure is the one worth showing
         if v and v.get("last"):
-            db.set_kv("macro:" + label, {"last": v["last"], "change_pct": v.get("change_pct"), "ts": iso()})
+            db.set_kv("macro:" + label, {"last": v["last"], "change_pct": v.get("change_pct"), "ts": iso(), "source_asof": v.get("asof")})

@@ -358,7 +358,7 @@ def classify(symbol, comp=None, price=None, cfg=None, fetch_fund=False):
     out["label"] = HORIZONS[out["horizon"]]["label"] + ("" if out["fit"] == "full" else " (early)")        # "early" only when no trigger fired
     out["plan"] = plan(out["horizon"], price, tech["atr"], cfg)
     out["tech"] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in tech.items() if k in ("n", "sma20", "sma50", "sma200", "rsi", "atr")}
-    return out
+    return align(out, verdict_of(sym))
 
 
 def cached(symbol):
@@ -372,10 +372,46 @@ def cached(symbol):
     return out
 
 
+BUY_VERDICTS = ("BUY", "STRONG BUY")
+WATCH_LABELS = {"long": "Watchlist (Value)", "medium": "Watchlist (Trend)", "short": "Watchlist (Swing)"}
+
+
+def align(c, verdict):
+    """A copy of a classification (full or slim) tied to the stock's verdict. A horizon badge is only active while the verdict is BUY or STRONG BUY;
+    with NEUTRAL, SELL, STRONG SELL or no verdict the stock is a watchlist name: it keeps its plan and levels (what it would be if bought) but not
+    the green Long-Term / Medium-Term / Short-Term tag, so nobody buys it before the trigger. Safe to call again with a newer verdict."""
+    c = dict(c)
+    base = c.get("base_label") or c.get("label")
+    active = verdict in BUY_VERDICTS
+    c.update(base_label=base, verdict=verdict, active=active)
+    if c.get("horizon") is None:
+        return c
+    if active:
+        c["label"], c["watch_note"] = base, None
+    else:
+        c["label"] = WATCH_LABELS[c["horizon"]] if c.get("fit") == "full" else "Watchlist"
+        c["watch_note"] = "Wait for a BUY or STRONG BUY verdict (now %s) before buying this" % (verdict or "not available yet")
+    if c.get("cards"):
+        cards = {}
+        for h, cd in c["cards"].items():
+            cards[h] = dict(cd, status="wait") if (not active and cd.get("status") == "setup") else dict(cd, status="setup" if cd.get("ok") else "watching")
+        c["cards"] = cards
+    return c
+
+
+def verdict_of(symbol):
+    from . import signals
+    try:
+        return (signals.best(symbol) or {}).get("verdict")
+    except Exception:
+        return None
+
+
 def slim(c):
     """The part of a classification a list row needs."""
     p = c["plan"]
-    return {"horizon": c["horizon"], "label": c["label"], "fit": c["fit"], "also": c["also"], "reason": (c["reasons"] or [""])[0],
+    return {"horizon": c["horizon"], "label": c["label"], "base_label": c.get("base_label") or c["label"], "fit": c["fit"], "also": c["also"],
+            "reason": (c["reasons"] or [""])[0], "verdict": c.get("verdict"), "active": c.get("active"), "watch_note": c.get("watch_note"),
             "entry": p and p["entry"], "target": p and p["target"], "target_pct": p and p["target_pct"], "stop": p and p["stop"], "stop_pct": p and p["stop_pct"],
             "trail_pct": p and p["trail_pct"], "reward_risk": p and p["reward_risk"]}
 

@@ -80,6 +80,11 @@ def tick():
         except Exception:
             log.exception("history backfill")
         try:
+            from . import dayscore
+            dayscore.refresh_stale()
+        except Exception:
+            log.exception("score lab refresh")
+        try:
             from . import horizon
             horizon.warm_fundamentals()
         except Exception:

@@ -4,12 +4,15 @@ PSX endpoints are undocumented and may change; every parser is header-driven/def
 `psx_cli.py selftest` shows what the live site actually returned.
 """
 import json
+import logging
 import re
 import time
 from datetime import datetime
 from bs4 import BeautifulSoup
 from . import config, db, xmlstore, demo, urls
 from .util import iso, now_pkt, age_minutes, safe_symbol
+
+log = logging.getLogger(__name__)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -276,10 +279,74 @@ def _last_tick(payload):
     return best
 
 
+_panels = {"at": 0.0, "data": {}, "fail_at": 0.0, "fail": ""}
+
+
+def parse_index_panels(html):
+    """{panel name: {"last", "change", "change_pct", "prev_close", "asof", "asof_text"}} from the data portal home page. Every index has a panel
+    (<div class="marketIndices__details" data-name="PSXDIV20" data-date="2026-12-04 16:50:00">) with the level in an h1 and the change as "408.91 (0.51%)"
+    (a minus sign when it fell). The panel holds no history, only the latest level."""
+    out = {}
+    soup = BeautifulSoup(html or "", "html.parser")
+    for pnl in soup.select(".marketIndices__details[data-name]"):
+        h1 = pnl.select_one(".marketIndices__price")
+        if not h1:
+            continue
+        chg = h1.select_one(".marketIndices__change")
+        chg_txt = chg.get_text(" ", strip=True) if chg else ""
+        if chg:
+            chg.extract()                                              # what is left of the h1 is the level
+        last = _num(h1.get_text(strip=True))
+        if not last:
+            continue
+        m = re.search(r"\(\s*([+-]?[\d.,]+)\s*%\s*\)", chg_txt)
+        pct = _num(m.group(1)) if m else None
+        amt = _num(re.sub(r"\(.*", "", chg_txt))
+        if pct is not None and amt is not None and "neg" in " ".join(chg.get("class", [])) and pct > 0:
+            pct, amt = -pct, -abs(amt)                                 # a falling index whose text lost its minus sign
+        prev = None
+        for it in pnl.select(".stats_item"):
+            lab = it.get_text(" ", strip=True)
+            if lab.lower().startswith("previous close"):
+                prev = _num(lab[len("previous close"):])
+        asof = (pnl.get("data-date") or "").strip() or None
+        dt = pnl.select_one(".marketIndices__date")
+        out[pnl["data-name"].strip().upper()] = {"last": last, "change": amt, "change_pct": pct, "prev_close": prev, "asof": asof,
+                                                 "asof_text": dt.get_text(" ", strip=True) if dt else None}
+    return out
+
+
+def fetch_index_panels(max_age=60):
+    """The portal home page's index panels, read at most once a minute (all six cards share one request). Raises PSXError when none can be read."""
+    if _panels["data"] and time.time() - _panels["at"] < max_age:
+        return _panels["data"]
+    if time.time() - _panels["fail_at"] < max_age:                    # it just failed: do not make six cards wait for it six times
+        raise PSXError(_panels["fail"])
+    try:
+        data = parse_index_panels(_get(urls.build("psx_home"), retries=1))
+        if not data:
+            raise PSXError("the PSX data portal home page showed no index panels")
+    except Exception as e:
+        _panels.update(fail_at=time.time(), fail=str(e)[:160])
+        raise
+    _panels.update(at=time.time(), data=data)
+    return data
+
+
 def fetch_index_value(code):
-    """{"last", "change_pct"} of a PSX index (for example PSXDIV20) from the data portal: the newest intraday tick, with the change taken against the
-    latest earlier daily close. Falls back to the daily series alone. Raises PSXError when neither can be read."""
+    """{"last", "change_pct", "asof"} of a PSX index (PSXDIV20, KSE100, ...). First the home page panel (level, change and its own time stamp), then,
+    if that cannot be read, the intraday time series of the portal with the change against the latest earlier daily close.
+    Raises PSXError when nothing can be read."""
     code = safe_symbol(code)
+    try:
+        pnl = fetch_index_panels().get(code)
+        if pnl:
+            pct = pnl["change_pct"]
+            if pct is None and pnl.get("prev_close"):
+                pct = round((pnl["last"] / pnl["prev_close"] - 1) * 100, 2)
+            return {"last": round(pnl["last"], 2), "change_pct": pct, "asof": pnl.get("asof_text") or pnl.get("asof")}
+    except Exception as e:
+        log.warning("PSX home page index panel %s: %s", code, e)
     last = None
     try:
         t = _last_tick(_get(urls.build("psx_int", symbol=code), retries=1))
@@ -298,7 +365,7 @@ def fetch_index_value(code):
     else:
         earlier = [b for b in daily if b["d"] < today]
         prev = earlier[-1]["c"] if earlier else None
-    return {"last": round(last, 2), "change_pct": round((last / prev - 1) * 100, 2) if prev else None}
+    return {"last": round(last, 2), "change_pct": round((last / prev - 1) * 100, 2) if prev else None, "asof": None}
 
 
 _name_cache = {}

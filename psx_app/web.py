@@ -150,7 +150,7 @@ def create_app():
                 "rsi": s.get("rsi"), "macd": s.get("macd"), "ma_buy": s.get("ma_buy"), "ma_sell": s.get("ma_sell"),
                 "reliable": s.get("reliable", 0),
                 "investing_url": investing.technical_url(slug) if slug else None,
-                "mapped": bool(slug), "hz": hz_all.get(c["symbol"]),
+                "mapped": bool(slug), "hz": (horizon.align(hz_all[c["symbol"]], s.get("verdict")) if hz_all.get(c["symbol"]) else None),
                 **(extra.get(c["symbol"]) or {}),
             })
         return {"companies": out, "macro": universe.macro_strip(), "status": universe.status(),

@@ -40,6 +40,9 @@ MACRO_INDICES = [
     ("PSX Div 20", "PSXDIV20", None),
 ]
 
+# The data portal home page names its index panels like this (data-name="..."); the card label -> panel name
+PORTAL_INDEX = {"KSE-100": "KSE100", "KSE-30": "KSE30", "KMI-30": "KMI30", "KSE All Share": "ALLSHR", "KMI All Shares": "KMIALLSHR", "PSX Div 20": "PSXDIV20"}
+
 # Known-good example given in the requirements (a seed, not a stock list).
 
 DEFAULT_SETTINGS = {

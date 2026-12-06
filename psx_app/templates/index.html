@@ -210,7 +210,7 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
 .guidewrap{margin:0 0 10px}.guidelink{font-size:12.5px;font-weight:600;color:var(--blue);text-decoration:none;border:1px solid #d6e4ff;background:#f5f9ff;border-radius:99px;padding:2px 11px;display:inline-block}.guidelink:hover{background:#eaf2ff}
 .guidewrap .howto{margin:8px 0 0}.guidewrap .howto[hidden]{display:none}
 .hzgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:10px 0}.hzcol{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fbfcfe;display:flex;flex-direction:column;gap:8px}
-.hz{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}.hz.short{background:#e0eaff;color:#1849a9}.hz.medium{background:#ebe9fe;color:#5925dc}.hz.long{background:#d1fadf;color:#05603a}.hz.part{opacity:.65;border:1px dashed currentColor}
+.hz{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}.hz.short{background:#e0eaff;color:#1849a9}.hz.medium{background:#ebe9fe;color:#5925dc}.hz.long{background:#d1fadf;color:#05603a}.hz.watch{background:#eef0f3;color:#667085;font-weight:600}.hz.part{opacity:.65;border:1px dashed currentColor}
 .hzlv{font-size:11.5px;color:var(--mut);line-height:1.5;white-space:nowrap}.hzlv b{color:var(--ink)}.hzlv .t{color:var(--green)}.hzlv .s{color:var(--red)}
 .hzcards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 14px}@media(max-width:1000px){.hzcards{grid-template-columns:1fr}}
 .hzc{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff;display:flex;flex-direction:column;gap:7px}.hzc.setup{border-color:#abefc6;background:#fbfffc}.hzc h4{margin:0;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -824,7 +824,7 @@ $('btnCustom').onclick=async()=>{const r=await act(()=>api('/api/companies/custo
 
 // ---------- horizons ----------
 const HZL={short:'Short-Term',medium:'Medium-Term',long:'Long-Term'};
-const hzBadge=h=>!h||!h.horizon?'<span class="mut">-</span>':`<span class="hz ${h.horizon}${h.fit==='partial'?' part':''}" title="${esc(h.fit==='partial'?'No complete set-up: shown with the short-term plan':(h.reason||''))}">${h.label||HZL[h.horizon]}</span>`;
+const hzBadge=h=>!h||!h.horizon?'<span class="mut">-</span>':`<span class="hz ${h.active===false?'watch':h.horizon}${h.fit==='partial'?' part':''}" title="${esc(h.active===false?(h.watch_note||'Wait for a BUY verdict'):h.fit==='partial'?'No complete set-up: shown with the short-term plan':(h.reason||''))}">${h.label||HZL[h.horizon]}</span>`;
 const hzTrail=h=>h.trail_pct?`trailing ${fmt(h.trail_pct,0)}%`:`${fmt(h.stop_pct,1)}%`;
 const hzLevels=h=>!h||!h.entry?'':`<span class="hzlv">Entry <b>${fmt(h.entry)}</b><br>Sell <b class="t">${fmt(h.target)}</b> (+${fmt(h.target_pct,0)}%)<br>Stop <b class="s">${fmt(h.stop)}</b> (${h.trail_pct?'trail '+fmt(h.trail_pct,0)+'%':'-'+fmt(h.stop_pct,1)+'%'})</span>`;
 function hzDrawer(c,cols){const h=c.hz;if(!h||!h.entry)return '';
@@ -834,8 +834,8 @@ function hzDrawer(c,cols){const h=c.hz;if(!h||!h.entry)return '';
     <div><h5>Next</h5><div class="small mut">The plan is saved with the position when you buy it, and the autopilot checks it every cycle.</div><div style="margin-top:8px"><button class="sm pri" onclick="openBuy('${c.symbol}')">Buy</button> <button class="sm" onclick="goStock('${c.symbol}')">3 horizon cards</button></div></div>
   </div></td></tr>`}
 window.toggleOpp=s=>{const d=document.getElementById('od-'+s);if(!d)return;d.style.display=d.style.display==='none'?'table-row':'none'};
-function hzPills(list){const n={all:list.length,short:0,medium:0,long:0};list.forEach(c=>{if(c.hz&&c.hz.fit==='full')n[c.hz.horizon]++});
-  return `<div class="stabs" id="hzPills" style="margin:0 0 10px">${[['all','All'],['short','Short-Term'],['medium','Medium-Term'],['long','Long-Term']].map(([k,l])=>`<button data-h="${k}" class="${(S.hzf||'all')===k?'on':''}" title="${k==='all'?'Every stock':'Stocks whose primary horizon is '+l+' with a complete set-up'}">${l} (${n[k]})</button>`).join('')}</div>`}
+function hzPills(list){const n={all:list.length,short:0,medium:0,long:0,watch:0};list.forEach(c=>{if(c.hz&&c.hz.active===false)n.watch++;else if(c.hz&&c.hz.fit==='full')n[c.hz.horizon]++});
+  return `<div class="stabs" id="hzPills" style="margin:0 0 10px">${[['all','All'],['short','Short-Term'],['medium','Medium-Term'],['long','Long-Term'],['watch','Watchlist']].map(([k,l])=>`<button data-h="${k}" class="${(S.hzf||'all')===k?'on':''}" title="${k==='all'?'Every stock':k==='watch'?'Fits a horizon but the verdict is not BUY or STRONG BUY yet: wait for the trigger':'BUY or STRONG BUY stocks whose primary horizon is '+l+' with a complete set-up'}">${l} (${n[k]})</button>`).join('')}</div>`}
 
 // ---------- opportunities ----------
 async function loadOpp(){
@@ -862,7 +862,7 @@ function oppRow(c){
 function renderOpp(){
   const o=S.opp;if(!o)return;
   $('macro').innerHTML=o.macro.map(m=>`<div class="card"><div class="l">${m.label}</div><div class="v">${m.last==null?`<span class="mut" title="${esc(m.error||('Waiting for the first fetch from '+(m.investing_url?'Investing.com':'the PSX data portal')))}">-</span>`:fmt(m.last)}</div>
-    ${m.last!=null&&m.stale?`<div class="small mut">as of ${esc((m.asof||'').slice(5,16).replace('T',' '))}</div>`:''}${m.last==null&&m.error?`<div class="small neg" style="white-space:normal">${esc(m.error)}</div>`:''}
+    ${m.last!=null&&(m.source_asof||m.stale)?`<div class="small mut">${m.source_asof?esc(String(m.source_asof).replace(/^As of\s*/i,'as of ')):'as of '+esc((m.asof||'').slice(5,16).replace('T',' '))}</div>`:''}${m.last==null&&m.error?`<div class="small neg" style="white-space:normal">${esc(m.error)}</div>`:''}
     <div class="s">${m.change_pct==null?'':pl(m.change_pct)+'% &middot; '}${m.psx_url?`<a href="${m.psx_url}" target="_blank" rel="noopener">PSX</a> `:''}${m.investing_url?`<a href="${m.investing_url}" target="_blank" rel="noopener">Investing</a>`:''}</div></div>`).join('');
   const q=$('oppSearch').value.trim().toLowerCase(),un=$('showUnrated').checked;
   const defs=[['SAFE','Safe Saving (low risk)','Dividend-paying blue chips (KSE-30 / PSX Div 20) with low daily volatility - steadier, income-oriented.'],
@@ -870,7 +870,7 @@ function renderOpp(){
     ['HIGH','High risk (huge profit or huge loss)','High-volatility stocks capable of sharp gains - or steep losses. Size positions accordingly.']];
   if(un)defs.push(['UNRATED','Unrated','Not enough price history yet to measure volatility.']);
   let html=hzPills(o.companies);
-  const hf=S.hzf||'all',hzOk=c=>hf==='all'||(c.hz&&c.hz.fit==='full'&&c.hz.horizon===hf);
+  const hf=S.hzf||'all',hzOk=c=>hf==='all'||(hf==='watch'?(c.hz&&c.hz.active===false):(c.hz&&c.hz.active!==false&&c.hz.fit==='full'&&c.hz.horizon===hf));
   if(!o.companies.length)html='<div class="panel">No companies yet. '+(o.status.running?'Discovery is running: '+esc(o.status.message||''):'Click "Refresh market data" (needs access to dps.psx.com.pk).')+'</div>';
   for(const [k,t,n] of defs){
     const list=o.companies.filter(c=>c.tier===k&&hzOk(c)&&(!q||c.symbol.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q)));
@@ -1359,7 +1359,7 @@ async function loadHzCards(sym){const box=$('hzCards');if(!box)return;box.innerH
   if($('hzCards')!==box)return;
   const names={short:['Short-Term Setup','2-10 day swing'],medium:['Medium-Term Trend','2-8 week positional'],long:['Long-Term Fundamentals','3+ month core']};
   const card=h=>{const c=r.cards[h];if(!c)return '';const best=r.horizon===h&&r.fit==='full';
-    const st=c.status==='setup'?'<span class="tag isl">Set-up ready</span>':'<span class="tag con">Watching</span>';
+    const st=c.status==='setup'?'<span class="tag isl">Set-up ready</span>':c.status==='wait'?'<span class="tag con" title="The set-up is there but the verdict is not BUY yet">Watchlist: wait for BUY</span>':'<span class="tag con">Watching</span>';
     return `<div class="hzc ${c.status}">
       <h4><span>${names[h][0]}<span class="mut small" style="font-weight:400;display:block">${names[h][1]}${best?' &middot; <b>primary horizon</b>':''}</span></span>${st}</h4>
       <div class="why">${c.ok?esc((c.why||[]).join('; ')):esc(c.missing&&c.missing.length?'Missing: '+c.missing.join('; '):'Conditions not met yet')}</div>
@@ -1371,7 +1371,7 @@ async function loadHzCards(sym){const box=$('hzCards');if(!box)return;box.innerH
         <span>Reward / risk</span><span>${c.reward_risk==null?'-':fmt(c.reward_risk,1)+' : 1'}</span></div>
       <div class="small mut">${esc(c.text||'')}</div>
       <div><button class="sm ${c.ok?'pri':''}" onclick="openBuy('${r.symbol}','${h}')">Buy with this plan</button></div></div>`};
-  box.innerHTML=`<div class="small mut" style="margin:0 2px 6px">Three ways to hold ${esc(r.symbol)}. ${r.fit==='full'?`Primary horizon: <b>${HZL[r.horizon]}</b>.`:'No horizon has a complete set-up right now.'} ${r.bars<250?`Only ${r.bars} days of history are stored; backfill them under Settings &gt; Data &amp; Alerts.`:''}</div><div class="hzcards">${HZ.map(card).join('')}</div>`}
+  box.innerHTML=(r.active===false?`<div class="panel" style="margin:0 0 10px;background:#f6f7f9"><span class="hz watch">${esc(r.label||'Watchlist')}</span> <span class="small">${esc(r.watch_note||'Wait for a BUY verdict')}. The plans below show what you would hold, not a signal to buy now.</span></div>`:'')+`<div class="small mut" style="margin:0 2px 6px">Three ways to hold ${esc(r.symbol)}. ${r.fit==='full'?`Primary horizon: <b>${HZL[r.horizon]}</b>.`:'No horizon has a complete set-up right now.'} ${r.bars<250?`Only ${r.bars} days of history are stored; backfill them under Settings &gt; Data &amp; Alerts.`:''}</div><div class="hzcards">${HZ.map(card).join('')}</div>`}
 
 function stkRange(label,r,price,extra){if(!r||r.low==null||r.high==null)return `<div class="kv"><span>${label}</span><span class="mut">not available</span></div>`;
   const pos=r.high>r.low&&price!=null?Math.max(0,Math.min(100,(price-r.low)/(r.high-r.low)*100)):null;
@@ -1776,6 +1776,7 @@ async function loadLab(brief){
   if(r.running){const p=r.progress||{};$('labMsg').textContent=(p.message||'Testing the stocks...');labTimer=setTimeout(()=>loadLab(true),2000);return}
   if(brief===true)return loadLab(false);                       // the run just finished: fetch the full report (the short poll has none)
   if(r.report){labRep=r.report;labNc=r.nccpl||{};renderLab(r.report)}
+  else if(r.cleared_old)$('labMsg').textContent='Results saved under the old rules (320 stored days) were cleared. Testing every stock with 120+ stored days now...';
   if(r.error&&(!r.report||r.error.at>r.report.generated)){$('labMsg').textContent='The last run failed: '+r.error.message+' (press Run again)';return}
   const stale=!r.report||(Date.now()-Date.parse(r.report.generated)>12*3600e3)||!r.report.rows.length||!('own' in r.report.rows[0]);
   if(stale&&!labAuto){labAuto=true;labStart(true)}             // nothing yet, or older than half a day: test every high-risk stock now

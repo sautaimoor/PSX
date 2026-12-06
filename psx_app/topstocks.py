@@ -321,7 +321,7 @@ def top(kind="setups", pid=None):
     ranked = _ranked(shariah_only) if scored else None
     items = []
     for i, it in enumerate(ranked[kind] if scored else _plain(kind, shariah_only), 1):
-        items.append(dict(it, rank=i, held=it["symbol"] in held, hz=horizon.slim(horizon.cached(it["symbol"]))))
+        items.append(dict(it, rank=i, held=it["symbol"] in held, hz=horizon.align(horizon.slim(horizon.cached(it["symbol"])), it["verdict"] if "verdict" in it else horizon.verdict_of(it["symbol"]))))
     label, about = KINDS[kind]
     out = {"kind": kind, "label": label, "about": about, "items": items, "shariah_only": shariah_only,
            "kinds": [{"id": k, "label": v[0]} for k, v in KINDS.items()]}

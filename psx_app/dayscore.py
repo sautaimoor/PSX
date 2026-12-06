@@ -10,9 +10,9 @@ The test replays every stored day of a stock's history using only what was known
 trade forward with the agreed rules: buy the next day's open (the close if no open is stored), stop at 1x the stock's average
 daily range (never under 2% or over 4%), target 1.5x the stop, stop moved to the entry price once the gain equals the stop
 distance, exit on a SELL / STRONG SELL verdict, and always out at the close of the third day. PSX charges and an assumed
-slippage are taken off every trade. History is split: the first two thirds (at least 80 days) is the "tuning" part and the last third
-(at least 40 days) is the "test" part that the first part never saw. A stock needs 120 finished days stored; the days before the tested
-stretch (40 at least, 200 when the history is long) only warm the indicators up. A stock "fits" only if it passes the rules on both.
+slippage are taken off every trade. History is split: the first 65% of the tested stretch is the "tuning" part and the last 35% is the "test"
+part that the first part never saw. A stock needs 120 finished days stored; the days before the tested stretch (40 at least, 200 when the
+history is long) only warm the indicators up. A stock "fits" only if it passes the rules on both.
 
 Honest limits (also shown on the page): the verdict used here is the one our own indicators compute from stored prices, because
 Investing.com's past verdicts were never saved; days without a stored high/low are judged on the close; news and announcements
@@ -46,10 +46,10 @@ LOCK_PCT = 7.2                                                 # a close this fa
 # ---- the test ----
 WARM, WINDOW = 200, 260            # with a long history the first 200 bars only feed the 200-day average; each day looks at the 260 bars up to it
 MIN_WARM = 40                      # a short history warms up on this many days (RSI, MACD, ADX and the 20/30-day averages are meaningful from about 35)
-TUNE_DAYS, TEST_DAYS = 80, 40      # the smallest tested stretch: 80 days to tune on, then 40 unseen days (a third of it)
-EVAL_DAYS = TUNE_DAYS + TEST_DAYS
-TEST_FRAC = TEST_DAYS / float(EVAL_DAYS)
+EVAL_DAYS = 120                    # the tested stretch when the history allows it (a stock with 205 stored days: 85 warm-up + 120 tested)
+TEST_FRAC = 0.35                   # the newest 35% of the tested stretch is kept unseen, the first 65% is tuned on
 MIN_BARS_TOTAL = 120               # fewest finished days a stock needs stored (it used to be 320)
+RULES = "min%d-warm%d_%d-test%d-v2" % (MIN_BARS_TOTAL, MIN_WARM, WARM, round(TEST_FRAC * 100))     # stamped on every saved report; a different stamp means old rules
 BASELINE_STEP = 3
 MIN_TRAIN, MIN_TEST = 15, 6
 FIT = {"win_rate": 55.0, "avg_net": 0.5, "profit_factor": 1.3, "top_share": 30.0}
@@ -436,7 +436,7 @@ def run_report(params=None, progress=None):
     bl = [b[0] for b in base]
     bt = [b[0] for b in base if b[1]]
     rep = {"generated": iso(), "seconds": round(time.time() - t0, 1), "params": p, "assumptions": ASSUMPTIONS, "weights": WEIGHTS, "fit_rules": FIT,
-           "split": {"test_fraction": TEST_FRAC, "min_train": MIN_TRAIN, "min_test": MIN_TEST},
+           "rules": RULES, "split": {"test_fraction": TEST_FRAC, "min_train": MIN_TRAIN, "min_test": MIN_TEST},
            "counts": counts, "stocks": len(rows), "persistence": _persistence(rows), "buckets": _bucket_stats(indep),
            "baseline": {"all": _stats(bl), "test": _stats(bt)},
            "rows": sorted(rows, key=lambda r: ({"fits": 0, "no fit": 1, "not enough evidence": 2}.get(r["status"], 3),
@@ -459,7 +459,30 @@ def stock_detail(symbol, min_score=DEFAULT_MIN_SCORE):
 
 
 def get_report():
-    return db.get_kv("dayscore_report", None)
+    """The saved report, unless it was made under older rules (for example the 320-day minimum): those results are wrong now, so they are not shown."""
+    rep = db.get_kv("dayscore_report", None)
+    return rep if rep and rep.get("rules") == RULES else None
+
+
+def stale_report():
+    """A saved report made under older rules, or None."""
+    rep = db.get_kv("dayscore_report", None)
+    return rep if rep and rep.get("rules") != RULES else None
+
+
+def refresh_stale():
+    """Scheduler hook: when the saved report is from older rules, start one new run with the same settings (once per rules stamp, so a failing run
+    is not retried every minute). Returns True when a run was started."""
+    old = stale_report()
+    if not old or db.get_kv("dayscore_rerun", None) == RULES:
+        return False
+    db.set_kv("dayscore_rerun", RULES)
+    try:
+        start(old.get("params") or None)
+    except ValueError:                                           # a run is already going: that run saves a current report
+        return False
+    db.log_event(0, "system", "Score Lab results from older rules were cleared; re-running every stock with %d or more stored days" % MIN_BARS_TOTAL)
+    return True
 
 
 # ---------------- background run ----------------
@@ -475,7 +498,7 @@ def status(include_report=True):
             nc = {k: v for k, v in nccpl.signals_for([r["symbol"] for r in report["rows"]]).items() if v}
         except Exception:
             log.exception("nccpl signals for the Score Lab")          # extra information only: never break the Score Lab
-    return {"running": st["running"], "progress": st, "report": report, "error": err, "nccpl": nc}
+    return {"running": st["running"], "progress": st, "report": report, "error": err, "nccpl": nc, "cleared_old": bool(stale_report())}
 
 
 def start(params=None):
