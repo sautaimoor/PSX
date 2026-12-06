@@ -80,6 +80,11 @@ def tick():
         except Exception:
             log.exception("history backfill")
         try:
+            from . import horizon
+            horizon.warm_fundamentals()
+        except Exception:
+            log.exception("horizon fundamentals")
+        try:
             from . import nccpl
             nccpl.run_inbox()
         except Exception:

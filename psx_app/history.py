@@ -118,7 +118,7 @@ def sync(symbols, progress=None, days=None, force=False):
 
 
 # ---------------------------------------------------------------- full-history backfill from the PSX data portal
-MIN_FULL_BARS = 320            # what Score Lab needs (200 warm-up days plus a tested stretch) and a comfortable base for Asad's tests
+MIN_FULL_BARS = 200            # a full 200-day average (Score Lab and Asad already run from 120 stored days; this is what the backfill tops stocks up to)
 JUMP_UP, JUMP_DOWN = 1.0925, 0.915   # one-day moves beyond this are not possible inside the 7.5% circuit: a bonus or split in unadjusted prices
 _bf_lock = threading.Lock()
 _bf_state = {"running": False, "done": 0, "total": 0, "message": "", "added": 0, "failed": 0, "finished": None, "errors": []}

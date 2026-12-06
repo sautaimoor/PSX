@@ -202,12 +202,21 @@ def refresh_macro():
     from . import investing
     for label, code, src in config.MACRO_INDICES:
         v = {"last": 45000.0, "change_pct": 0.4} if (config.demo_mode() and code) else None
+        first_err = None
         if not v and src and not config.demo_mode():
             try:
                 v = investing.fetch_index_value(src)
                 db.set_kv("macro_err:" + label, None)
             except Exception as e:
                 v = None
-                db.set_kv("macro_err:" + label, str(e)[:120])
+                first_err = str(e)[:120]
+                db.set_kv("macro_err:" + label, first_err)
+        if not v and code and not config.demo_mode():            # no Investing.com page (PSX Div 20), or it failed: the PSX data portal has the index too
+            try:
+                from . import psx_source
+                v = psx_source.fetch_index_value(code)
+                db.set_kv("macro_err:" + label, None)
+            except Exception as e:
+                db.set_kv("macro_err:" + label, first_err or str(e)[:120])      # the first failure is the one worth showing
         if v and v.get("last"):
             db.set_kv("macro:" + label, {"last": v["last"], "change_pct": v.get("change_pct"), "ts": iso()})

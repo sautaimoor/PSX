@@ -10,8 +10,9 @@ The test replays every stored day of a stock's history using only what was known
 trade forward with the agreed rules: buy the next day's open (the close if no open is stored), stop at 1x the stock's average
 daily range (never under 2% or over 4%), target 1.5x the stop, stop moved to the entry price once the gain equals the stop
 distance, exit on a SELL / STRONG SELL verdict, and always out at the close of the third day. PSX charges and an assumed
-slippage are taken off every trade. History is split: the first 65% is the "tuning" part and the last 35% is the "test" part
-that the first part never saw. A stock "fits" only if it passes the rules on both.
+slippage are taken off every trade. History is split: the first two thirds (at least 80 days) is the "tuning" part and the last third
+(at least 40 days) is the "test" part that the first part never saw. A stock needs 120 finished days stored; the days before the tested
+stretch (40 at least, 200 when the history is long) only warm the indicators up. A stock "fits" only if it passes the rules on both.
 
 Honest limits (also shown on the page): the verdict used here is the one our own indicators compute from stored prices, because
 Investing.com's past verdicts were never saved; days without a stored high/low are judged on the close; news and announcements
@@ -43,9 +44,12 @@ SLIPPAGE = {"HIGH": 0.30, "MEDIUM": 0.15, "SAFE": 0.05}       # assumed, whole r
 LOCK_PCT = 7.2                                                 # a close this far below the previous close is a locked lower circuit
 
 # ---- the test ----
-WARM, WINDOW = 200, 260            # the first bars only feed the 200-day average; each day looks at the 260 bars up to it
-TEST_FRAC = 0.35
-MIN_BARS_TOTAL = 320
+WARM, WINDOW = 200, 260            # with a long history the first 200 bars only feed the 200-day average; each day looks at the 260 bars up to it
+MIN_WARM = 40                      # a short history warms up on this many days (RSI, MACD, ADX and the 20/30-day averages are meaningful from about 35)
+TUNE_DAYS, TEST_DAYS = 80, 40      # the smallest tested stretch: 80 days to tune on, then 40 unseen days (a third of it)
+EVAL_DAYS = TUNE_DAYS + TEST_DAYS
+TEST_FRAC = TEST_DAYS / float(EVAL_DAYS)
+MIN_BARS_TOTAL = 120               # fewest finished days a stock needs stored (it used to be 320)
 BASELINE_STEP = 3
 MIN_TRAIN, MIN_TEST = 15, 6
 FIT = {"win_rate": 55.0, "avg_net": 0.5, "profit_factor": 1.3, "top_share": 30.0}
@@ -77,9 +81,15 @@ def _pivots(b):
     return None
 
 
-def feature_at(bars, i):
+def warm_for(n):
+    """How many of a stock's n stored days only warm the indicators up. A long history keeps the full 200 days (for the 200-day average) and still
+    has 120 days to test on; a shorter one warms up on fewer days, never fewer than MIN_WARM, so that the tested stretch stays as long as it can."""
+    return max(MIN_WARM, min(WARM, n - EVAL_DAYS))
+
+
+def feature_at(bars, i, warm=MIN_WARM):
     """Everything the score needs about day i, from bars up to and including i only. None while there is too little history."""
-    if i < WARM or i >= len(bars):
+    if i < warm or i >= len(bars):
         return None
     sig = ind.compute_signal(bars[max(0, i - WINDOW + 1): i + 1])
     if not sig.get("reliable"):
@@ -99,8 +109,8 @@ def feature_at(bars, i):
             "close": c, "pivots": _pivots(bars[i]), "has_hl": "h" in bars[i] and "l" in bars[i]}
 
 
-def features(bars):
-    return [feature_at(bars, i) for i in range(len(bars))]
+def features(bars, warm=MIN_WARM):
+    return [feature_at(bars, i, warm) for i in range(len(bars))]
 
 
 # ---------------- the score ----------------
@@ -297,12 +307,14 @@ def analyse(symbol, tier, min_score=DEFAULT_MIN_SCORE, with_trades=False):
     if len(bars) < MIN_BARS_TOTAL:
         row.update(status="not enough history", reason=f"{len(bars)} finished days stored (need {MIN_BARS_TOTAL})", train=metrics([]), test=metrics([]), today=None)
         return out
-    F = features(bars)
     n = len(bars)
-    split = WARM + int((n - WARM) * (1 - TEST_FRAC))
+    warm = warm_for(n)
+    row["warm"], row["tested_days"] = warm, n - warm
+    F = features(bars, warm)
+    split = warm + int(round((n - warm) * (1 - TEST_FRAC)))
     evals = [evaluate(f, tier) if f else None for f in F]
     trades, free = [], 0
-    for i in range(WARM, n - 1):
+    for i in range(warm, n - 1):
         ev = evals[i]
         if ev and ev["eligible"] and ev["score"] >= BUCKET_MIN:
             t = simulate(bars, F, i, tier, ev["score"])
@@ -312,14 +324,14 @@ def analyse(symbol, tier, min_score=DEFAULT_MIN_SCORE, with_trades=False):
                     t["test"] = i >= split
                     trades.append(t)
                     free = t["exit_i"]
-        if (i - WARM) % BASELINE_STEP == 0:
+        if (i - warm) % BASELINE_STEP == 0:
             b = simulate(bars, F, i, tier)
             if b:
                 out["baseline"].append((b["net_pct"], i >= split))
     train, test = [t for t in trades if not t["test"]], [t for t in trades if t["test"]]
     mt, me = metrics(train), metrics(test)
     st, why = status_for(mt, me)
-    now_f = feature_at(all_bars, len(all_bars) - 1) if len(all_bars) > WARM else None
+    now_f = feature_at(all_bars, len(all_bars) - 1, warm) if len(all_bars) > warm else None
     today = evaluate(now_f, tier) if now_f else None
     if today:
         today.update(verdict=now_f["verdict"], rsi=now_f["rsi"], ma_buy=now_f["ma_buy"], ma_sell=now_f["ma_sell"], date=all_bars[-1]["d"],

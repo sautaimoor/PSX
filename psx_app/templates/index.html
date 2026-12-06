@@ -186,7 +186,7 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
 .pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;background:#eef1f6;color:#475467;white-space:nowrap}
 .pill.up{background:#dcfae6;color:var(--green)}.pill.down{background:#fee4e2;color:var(--red)}.pill.sec{background:#e0eaff;color:#1849a9;font-weight:500}
 table.t2 td{vertical-align:top}table.t2 td.l .sub,table.t2 td .sub{display:block;font-size:11.5px;color:var(--mut);margin-top:2px}
-table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
+table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding:8px 6px}#tiers td.act{white-space:nowrap;text-align:right}#tiers td.act button{margin:2px 0 0 2px}#tiers .why{margin:3px 0;max-width:210px;white-space:normal}#tiers td.l.stack:first-child{min-width:150px}table.t2 tr.clk.open td{background:#f4f8ff}
 .tdr td{background:#f8fafd;text-align:left;padding:12px 14px;white-space:normal}
 .dr{display:grid;grid-template-columns:1.5fr 1.2fr 1fr;gap:18px}@media(max-width:900px){.dr{grid-template-columns:1fr}}
 .dr h5{margin:0 0 6px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em}.dr ul{margin:0;padding-left:17px;font-size:13px}.dr li{margin:0 0 5px}
@@ -319,7 +319,7 @@ table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
   <section class="tab" id="t-stk">
     <div class="panel"><h3>Stock Detail <span class="small mut">price, performance, technical and fundamental on one page</span></h3>
       <datalist id="symlist"></datalist><div class="row"><input type="text" id="stkSym" list="symlist" placeholder="Symbol or company, e.g. DINT" autocomplete="off" style="text-transform:uppercase;width:280px"><button class="pri" id="btnStk">Show</button><button id="btnStkRef" title="Read the PSX page and Investing.com again instead of using the saved copy">Refresh data</button><span class="small mut" id="stkMsg"></span></div></div>
-    <div class="panel"><h3>Top 10 stocks and my stocks <span class="small mut" id="topNote"></span></h3>
+    <div class="panel" id="stkLists"><h3>Top 10 stocks and my stocks <span class="small mut" id="topNote"></span></h3>
       <div class="stabs" id="topKinds" style="margin-bottom:10px"></div>
       <div class="pulse" id="topPulse" style="display:none"></div>
       <div class="wrap" style="margin:0"><table id="topTable" class="t2"></table></div></div>
@@ -498,11 +498,11 @@ table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
         <div class="hc"><h4>Good to know</h4><ul><li>Most problems clear by themselves; the app retries every minute.</li><li>When Investing.com limits requests, buying pauses but selling continues using signals computed from PSX prices.</li><li>A problem disappears from the list as soon as the next fetch works.</li></ul></div></div></div></div>
       <div class="panel"><h3>Current problems</h3><div id="healthAlerts"></div></div>
       <div class="panel" id="bfPanel"><h3>History backfill <span class="small mut">(PSX data portal, dps.psx.com.pk/timeseries/eod/SYMBOL)</span></h3>
-        <div class="small mut">Score Lab and Asad's back-tests need about 320 stored days per stock (200 days only warm up the 200-day average). The daily PSX files add one day at a time, so a new install starts short. One request per stock fetches its whole daily history and merges it with what is stored: official bars are never replaced, a bonus or split cliff in the portal's prices is smoothed away, and nothing is bought or sold by this.</div>
+        <div class="small mut">Score Lab and Asad's back-tests run from 120 stored days per stock (the 200-day average needs 200, and more days make the test more reliable). The daily PSX files add one day at a time, so a new install starts short. One request per stock fetches its whole daily history and merges it with what is stored: official bars are never replaced, a bonus or split cliff in the portal's prices is smoothed away, and nothing is bought or sold by this.</div>
         <div class="small" id="bfStatus" style="margin:8px 0"></div>
         <div class="form">
           <label class="f">Keep up to (daily bars per stock, 250-780)<input type="number" id="bfBars" min="250" max="780" step="10" value="400"></label>
-          <label class="chk"><input type="checkbox" id="bfAuto" checked> Fetch once a day for stocks under 320 days</label>
+          <label class="chk"><input type="checkbox" id="bfAuto" checked> Fetch once a day for stocks under 200 days</label>
           <button class="pri" id="btnBfShort">Backfill stocks that are short</button><button id="btnBfAll" title="Fetch every stock again, also the ones that already have enough days">Backfill every stock</button><button id="btnBfSave">Save these two settings</button>
         </div>
         <div class="wrap" style="margin:8px 0 0"><div class="rbar" id="bfBar" style="height:10px"><span class="low" style="width:0%"></span></div></div>
@@ -758,17 +758,17 @@ const shTag=s=>s==='Islamic'?'<span class="tag isl">Islamic</span>':s==='Convent
 const pl=(x,d=2)=>`<span class="${x>0?'pos':x<0?'neg':''}">${x>0?'+':''}${fmt(x,d)}</span>`;
 
 // ---------- tabs ----------
+const LAST_TAB={};
 function showGroup(g){document.querySelectorAll('#groups button').forEach(b=>b.classList.toggle('on',b.dataset.g===g));
   document.querySelectorAll('#tabs .grp').forEach(x=>x.classList.toggle('on',x.dataset.g===g))}
 function openTab(t){const btn=document.querySelector('#tabs [data-t='+t+']');if(!btn)return;
-  showGroup(btn.closest('.grp').dataset.g);
+  showGroup(btn.closest('.grp').dataset.g);LAST_TAB[btn.closest('.grp').dataset.g]=t;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===btn));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='lab')loadLab();if(t==='mkt')loadNc();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk')loadStockLists()}
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='lab')loadLab();if(t==='mkt')loadNc();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk'&&!S.stk)loadStockLists();
+  try{history.replaceState(null,'','#'+t+(t==='stk'&&S.stk?'/'+S.stk:''))}catch(e){}}
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(t)openTab(t)};
 // the top menu: pressing a group opens the page you last used in it (or its first page)
-const LAST_TAB={};
-document.querySelectorAll('#tabs [data-t]').forEach(b=>b.addEventListener('click',()=>{LAST_TAB[b.closest('.grp').dataset.g]=b.dataset.t}));
 $('groups').onclick=e=>{const g=e.target.dataset.g;if(!g)return;
   const grp=document.querySelector('#tabs .grp[data-g='+g+']');openTab(LAST_TAB[g]||grp.querySelector('[data-t]').dataset.t)};
 
@@ -824,7 +824,7 @@ $('btnCustom').onclick=async()=>{const r=await act(()=>api('/api/companies/custo
 
 // ---------- horizons ----------
 const HZL={short:'Short-Term',medium:'Medium-Term',long:'Long-Term'};
-const hzBadge=h=>!h||!h.horizon?'<span class="mut">-</span>':`<span class="hz ${h.horizon}${h.fit==='partial'?' part':''}" title="${esc(h.fit==='partial'?'No complete set-up: shown with the short-term plan':(h.reason||''))}">${HZL[h.horizon]}${h.fit==='partial'?' (early)':''}</span>`;
+const hzBadge=h=>!h||!h.horizon?'<span class="mut">-</span>':`<span class="hz ${h.horizon}${h.fit==='partial'?' part':''}" title="${esc(h.fit==='partial'?'No complete set-up: shown with the short-term plan':(h.reason||''))}">${h.label||HZL[h.horizon]}</span>`;
 const hzTrail=h=>h.trail_pct?`trailing ${fmt(h.trail_pct,0)}%`:`${fmt(h.stop_pct,1)}%`;
 const hzLevels=h=>!h||!h.entry?'':`<span class="hzlv">Entry <b>${fmt(h.entry)}</b><br>Sell <b class="t">${fmt(h.target)}</b> (+${fmt(h.target_pct,0)}%)<br>Stop <b class="s">${fmt(h.stop)}</b> (${h.trail_pct?'trail '+fmt(h.trail_pct,0)+'%':'-'+fmt(h.stop_pct,1)+'%'})</span>`;
 function hzDrawer(c,cols){const h=c.hz;if(!h||!h.entry)return '';
@@ -842,9 +842,26 @@ async function loadOpp(){
   S.opp=await api('/api/opportunities?islamic='+($('islOnly').checked?1:0)+(S.pid?'&profile_id='+S.pid:''));renderOpp();
   $('symlist').innerHTML=S.opp.companies.map(c=>`<option value="${c.symbol}">${esc(c.name||'')}</option>`).join('');
 }
+// the same eight columns in every risk group
+const OPP_HEAD='<tr><th class="l">Stock &amp; sector</th><th>Price &amp; change</th><th>Liquidity (PKR)</th><th>Smart money (NCCPL)</th><th class="l">Horizon &amp; setup reason</th><th class="l">Entry / sell / stop (PKR)</th><th class="l">Score &amp; verdict</th><th></th></tr>';
+const smartCell=c=>c.smart_money?smartPill(c):'<span class="mut">-</span>';
+function oppRow(c){
+  const nm=c.investing_url?`<a href="${c.investing_url}" target="_blank" rel="noopener" title="Open on Investing.com"><b>${c.symbol}</b></a>`
+    :`<b>${c.symbol}</b> <a href="#" class="small" title="No Investing.com page yet. Click to find or add it." onclick="goMap('${c.symbol}');return false">find page</a>`;
+  const liq=c.turnover_label?`<b>${esc(c.turnover_label)}</b><span class="sub">${c.volume==null?'-':fmt(c.volume,0)} sh${c.rvol==null?'':' &middot; '+fmt(c.rvol,1)+'x avg'}</span>`:'<span class="mut">-</span>';
+  const sc=c.score==null?'':`<span class="sub" ${c.score_parts?`title="${esc(scoreTip(c))}" style="cursor:help"`:''}>Score <b>${fmt(c.score,1)}</b> /100 &#9432;</span>`;
+  return `<tr class="clk" onclick="if(!event.target.closest('a,button'))toggleOpp('${c.symbol}')" title="Click for the horizon plan">
+    <td class="l stack">${nm}${shTag(c.shariah)}<span class="sub">${esc(c.name||'')}${c.sector_label?' &middot; '+esc(c.sector_label):''}</span></td>
+    <td class="stack">${fmt(c.price)}<span class="sub">${c.change_pct==null?'-':pl(c.change_pct)+'%'}</span></td>
+    <td class="stack">${liq}</td>
+    <td class="stack">${smartCell(c)}</td>
+    <td class="l stack">${hzBadge(c.hz)}<div class="why">${esc((c.hz&&c.hz.fit==='full'&&c.hz.reason)||c.reason||'No specific trigger today')}</div>${c.reason&&c.hz&&c.hz.fit==='full'&&c.hz.reason?`<span class="sub">${esc(c.reason)}</span>`:''}</td>
+    <td class="l">${hzLevels(c.hz)}</td>
+    <td class="l stack">${verdict(c.verdict,c.signal_source)}${sc}</td>
+    <td class="stack act"><button class="sm pri" onclick="event.stopPropagation();goStock('${c.symbol}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${c.symbol}')">Buy</button><br><button class="sm" onclick="event.stopPropagation();watchSym('${c.symbol}')">Watch</button> <button class="sm" title="Fetch Investing.com verdict now" onclick="event.stopPropagation();refSig('${c.symbol}',this)">&#8635;</button></td></tr>${hzDrawer(c,8)}`}
 function renderOpp(){
   const o=S.opp;if(!o)return;
-  $('macro').innerHTML=o.macro.map(m=>`<div class="card"><div class="l">${m.label}</div><div class="v">${m.last==null?`<span class="mut" title="${esc(m.error||'Waiting for the first fetch from Investing.com')}">-</span>`:fmt(m.last)}</div>
+  $('macro').innerHTML=o.macro.map(m=>`<div class="card"><div class="l">${m.label}</div><div class="v">${m.last==null?`<span class="mut" title="${esc(m.error||('Waiting for the first fetch from '+(m.investing_url?'Investing.com':'the PSX data portal')))}">-</span>`:fmt(m.last)}</div>
     ${m.last!=null&&m.stale?`<div class="small mut">as of ${esc((m.asof||'').slice(5,16).replace('T',' '))}</div>`:''}${m.last==null&&m.error?`<div class="small neg" style="white-space:normal">${esc(m.error)}</div>`:''}
     <div class="s">${m.change_pct==null?'':pl(m.change_pct)+'% &middot; '}${m.psx_url?`<a href="${m.psx_url}" target="_blank" rel="noopener">PSX</a> `:''}${m.investing_url?`<a href="${m.investing_url}" target="_blank" rel="noopener">Investing</a>`:''}</div></div>`).join('');
   const q=$('oppSearch').value.trim().toLowerCase(),un=$('showUnrated').checked;
@@ -858,14 +875,8 @@ function renderOpp(){
   for(const [k,t,n] of defs){
     const list=o.companies.filter(c=>c.tier===k&&hzOk(c)&&(!q||c.symbol.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q)));
     if(!list.length&&k==='UNRATED')continue;
-    html+=`<h2>${t} <span class="mut small">(${list.length})</span></h2><div class="tiernote">${n}</div><div class="wrap"><table>
-      <tr><th class="l">Company</th><th>Price (PKR)</th><th>Chg %</th><th>Volatility %</th><th>Verdict</th><th>RSI(14)</th><th>MACD</th><th>MA buy/sell</th><th class="l">Horizon</th><th class="l">Entry / sell / stop (PKR)</th><th></th></tr>`+
-      list.map(c=>`<tr class="clk" onclick="if(!event.target.closest('a,button'))toggleOpp('${c.symbol}')" title="Click for the horizon plan"><td class="l">${c.investing_url?`<a href="${c.investing_url}" target="_blank" rel="noopener" title="Open on Investing.com"><b>${c.symbol}</b></a>`:`<b>${c.symbol}</b> <a href="#" class="small" title="No Investing.com page yet. Click to find or add it." onclick="goMap('${c.symbol}');return false">find page</a>`}${shTag(c.shariah)} <a href="#" class="small" onclick="goStock('${c.symbol}');return false">details</a><div class="mut small">${esc(c.name||'')}</div></td>
-      <td>${fmt(c.price)}</td><td>${c.change_pct==null?'-':pl(c.change_pct)}</td><td>${c.volatility==null?'-':fmt(c.volatility)}</td>
-      <td>${verdict(c.verdict,c.signal_source)}</td><td>${c.rsi==null?'-':fmt(c.rsi,1)}</td><td>${c.macd==null?'-':fmt(c.macd)}</td>
-      <td>${c.rsi==null&&!c.ma_buy&&!c.ma_sell?'-':`<span class="pos">${c.ma_buy||0}</span> / <span class="neg">${c.ma_sell||0}</span>`}</td>
-      <td class="l">${hzBadge(c.hz)}</td><td class="l">${hzLevels(c.hz)}</td>
-      <td><button class="sm pri" onclick="openBuy('${c.symbol}')">Buy</button> <button class="sm" onclick="watchSym('${c.symbol}')">Watch</button> <button class="sm" title="Fetch Investing.com verdict now" onclick="refSig('${c.symbol}',this)">&#8635;</button></td></tr>${hzDrawer(c,11)}`).join('')+'</table></div>';
+    html+=`<h2>${t} <span class="mut small">(${list.length})</span></h2><div class="tiernote">${n}</div><div class="wrap"><table class="t2">
+      ${OPP_HEAD}`+list.map(oppRow).join('')+'</table></div>';
   }
   $('tiers').innerHTML=html;
   $('uStatus').textContent=o.status.running?('Working: '+(o.status.message||'')):(o.status.message||'');
@@ -1304,7 +1315,7 @@ async function loadBackfill(){
   if(document.activeElement!==$('bfBars'))$('bfBars').value=st.settings.backfill_bars||400;$('bfAuto').checked=st.settings.backfill_auto!==false;
   const pct=b.total?Math.round(b.done/b.total*100):(b.running?5:0);
   $('bfBar').innerHTML=`<span class="low" style="width:${b.running?pct:(b.short?0:100)}%"></span>`;
-  $('bfStatus').innerHTML=(b.running?`<b>Working: ${esc(b.message)}</b>`:`${b.short?`<b>${b.short}</b> of ${b.total_stocks} stocks have under 320 stored days.`:`All ${b.total_stocks} stocks have 320+ stored days.`} ${esc(b.message||'')}`)+(b.errors&&b.errors.length?`<div class="neg">${b.errors.map(esc).join('<br>')}</div>`:'');
+  $('bfStatus').innerHTML=(b.running?`<b>Working: ${esc(b.message)}</b>`:`${b.short?`<b>${b.short}</b> of ${b.total_stocks} stocks have under 200 stored days.`:`All ${b.total_stocks} stocks have 200+ stored days.`} ${esc(b.message||'')}`)+(b.errors&&b.errors.length?`<div class="neg">${b.errors.map(esc).join('<br>')}</div>`:'');
   $('btnBfShort').disabled=$('btnBfAll').disabled=b.running;
   clearTimeout(S._bfT);if(b.running)S._bfT=setTimeout(loadBackfill,2000)}
 async function bfStart(all){const r=await act(()=>api('/api/history/backfill',{all}),'History backfill started');if(r)loadBackfill()}
@@ -1336,7 +1347,6 @@ $('btnScRun').onclick=async()=>{if(!S.pid)return toast('Create a profile first',
 
 // ---------- stock detail ----------
 const signedPct=x=>x==null?'<span class="mut">-</span>':pl(x)+'%';
-window.goStock=s=>{document.querySelector('[data-t=stk]').click();$('stkSym').value=s;loadStock(false)};
 async function loadStock(refresh){
   let sym=$('stkSym').value.trim().toUpperCase();if(!sym)return toast('Enter a stock symbol first',true);
   const m=(S.opp&&S.opp.companies||[]).find(c=>(c.name||'').toUpperCase()===sym);if(m){sym=m.symbol;$('stkSym').value=sym}
@@ -1362,7 +1372,6 @@ async function loadHzCards(sym){const box=$('hzCards');if(!box)return;box.innerH
       <div class="small mut">${esc(c.text||'')}</div>
       <div><button class="sm ${c.ok?'pri':''}" onclick="openBuy('${r.symbol}','${h}')">Buy with this plan</button></div></div>`};
   box.innerHTML=`<div class="small mut" style="margin:0 2px 6px">Three ways to hold ${esc(r.symbol)}. ${r.fit==='full'?`Primary horizon: <b>${HZL[r.horizon]}</b>.`:'No horizon has a complete set-up right now.'} ${r.bars<250?`Only ${r.bars} days of history are stored; backfill them under Settings &gt; Data &amp; Alerts.`:''}</div><div class="hzcards">${HZ.map(card).join('')}</div>`}
-window.goStock=sym=>{$('stkSym').value=sym;goTab('stk');loadStock()};
 
 function stkRange(label,r,price,extra){if(!r||r.low==null||r.high==null)return `<div class="kv"><span>${label}</span><span class="mut">not available</span></div>`;
   const pos=r.high>r.low&&price!=null?Math.max(0,Math.min(100,(price-r.low)/(r.high-r.low)*100)):null;
@@ -1397,12 +1406,19 @@ function stkDraw(r){
     ${f.description?`<div class="small mut" style="margin-top:10px">${esc(f.description)}</div>`:''}
     <div class="small mut" style="margin-top:6px">${esc(f.note||'')} PSX page read ${esc(String(f.fetched||'').slice(0,16).replace('T',' '))}.</div>`:`<div class="mut">${esc(f.note||'Fundamentals are not available.')}</div>`}</div>`;
   h+='</div><div class="small mut" style="margin:6px 2px">Simulated money only. Not investment advice.</div>';
-  $('stkOut').innerHTML='<div id="hzCards"></div>'+h;loadHzCards(r.symbol)}
+  S.stk=r.symbol;$('stkLists').style.display='none';
+  $('stkOut').innerHTML='<div class="row" style="margin:0 0 8px"><button class="sm" onclick="stkBack()">&larr; Top 10 and my stocks</button><button class="sm pri" onclick="openBuy(\''+r.symbol+'\')">Buy '+r.symbol+'</button><span class="small mut">Single-stock view: three horizons first, then price, performance, technical and fundamentals.</span></div><div id="hzCards"></div>'+h;
+  try{history.replaceState(null,'','#stk/'+r.symbol)}catch(e){}
+  loadHzCards(r.symbol)}
 
 // ---------- Stock Detail: top 10 and my stocks ----------
 S.topKind='setups';
-window.pickStock=s=>{$('stkSym').value=s;loadStock(false).then(()=>{const o=$('stkOut');if(o&&o.firstElementChild)o.scrollIntoView({behavior:'smooth',block:'start'})});
+window.pickStock=s=>{s=String(s||'').toUpperCase();if(!s)return;
+  if(!$('t-stk').classList.contains('on'))openTab('stk');                          // from any other tab: really go to Stock Detail first
+  $('stkSym').value=s;loadStock(false);
   document.querySelectorAll('#topTable tr[data-s]').forEach(r=>r.classList.toggle('sel',r.dataset.s===s))};
+window.goStock=window.pickStock;
+window.stkBack=()=>{S.stk=null;$('stkOut').innerHTML='';$('stkLists').style.display='';$('stkSym').value='';try{history.replaceState(null,'','#stk')}catch(e){}loadStockLists()};
 function stkBtns(s){return `<button class="sm pri" onclick="event.stopPropagation();pickStock('${s}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${s}')">Buy</button>`}
 const scoreTip=c=>{const p=c.score_parts,w=p.weights;return `Score ${fmt(c.score,1)} out of 100\nTechnicals ${fmt(p.technicals,0)}/100 x ${w.technicals}% = ${fmt(p.technicals_pts,1)}\nLiquidity ${fmt(p.liquidity,0)}/100 x ${w.liquidity}% = ${fmt(p.liquidity_pts,1)}\nSector flow ${fmt(p.flow,0)}/100 x ${w.flow}% = ${fmt(p.flow_pts,1)}`+(c.smart_money.available?'':'\n(no NCCPL data yet: sector flow counts as neutral 50)')};
 const smartPill=c=>{const m=c.smart_money;return m.available?`<span class="pill ${m.tone==='up'?'up':m.tone==='down'?'down':''}" title="Institutions' net buying (+) or selling (-) in ${esc(m.sector)} over ${m.days} of ${m.days_wanted} saved days, regular market only">${esc(m.inst_label)}</span><span class="sub">${esc(m.sector)} · ${m.days}/${m.days_wanted} d</span>`:`<span class="pill" title="NCCPL data has not been saved yet. Put the daily XML in the folder under Research > Market Data.">No NCCPL data</span>`};
@@ -1863,6 +1879,8 @@ async function chips(){try{const s=await api('/api/status');
   $('chipInv').textContent=sigChip[0];$('chipInv').className='chip '+sigChip[1];
   if(s.demo)$('chipData').textContent+=' (DEMO)'}catch(e){}loadAlerts()}
 (async()=>{await loadProfiles();await loadOpp();chips();
+  try{const [t,sym]=location.hash.slice(1).split('/');                                   // a reload or a shared address returns to the same page
+    if(t&&t!=='opp'&&document.querySelector('#tabs [data-t="'+t+'"]')){openTab(t);if(t==='stk'&&sym)pickStock(sym)}}catch(e){}
   try{S.settings=(await api('/api/settings')).settings}catch(e){}
   setInterval(()=>{chips();if(!document.hidden){loadOpp();loadScore()}},60000);
   setInterval(()=>{if(S.opp?.status?.running)loadOpp()},5000)})();

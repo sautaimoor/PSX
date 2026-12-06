@@ -259,6 +259,48 @@ def fetch_eod(symbol):
     return bars
 
 
+def _last_tick(payload):
+    """(epoch, value) of the newest row of an intraday answer ({"data": [[epoch, price, volume], ...]}, newest first as a rule; the epoch decides)."""
+    if isinstance(payload, (str, bytes)):
+        payload = json.loads(payload)
+    data = payload.get("data") if isinstance(payload, dict) else payload
+    best = None
+    for row in data or []:
+        try:
+            ts, v = (row[0], row[1]) if isinstance(row, (list, tuple)) else (row.get("timestamp") or row.get("time"), row.get("price") or row.get("close") or row.get("value"))
+            ts, v = float(ts), float(v)
+        except (TypeError, ValueError, AttributeError, IndexError):
+            continue
+        if v > 0 and (best is None or ts > best[0]):
+            best = (ts, v)
+    return best
+
+
+def fetch_index_value(code):
+    """{"last", "change_pct"} of a PSX index (for example PSXDIV20) from the data portal: the newest intraday tick, with the change taken against the
+    latest earlier daily close. Falls back to the daily series alone. Raises PSXError when neither can be read."""
+    code = safe_symbol(code)
+    last = None
+    try:
+        t = _last_tick(_get(urls.build("psx_int", symbol=code), retries=1))
+        last = t[1] if t else None
+    except Exception:
+        last = None
+    try:
+        daily = parse_eod(_get(urls.build("psx_eod", symbol=code), retries=1))
+    except Exception:
+        daily = []
+    if last is None and not daily:
+        raise PSXError(f"{code}: the PSX portal returned no index value")
+    today = datetime.now(config.TZ).date().isoformat()
+    if last is None:
+        last, prev = daily[-1]["c"], (daily[-2]["c"] if len(daily) > 1 else None)
+    else:
+        earlier = [b for b in daily if b["d"] < today]
+        prev = earlier[-1]["c"] if earlier else None
+    return {"last": round(last, 2), "change_pct": round((last / prev - 1) * 100, 2) if prev else None}
+
+
 _name_cache = {}
 
 

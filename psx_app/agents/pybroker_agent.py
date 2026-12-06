@@ -16,8 +16,9 @@ from . import base
 from .. import db, xmlstore
 from ..util import iso, now_pkt, parse_iso, safe_symbol
 
-MIN_BARS = 120
+MIN_BARS = 120                 # stored days needed for a test: 30 warm-up, then about 50 to build the rule on and 40 unseen
 WARMUP = 30
+OOS_DAYS = 40                  # the unseen part is the newest 40 days, or 30% of a longer history
 CACHE_HOURS = 6
 STRATS = [
     {"id": "trend", "label": "Trend: 10/30-day average crossover", "about": "Buys when the 10-day average rises above the 30-day average, sells when it falls back below."},
@@ -163,7 +164,8 @@ class PyBrokerAgent(base.Agent):
         res = st.backtest(warmup=WARMUP, calc_bootstrap=False)
         m = {r["name"]: r["value"] for r in res.metrics_df.to_dict("records")}
         trades = res.trades
-        split = df["date"].iloc[int(len(df) * 0.7)]
+        oos_n = max(OOS_DAYS, int(len(df) * 0.3))
+        split = df["date"].iloc[len(df) - oos_n]
         tl = []
         for _, t in trades.iterrows():
             tl.append({"entry_date": str(t["entry_date"])[:10], "exit_date": str(t["exit_date"])[:10], "entry": _num(t["entry"]), "exit": _num(t["exit"]),
@@ -174,7 +176,7 @@ class PyBrokerAgent(base.Agent):
                "metrics": {k: _num(m.get(k)) for k in ("total_return_pct", "annual_return_pct", "max_drawdown_pct", "win_rate", "profit_factor",
                                                        "trade_count", "sharpe", "avg_return_pct", "total_fees", "avg_trade_bars", "largest_loss_pct")},
                "buy_hold_pct": _num((df["close"].iloc[-1] / first - 1) * 100),
-               "oos": {"trades": len(oos), "win_rate": _num(100.0 * sum(1 for t in oos if (t["return_pct"] or 0) > 0) / len(oos), 0) if oos else None,
+               "oos": {"days": oos_n, "trades": len(oos), "win_rate": _num(100.0 * sum(1 for t in oos if (t["return_pct"] or 0) > 0) / len(oos), 0) if oos else None,
                        "avg_return_pct": _num(sum(t["return_pct"] or 0 for t in oos) / len(oos)) if oos else None},
                "recent_trades": tl[-6:], "period": [str(df["date"].iloc[WARMUP])[:10], str(df["date"].iloc[-1])[:10]], "bars": len(df)}
         out["score"], out["rating"], out["why"] = self._score(out)
@@ -196,7 +198,7 @@ class PyBrokerAgent(base.Agent):
         why = []
         if r["oos"]["trades"] >= 3 and (r["oos"]["avg_return_pct"] or 0) < 0:
             s -= 15
-            why.append("the most recent part of the history lost money")
+            why.append("the most recent (unseen) part of the history lost money")
         s = max(0.0, min(100.0, s))
         if n < 4:
             return round(s, 1), "Too few trades", ["only %d trade(s) in the period, not enough to judge" % n] + why
@@ -237,7 +239,7 @@ class PyBrokerAgent(base.Agent):
                    + ("" if m["win_rate"] is None else f", {m['win_rate']:.0f}% of trades won")]
         reasons += [w[0].upper() + w[1:] for w in best["why"]]
         if best["oos"]["trades"]:
-            reasons.append(f"Most recent 30% of the history: {best['oos']['trades']} trade(s), {best['oos']['win_rate']:.0f}% won, "
+            reasons.append(f"Most recent {best['oos'].get('days', 40)} days (kept unseen): {best['oos']['trades']} trade(s), {best['oos']['win_rate']:.0f}% won, "
                            f"average {best['oos']['avg_return_pct']:+.2f}% per trade")
         if best["buy_hold_pct"] is not None and (m["total_return_pct"] or 0) < best["buy_hold_pct"]:
             reasons.append("The rule did worse than simply holding the stock over this period")

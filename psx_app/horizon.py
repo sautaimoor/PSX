@@ -1,21 +1,22 @@
 """Horizon engine: gives every stock ONE primary holding horizon and the exit plan that goes with it.
 
-  SHORT-TERM  (2-10 days, swing)      an RSI bounce, a MACD cross, or a 20-day-average breakout together with 1-5 days of institutional
-                                      inflow into the stock's sector (NCCPL).   Target +6%, stop -2.5% (or 1.5 x the 20-day average range, kept between 2.5% and 4%).
-  MEDIUM-TERM (2-8 weeks, positional) price above both its 50-day and 200-day averages and the sector's institutions have been buying
-                                      for about 15 days (most days positive).   Target +15%, trailing stop 5% below the highest price since the buy.
-  LONG-TERM   (3+ months, core)       a KSE-30 or PSX Dividend 20 member, or strong PSX fundamentals (P/E under 10 and a dividend yield of 5% or more),
-                                      AND foreign corporates have been net buyers of the sector (15 days).   Target +25%, trailing stop 8%.
+  SHORT-TERM  (2-10 days, swing)      an active technical trigger today: Breakout + High Vol (up on 2x its usual volume), Pullback in Uptrend (down
+                                      today while most moving averages still say buy), a MACD cross, or an RSI bounce (RSI under 40 and turning up).
+                                      Target +6%, stop -2.5% (or 1.5 x the 20-day average range, kept between 2.5% and 4%).
+  MEDIUM-TERM (2-8 weeks, positional) price above its 50-day average, RSI between 50 and 70, and either net institutional buying of the sector over the
+                                      last 1-5 saved NCCPL days or a 20-day price gain of more than 5%.   Target +15%, trailing stop 5% below the highest price.
+  LONG-TERM   (3+ months, core)       a KSE-30 member, or a dividend yield of 6% or more, or a P/E between 0 and 10 (PSX company page), AND the price above
+                                      its 200-day average (its 50-day average while fewer than 200 days are stored).   Target +25%, trailing stop 8%.
 
 A stock can fit more than one; the primary horizon is the rarest one it fits (long, then medium, then short), and `also` lists the rest.
-A stock that fits none gets the short-term plan flagged as a partial fit (`fit` = "partial"): the smallest target and the tightest stop.
-Every figure is read from stored prices, NCCPL flow data and the PSX company page; none of it is a forecast and none of it is investment advice.
+A stock that fits none gets the short-term plan flagged as "early" (`fit` = "partial"): no specific trigger fired, so it has the smallest target and
+the tightest stop. Every figure is read from stored prices, NCCPL flow data and the PSX company page; none of it is a forecast or investment advice.
 """
 import re
 import time
 from datetime import timedelta
-from . import db, indicators as ind, nccpl, xmlstore
-from .util import now_pkt, parse_iso, pkr
+from . import config, db, indicators as ind, nccpl, xmlstore
+from .util import iso, now_pkt, parse_iso, pkr, age_minutes
 
 HORIZONS = {
     "short": {"label": "Short-Term", "span": "2-10 days (swing)", "target": 6.0, "stop": 2.5, "trail": None},
@@ -26,7 +27,10 @@ ORDER = ("long", "medium", "short")            # which fit becomes the primary o
 SHORT_STOP_MIN, SHORT_STOP_MAX = 2.5, 4.0
 MIN_FLOW_DAYS = 5                              # fewest saved NCCPL days that can say anything about a 15-day accumulation
 SUSTAINED_SHARE = 0.6                          # share of the days that must be net buying for the accumulation to count as sustained
-PE_LOW, YIELD_HIGH = 10.0, 5.0
+PE_LOW, YIELD_HIGH = 10.0, 6.0
+MED_RSI = (50.0, 70.0)                        # the medium-term RSI band
+MED_MOM = 5.0                                 # ... or a 20-day price gain over this many percent
+HIGH_VOL = 2.0                                # "Breakout + High Vol": today's volume this many times its 20-day average
 NEAR_TARGET = 0.85                             # "near target": this share of the way from the entry to the target
 CACHE_SECONDS = 300
 _cache = {}
@@ -138,15 +142,67 @@ def fundamentals(symbol, price=None, fetch=False):
         return {"known": False, "pe": None, "dividend_yield": None, "strong": False}
     pe = f.get("pe")
     y = _dividend_yield(f, price or f.get("price"))
-    return {"known": True, "pe": pe, "dividend_yield": y, "strong": bool(pe and 0 < pe < PE_LOW and y is not None and y >= YIELD_HIGH)}
+    low_pe, high_yield = bool(pe and 0 < pe <= PE_LOW), bool(y is not None and y >= YIELD_HIGH)
+    return {"known": True, "pe": pe, "dividend_yield": y, "low_pe": low_pe, "high_yield": high_yield, "strong": low_pe or high_yield}
+
+
+FUND_FRESH_DAYS = 7                            # a stored PSX company page younger than this is good enough for yield and P/E
+FUND_RETRY_HOURS = 6                           # after a failed read the stock is left alone this long
+
+
+def warm_fundamentals(limit=3):
+    """Read the PSX company page of a few stocks that have none stored (KSE-30 first, then KSE-100, then the rest), so the Long-Term test can see
+    their dividend yield and P/E without anyone opening Stock Detail. Called every minute by the scheduler; `limit` stocks at most each time.
+    Returns the number read. Does nothing in demo mode."""
+    if config.demo_mode():
+        return 0
+    from . import stockview
+    n = 0
+    for r in db.rows("SELECT symbol FROM companies WHERE price_p>0 ORDER BY in_kse30 DESC, in_kse100 DESC, symbol"):
+        sym = r["symbol"]
+        have = db.get_kv("stk:" + sym)
+        age = age_minutes(have.get("ts")) if isinstance(have, dict) else None
+        if age is not None and age < FUND_FRESH_DAYS * 1440:
+            continue
+        tried = age_minutes(db.get_kv("fund_try:" + sym, None))
+        if tried is not None and tried < FUND_RETRY_HOURS * 60:
+            continue
+        db.set_kv("fund_try:" + sym, iso())
+        try:
+            stockview.company(sym, force=True)
+            n += 1
+        except Exception:
+            pass
+        if n >= limit:
+            break
+    if n:
+        clear_cache()
+    return n
 
 
 # ---------------------------------------------------------------- the three horizon tests
-def _tech(bars):
+def _tech(bars, comp=None):
     closes = [b["c"] for b in bars]
     n = len(closes)
     out = {"n": n, "price": closes[-1] if closes else None, "sma20": ind.sma(closes, 20), "sma50": ind.sma(closes, 50), "sma200": ind.sma(closes, 200),
-           "rsi": None, "rsi_bounce": False, "macd_cross": False, "ma20_breakout": False, "atr": None}
+           "rsi": None, "rsi_bounce": False, "macd_cross": False, "ma20_breakout": False, "atr": None,
+           "mom20": (closes[-1] / closes[-21] - 1) * 100 if n > 21 and closes[-21] else None,
+           "chg": None, "rvol": None, "uptrend": False, "high_vol_breakout": False, "pullback": False}
+    comp = comp or {}
+    out["chg"] = comp.get("change_pct")
+    vols = [b["v"] for b in bars if not b["provisional"] and b.get("v")][-20:]
+    if comp.get("volume") and len(vols) >= 5:
+        out["rvol"] = round(comp["volume"] / (sum(vols) / len(vols)), 2)
+    try:
+        from . import signals
+        sg = signals.best(comp["symbol"]) if comp.get("symbol") else None
+    except Exception:
+        sg = None
+    if sg:
+        mb, ms = sg.get("ma_buy") or 0, sg.get("ma_sell") or 0
+        out["uptrend"] = bool(mb + ms) and mb / (mb + ms) >= 0.6
+    out["high_vol_breakout"] = bool(out["chg"] is not None and out["chg"] > 0 and (out["rvol"] or 0) >= HIGH_VOL)
+    out["pullback"] = bool(out["chg"] is not None and out["chg"] < 0 and out["uptrend"])
     if n >= 16:
         rs = ind.rsi_series(closes)
         if rs:
@@ -189,74 +245,82 @@ def _money(v):
 
 
 def _short(tech, fl):
+    """An active technical trigger today. (ok, why, missing, trigger price, text)"""
     why, miss = [], []
+    if tech.get("high_vol_breakout"):
+        why.append(f"Breakout + High Vol (up {tech['chg']:+.1f}% today on {tech['rvol']:.1f}x its usual volume)")
     if tech["rsi_bounce"]:
         why.append(f"RSI bounce (RSI {tech['rsi']:g}, under 40 and turning up)")
+    if tech.get("pullback"):
+        why.append(f"Pullback in Uptrend (down {tech['chg']:+.1f}% today while most moving averages still say buy)")
     if tech["macd_cross"]:
         why.append("MACD just crossed above its signal line")
-    if tech["ma20_breakout"]:
-        if fl["known"] and fl["inflow_5d"] is not None and fl["inflow_5d"] > 0:
-            why.append(f"20-day average breakout with institutions buying {fl['sector']} ({_money(fl['inflow_5d'])} over the last 5 days)")
-        else:
-            miss.append("20-day average breakout, but " + ("no institutional inflow into the sector over the last 5 days" if fl["known"] else "no NCCPL flow data to confirm it"))
     ok = bool(why)
-    if not ok and not miss:
-        miss.append("no RSI bounce, MACD cross or 20-day breakout right now")
+    if not ok:
+        miss.append("no specific trigger today: no high-volume breakout, RSI bounce, pullback in an uptrend or MACD cross")
     trig, tp = [], None
     if not ok:
-        trig.append("RSI turns up from below 40, or the MACD crosses above its signal line")
+        trig.append("a rise on 2x its usual volume, RSI turning up from below 40, a dip in an uptrend, or the MACD crossing above its signal line")
         if tech["sma20"] and tech["price"] and tech["price"] < tech["sma20"]:
             tp = round(tech["sma20"], 2)
-            trig.append(f"or a close above the 20-day average (PKR {tp:,.2f}) with institutions buying the sector")
     return ok, why, miss, tp, ("Buy now: " + "; ".join(why)) if ok else "Wait for: " + " ".join(trig)
 
 
 def _medium(tech, fl):
+    """Price above the 50-day average, RSI 50-70, and institutions buying the sector (1-5 days) or a 20-day gain over 5%."""
     why, miss, tp = [], [], None
-    p, s50, s200 = tech["price"], tech["sma50"], tech["sma200"]
-    if s200 is None:
-        miss.append(f"only {tech['n']} stored days; the 200-day average needs 200 (run the history backfill)")
-    elif s50 is None:
-        miss.append("not enough stored days for the 50-day average")
-    elif p > s50 and p > s200:
-        why.append(f"price {p:,.2f} is above its 50-day ({s50:,.2f}) and 200-day ({s200:,.2f}) averages")
+    p, s50, rsi, mom = tech["price"], tech["sma50"], tech["rsi"], tech.get("mom20")
+    if s50 is None:
+        miss.append(f"only {tech['n']} stored days; the 50-day average needs 50 (run the history backfill)")
+    elif p > s50:
+        why.append(f"price {p:,.2f} is above its 50-day average ({s50:,.2f})")
     else:
-        miss.append("price is below its " + ("50-day" if p <= s50 else "200-day") + " average")
-        tp = round(s50 if p <= s50 else s200, 2)
-    if fl["sustained"]:
-        why.append(f"institutions have bought {fl['sector']} on {fl['positive_days']} of the last {fl['days']} days ({_money(fl['inst_15d'])})")
-    elif fl["known"]:
-        miss.append(f"no sustained institutional accumulation in {fl['sector']} ({fl['positive_days']} buying days of {fl['days']})" if fl["days"] >= MIN_FLOW_DAYS
-                    else f"only {fl['days']} days of NCCPL data saved (needs {MIN_FLOW_DAYS}+)")
+        miss.append("price is below its 50-day average")
+        tp = round(s50, 2)
+    if rsi is None:
+        miss.append("RSI not available yet")
+    elif MED_RSI[0] <= rsi <= MED_RSI[1]:
+        why.append(f"RSI {rsi:g} is in the {MED_RSI[0]:g}-{MED_RSI[1]:g} band")
     else:
-        miss.append("no NCCPL flow data for the sector")
+        miss.append(f"RSI {rsi:g} is outside the {MED_RSI[0]:g}-{MED_RSI[1]:g} band")
+    inflow = fl["known"] and fl["inflow_5d"] is not None and fl["inflow_5d"] > 0
+    gain = mom is not None and mom > MED_MOM
+    if inflow:
+        why.append(f"institutions are net buyers of {fl['sector']} ({_money(fl['inflow_5d'])} over the last 5 saved days)")
+    if gain:
+        why.append(f"the price is up {mom:.1f}% over 20 days")
+    if not (inflow or gain):
+        miss.append("no institutional inflow into the sector over 1-5 days and no 20-day gain over %g%%" % MED_MOM
+                    + ("" if fl["known"] else " (no NCCPL data for the sector)"))
     ok = not miss
-    return ok, why, miss, tp, ("Buy now: trend and accumulation agree" if ok else
-                               "Wait for: " + ("a close above PKR %s (50/200-day average) " % f"{tp:,.2f}" if tp else "") + "and sustained institutional buying of the sector")
+    return ok, why, miss, tp, ("Buy now: trend, RSI and money flow agree" if ok else
+                               "Wait for: " + ("a close above PKR %s (the 50-day average), " % f"{tp:,.2f}" if tp else "") + "RSI of 50-70 and institutional buying or a 20-day gain over 5%")
 
 
-def _long(sym_row, fund, fl):
+def _long(sym_row, fund, fl, tech=None):
+    """A quality reason (KSE-30, yield 6%+, P/E 0-10) AND the price above the 200-day average (the 50-day while under 200 days are stored)."""
     why, miss = [], []
-    member = []
+    tech = tech or {}
     if sym_row.get("in_kse30"):
-        member.append("KSE-30")
-    if sym_row.get("in_psxdiv20"):
-        member.append("PSX Dividend 20")
-    quality = bool(member) or fund["strong"]
-    if member:
-        why.append("member of " + " and ".join(member))
-    if fund["strong"]:
-        why.append(f"strong fundamentals: P/E {fund['pe']:g}, dividend yield {fund['dividend_yield']:g}%")
-    if not quality:
-        miss.append("not in the KSE-30 or PSX Dividend 20" + ("" if fund["known"] else " and the PSX company page has not been read yet (open Stock Detail)")
-                    + (f"; P/E {fund['pe']:g}, yield {fund['dividend_yield']:g}% are not strong enough" if fund["known"] and fund["pe"] else ""))
-    if fl["foreign_buying"]:
-        why.append(f"foreign corporates are net buyers of {fl['sector']} ({_money(fl['foreign_15d'])} over {fl['days']} days)")
+        why.append("member of the KSE-30")
+    if fund.get("high_yield") or (fund.get("strong") and (fund.get("dividend_yield") or 0) >= YIELD_HIGH):
+        why.append(f"dividend yield {fund['dividend_yield']:g}%")
+    if fund.get("low_pe") or (fund.get("strong") and fund.get("pe") and 0 < fund["pe"] <= PE_LOW):
+        why.append(f"P/E {fund['pe']:g}")
+    if not why:
+        miss.append("not a KSE-30 member" + (f"; yield {fund['dividend_yield']:g}% and P/E {fund['pe']:g} are not strong enough" if fund.get("known") and fund.get("pe") is not None and fund.get("dividend_yield") is not None
+                                              else "; the PSX company page has not been read yet, so yield and P/E are unknown (open Stock Detail)"))
+    p, s200, s50 = tech.get("price"), tech.get("sma200"), tech.get("sma50")
+    if p is None:
+        miss.append("no price")
+    elif s200 is not None:
+        (why if p > s200 else miss).append(f"price {p:,.2f} is above its 200-day average ({s200:,.2f})" if p > s200 else "price is below its 200-day average")
+    elif s50 is not None:
+        (why if p > s50 else miss).append(f"price {p:,.2f} is above its 50-day average ({s50:,.2f}); fewer than 200 days are stored" if p > s50 else "price is below its 50-day average")
     else:
-        miss.append("foreign corporates are not net buyers of the sector" if fl["known"] and fl["days"] >= MIN_FLOW_DAYS
-                    else "no (or too little) NCCPL foreign-flow data for the sector")
-    ok = quality and bool(fl["foreign_buying"])
-    return ok, why, miss, None, ("Accumulate now (in parts): " + "; ".join(why)) if ok else "Wait for: a core-quality stock with foreign corporates buying its sector"
+        miss.append(f"only {tech.get('n', 0)} stored days; at least 50 are needed for a trend check (run the history backfill)")
+    ok = not miss
+    return ok, why, miss, None, ("Accumulate now (in parts): " + "; ".join(why)) if ok else "Wait for: a quality stock (KSE-30, yield 6%+ or P/E under 10) trading above its long average"
 
 
 def classify(symbol, comp=None, price=None, cfg=None, fetch_fund=False):
@@ -269,13 +333,14 @@ def classify(symbol, comp=None, price=None, cfg=None, fetch_fund=False):
            "bars": len(bars), "sector": None}
     if not price:
         return out
-    tech = _tech(bars) if bars else {"n": 0, "price": price, "sma20": None, "sma50": None, "sma200": None, "rsi": None, "rsi_bounce": False,
-                                      "macd_cross": False, "ma20_breakout": False, "atr": None, "atr_est": False}
+    tech = _tech(bars, comp) if bars else {"n": 0, "price": price, "sma20": None, "sma50": None, "sma200": None, "rsi": None, "rsi_bounce": False,
+                                      "macd_cross": False, "ma20_breakout": False, "atr": None, "atr_est": False, "mom20": None, "chg": None, "rvol": None,
+                                      "uptrend": False, "high_vol_breakout": False, "pullback": False}
     tech["price"] = price
     fl = flow_view(comp.get("sector"))
     fund = fundamentals(sym, price, fetch=fetch_fund)
     out["sector"], out["flow"], out["fundamentals"] = fl["sector"], fl, fund
-    tests = {"short": _short(tech, fl), "medium": _medium(tech, fl), "long": _long(comp, fund, fl)}
+    tests = {"short": _short(tech, fl), "medium": _medium(tech, fl), "long": _long(comp, fund, fl, tech)}
     for h in HORIZONS:
         ok, why, miss, tp, trig = tests[h]
         entry = price if ok or not tp else tp
@@ -289,8 +354,8 @@ def classify(symbol, comp=None, price=None, cfg=None, fetch_fund=False):
         out["reasons"] = tests[fits[0]][1]
     else:
         out["horizon"], out["fit"] = "short", "partial"
-        out["reasons"] = ["No horizon set-up is complete; shown with the short-term plan (smallest target, tightest stop)"]
-    out["label"] = HORIZONS[out["horizon"]]["label"]
+        out["reasons"] = ["Short-Term (early): no specific trigger fired today, so this shows the short-term plan (smallest target, tightest stop)"]
+    out["label"] = HORIZONS[out["horizon"]]["label"] + ("" if out["fit"] == "full" else " (early)")        # "early" only when no trigger fired
     out["plan"] = plan(out["horizon"], price, tech["atr"], cfg)
     out["tech"] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in tech.items() if k in ("n", "sma20", "sma50", "sma200", "rsi", "atr")}
     return out

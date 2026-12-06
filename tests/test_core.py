@@ -7187,7 +7187,8 @@ class TestDayScore(Base):
         for b in altered[351:]:
             b.update(c=1.0, h=500.0, l=0.5, o=400.0, v=1)
         self.assertEqual(self.ds.feature_at(altered, 350), base)
-        self.assertIsNone(self.ds.feature_at(bars, self.ds.WARM - 1))
+        self.assertIsNone(self.ds.feature_at(bars, self.ds.MIN_WARM - 1))
+        self.assertIsNone(self.ds.feature_at(bars, self.ds.WARM - 1, self.ds.WARM))
         self.assertIsNone(self.ds.feature_at(bars, len(bars)))
 
     def test_trades_do_not_overlap_and_the_split_is_respected(self):
@@ -7200,7 +7201,8 @@ class TestDayScore(Base):
         self.assertGreater(len(t), 3)
         for a, b in zip(t, t[1:]):
             self.assertGreaterEqual(b["i"], a["exit_i"])                                         # one position at a time
-        split = self.ds.WARM + int((len(bars) - self.ds.WARM) * (1 - self.ds.TEST_FRAC))
+        warm = self.ds.warm_for(len(bars))
+        split = warm + int(round((len(bars) - warm) * (1 - self.ds.TEST_FRAC)))
         self.assertTrue(all(x["test"] == (x["i"] >= split) for x in t))
         self.assertEqual(r["row"]["train"]["n"], sum(1 for x in t if not x["test"]))
         self.assertEqual(r["row"]["test"]["n"], sum(1 for x in t if x["test"]))
@@ -7613,9 +7615,10 @@ class TestHorizonEngine(Base):
     """One primary horizon per stock, and the exit plan that goes with it."""
 
     TECH = {"n": 260, "price": 100.0, "sma20": 98.0, "sma50": 95.0, "sma200": 90.0, "rsi": 55.0, "rsi_bounce": False, "macd_cross": False,
-            "ma20_breakout": False, "atr": 2.0}
-    FLOW = {"sector": "Cement", "code": "S1", "days": 15, "known": True, "inflow_5d": 5e7, "inst_15d": 4e8, "positive_days": 11, "sustained": True,
-            "foreign_15d": 1e8, "foreign_buying": True}
+            "ma20_breakout": False, "atr": 2.0, "mom20": 2.0, "chg": 0.5, "rvol": 1.0, "uptrend": True, "high_vol_breakout": False, "pullback": False}
+    FLOW = {"sector": "Cement", "code": "S1", "days": 3, "known": True, "inflow_5d": 5e7, "inst_15d": None, "positive_days": 2, "sustained": False,
+            "foreign_15d": None, "foreign_buying": False}
+    NOFLOW = dict(FLOW, known=False, inflow_5d=None)
 
     def test_plans_use_the_default_numbers_and_the_profiles_own(self):
         s = horizon.plan("short", 100.0)
@@ -7632,33 +7635,59 @@ class TestHorizonEngine(Base):
         self.assertEqual(horizon.plan("short", 100.0, atr=2.4)["stop_pct"], 3.6)
         self.assertEqual(horizon.plan("short", 100.0, atr=9.0)["stop_pct"], 4.0)
 
-    def test_short_term_needs_a_bounce_a_cross_or_a_breakout_with_inflow(self):
+    def test_short_term_needs_one_of_the_four_named_triggers(self):
         t = dict(self.TECH)
-        self.assertFalse(horizon._short(t, self.FLOW)[0])
-        self.assertTrue(horizon._short(dict(t, rsi_bounce=True, rsi=35.0), self.FLOW)[0])
-        self.assertTrue(horizon._short(dict(t, macd_cross=True), self.FLOW)[0])
-        self.assertTrue(horizon._short(dict(t, ma20_breakout=True), self.FLOW)[0])
-        ok, why, miss, tp, trig = horizon._short(dict(t, ma20_breakout=True), dict(self.FLOW, inflow_5d=-1e6))
-        self.assertFalse(ok)                                                          # a breakout alone is not enough
-        self.assertIn("no institutional inflow", " ".join(miss))
+        self.assertFalse(horizon._short(t, self.FLOW)[0])                              # a plain day is no trigger
+        self.assertIn("no specific trigger", " ".join(horizon._short(t, self.FLOW)[2]))
+        self.assertIn("Breakout + High Vol", " ".join(horizon._short(dict(t, high_vol_breakout=True, chg=3.0, rvol=2.4), self.FLOW)[1]))
+        self.assertIn("RSI bounce", " ".join(horizon._short(dict(t, rsi_bounce=True, rsi=35.0), self.FLOW)[1]))
+        self.assertIn("Pullback in Uptrend", " ".join(horizon._short(dict(t, pullback=True, chg=-1.5), self.FLOW)[1]))
+        self.assertIn("MACD", " ".join(horizon._short(dict(t, macd_cross=True), self.FLOW)[1]))
+        self.assertFalse(horizon._short(dict(t, ma20_breakout=True), self.FLOW)[0])    # the old 20-day-average breakout is not a trigger any more
 
-    def test_medium_term_needs_both_averages_and_sustained_accumulation(self):
-        self.assertTrue(horizon._medium(self.TECH, self.FLOW)[0])
-        self.assertFalse(horizon._medium(dict(self.TECH, sma50=105.0), self.FLOW)[0])
-        self.assertFalse(horizon._medium(dict(self.TECH, sma200=105.0), self.FLOW)[0])
-        self.assertFalse(horizon._medium(self.TECH, dict(self.FLOW, sustained=False, positive_days=5))[0])
-        ok, why, miss, tp, trig = horizon._medium(dict(self.TECH, n=120, sma200=None), self.FLOW)
+    def test_medium_term_needs_no_saved_nccpl_days(self):
+        self.assertTrue(horizon._medium(self.TECH, self.FLOW)[0])                      # 3 saved NCCPL days are enough: the 5-day inflow is what counts
+        self.assertTrue(horizon._medium(self.TECH, self.NOFLOW)[0] is False)           # no inflow and only +2% in 20 days: not yet
+        ok, why, miss, tp, _ = horizon._medium(dict(self.TECH, mom20=8.0), self.NOFLOW)
+        self.assertTrue(ok)                                                           # a 20-day gain over 5% replaces the flow test
+        self.assertIn("up 8.0% over 20 days", " ".join(why))
+        self.assertFalse(horizon._medium(dict(self.TECH, mom20=8.0, rsi=72.0), self.NOFLOW)[0])      # RSI must be 50-70
+        self.assertFalse(horizon._medium(dict(self.TECH, mom20=8.0, rsi=45.0), self.NOFLOW)[0])
+        self.assertFalse(horizon._medium(dict(self.TECH, sma50=105.0), self.FLOW)[0])  # and the price above the 50-day average
+        self.assertFalse(horizon._medium(self.TECH, dict(self.FLOW, inflow_5d=-1e6))[0])
+        ok, why, miss, tp, trig = horizon._medium(dict(self.TECH, n=30, sma50=None), self.FLOW)
         self.assertFalse(ok)
-        self.assertIn("backfill", " ".join(miss))                                     # it says how to fix a short history
+        self.assertIn("backfill", " ".join(miss))
 
-    def test_long_term_needs_quality_and_foreign_buying(self):
-        strong = {"known": True, "pe": 6.0, "dividend_yield": 8.0, "strong": True}
-        weak = {"known": True, "pe": 20.0, "dividend_yield": 1.0, "strong": False}
-        self.assertTrue(horizon._long({"in_kse30": 1}, weak, self.FLOW)[0])
-        self.assertTrue(horizon._long({"in_psxdiv20": 1}, weak, self.FLOW)[0])
-        self.assertTrue(horizon._long({}, strong, self.FLOW)[0])
-        self.assertFalse(horizon._long({}, weak, self.FLOW)[0])
-        self.assertFalse(horizon._long({"in_kse30": 1}, weak, dict(self.FLOW, foreign_buying=False))[0])
+    def test_long_term_needs_quality_and_the_long_average(self):
+        weak = {"known": True, "pe": 20.0, "dividend_yield": 1.0, "strong": False, "low_pe": False, "high_yield": False}
+        tech = dict(self.TECH)
+        self.assertTrue(horizon._long({"in_kse30": 1}, weak, self.NOFLOW, tech)[0])    # KSE-30 alone is a quality reason, no foreign buying needed
+        self.assertFalse(horizon._long({}, weak, self.NOFLOW, tech)[0])
+        self.assertTrue(horizon._long({}, dict(weak, dividend_yield=6.0, high_yield=True), self.NOFLOW, tech)[0])
+        self.assertTrue(horizon._long({}, dict(weak, pe=10.0, low_pe=True), self.NOFLOW, tech)[0])
+        self.assertFalse(horizon._long({"in_kse30": 1}, weak, self.NOFLOW, dict(tech, sma200=105.0))[0])   # below the 200-day average
+        short = dict(tech, n=120, sma200=None)
+        self.assertTrue(horizon._long({"in_kse30": 1}, weak, self.NOFLOW, short)[0])   # fewer than 200 days: the 50-day average decides
+        self.assertFalse(horizon._long({"in_kse30": 1}, weak, self.NOFLOW, dict(short, sma50=105.0))[0])
+        ok, why, miss, _, _ = horizon._long({"in_kse30": 1}, weak, self.NOFLOW, dict(short, sma50=None, n=30))
+        self.assertFalse(ok)
+        self.assertIn("backfill", " ".join(miss))
+
+    def test_long_term_uses_the_plus_25_and_8_percent_plan_and_medium_the_15_and_5(self):
+        lg, md = horizon.plan("long", 100.0), horizon.plan("medium", 100.0)
+        self.assertEqual((lg["target"], lg["stop"], lg["trail_pct"]), (125.0, 92.0, 8.0))
+        self.assertEqual((md["target"], md["stop"], md["trail_pct"]), (115.0, 95.0, 5.0))
+
+    def test_a_stock_with_no_trigger_is_labelled_early_and_never_full(self):
+        from unittest import mock
+        self.seed()
+        no = (False, [], ["not yet"], None, "Wait")
+        with mock.patch.object(horizon, "_short", return_value=no), mock.patch.object(horizon, "_medium", return_value=no), \
+                mock.patch.object(horizon, "_long", return_value=no):
+            c = horizon.classify("DEM01")
+        self.assertEqual((c["horizon"], c["fit"]), ("short", "partial"))
+        self.assertIn("early", c["label"].lower())
 
     def test_the_primary_horizon_is_the_rarest_fit_and_a_miss_is_partial(self):
         from unittest import mock
@@ -7970,6 +7999,189 @@ class TestUnifiedPipelineScan(Base):
         st = last.get("stages") or {}
         for k in ("scanned", "passed_filters", "shortlist", "validated", "bought"):
             self.assertIn(k, st)
+
+
+class TestHorizonRulesAndTableTask(Base):
+    """Second round: 120-day Score Lab, Asad's window, the PSX index card, fundamentals warming and the unified Opportunities table."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pathlib import Path
+        cls.html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+
+    def bars(self, n, seed=5, drift=0.0006):
+        import random as _r
+        rnd = _r.Random(seed)
+        out, c = [], 100.0
+        for k in range(n):
+            o = c * (1 + rnd.gauss(0, 0.004))
+            c = o * (1 + rnd.gauss(drift, 0.02))
+            h, l = max(o, c) * (1 + abs(rnd.gauss(0, 0.008))), min(o, c) * (1 - abs(rnd.gauss(0, 0.008)))
+            out.append({"d": (_date(2025, 1, 1) + timedelta(days=k)).isoformat(), "o": round(o, 3), "h": round(h, 3), "l": round(l, 3), "c": round(c, 3),
+                        "v": int(400_000 + rnd.random() * 300_000), "provisional": False})
+        return out
+
+    # ---- Score Lab: 120 stored days is enough ----
+    def test_score_lab_warm_up_gives_80_tuning_and_40_unseen_days_from_120_stored(self):
+        from psx_app import dayscore as ds
+        self.assertEqual((ds.MIN_BARS_TOTAL, ds.TUNE_DAYS, ds.TEST_DAYS), (120, 80, 40))
+        self.assertEqual(ds.warm_for(120), 40)                                         # 120 days: 40 warm-up, 80 tested (53 tuning + 27 unseen at one third)
+        self.assertEqual(ds.warm_for(160), 40)                                         # 120 tested days: 80 tune / 40 unseen
+        self.assertEqual(ds.warm_for(205), 85)
+        self.assertEqual(ds.warm_for(400), 200)                                        # a long history keeps the 200-day warm-up
+        self.assertTrue(0 < ds.warm_for(120) <= ds.warm_for(205) <= ds.WARM)
+
+    def test_a_stock_with_205_stored_days_runs_and_fills_the_win_rate_table(self):
+        from psx_app import dayscore as ds
+        xmlstore.save_history("CCM", self.bars(205), "test", eod_fetched=True)
+        with db.tx() as c:
+            c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier) VALUES('CCM','Cherat',10000,'HIGH')")
+        r = ds.analyse("CCM", "HIGH", min_score=40, with_trades=True)
+        row = r["row"]
+        self.assertNotEqual(row["status"], "not enough history")
+        self.assertEqual((row["bars"], row["warm"], row["tested_days"]), (205, 85, 120))
+        self.assertIn("n", row["train"])
+        self.assertIn("win_rate", row["train"])
+        self.assertIn("profit_factor", row["train"])
+        split = row["warm"] + int(round(row["tested_days"] * (1 - ds.TEST_FRAC)))
+        self.assertEqual(split - row["warm"], 80)                                      # 80 tuning days, then 40 unseen
+        self.assertTrue(all(t["test"] == (t["i"] >= split) for t in r["trades"]))
+
+    def test_119_days_are_still_refused_and_120_are_accepted(self):
+        from psx_app import dayscore as ds
+        xmlstore.save_history("S119", self.bars(119), "test", eod_fetched=True)
+        xmlstore.save_history("S120", self.bars(120), "test", eod_fetched=True)
+        self.assertEqual(ds.analyse("S119", "HIGH")["row"]["status"], "not enough history")
+        self.assertIn("need 120", ds.analyse("S119", "HIGH")["row"]["reason"])
+        self.assertNotEqual(ds.analyse("S120", "HIGH")["row"]["status"], "not enough history")
+
+    def test_asads_unseen_window_is_the_newest_40_days_or_30_percent(self):
+        from psx_app.agents import pybroker_agent as pa
+        self.assertEqual(pa.OOS_DAYS, 40)
+        if sys.version_info < (3, 11):
+            self.skipTest("the PyBroker engine needs Python 3.11 or newer")
+        _save_series("A120", _series(60, 60))
+        r = agents.run("pybroker", "A120", force=True)
+        self.assertEqual(r["oos"]["days"], 40)
+        _save_series("A205", _series(100, 105))
+        self.assertEqual(agents.run("pybroker", "A205", force=True)["oos"]["days"], 61)   # 30% of 205 days
+        _save_series("A119", _series(60, 59))
+        with self.assertRaises(agents.AgentError) as cm:
+            agents.run("pybroker", "A119")
+        self.assertIn("at least 120", str(cm.exception))
+
+    def test_backfill_aims_for_200_days(self):
+        from psx_app import history
+        self.assertEqual(history.MIN_FULL_BARS, 200)
+
+    # ---- PSX Div 20 ----
+    def test_psx_index_value_comes_from_the_portal_ticks_and_the_daily_close(self):
+        import json as _j
+        from psx_app import psx_source as ps
+        self.assertEqual(ps._last_tick({"status": 1, "data": [[1000, 10.0, 5], [3000, 12.5, 1], [2000, 11.0, 9]]}), (3000.0, 12.5))
+        self.assertEqual(ps._last_tick(_j.dumps({"data": [[1, 0, 1], [2, 7.5, 1]]})), (2.0, 7.5))
+        self.assertIsNone(ps._last_tick({"data": []}))
+        self.assertIsNone(ps._last_tick({"data": [["x", "y"]]}))
+        from datetime import datetime
+        day = datetime.now(config.TZ).date()
+        eod = _j.dumps({"data": [[int((day - timedelta(days=2)).strftime("%s")), 100.0, 1, 100.0], [int((day - timedelta(days=1)).strftime("%s")), 110.0, 1, 110.0]]})
+        from unittest import mock
+
+        def fake(url, *a, **k):
+            return _j.dumps({"data": [[2000, 121.0, 1], [1000, 120.0, 1]]}) if "/int/" in url else eod
+        with mock.patch.object(ps, "_get", side_effect=fake):
+            v = ps.fetch_index_value("PSXDIV20")
+        self.assertEqual(v["last"], 121.0)
+        self.assertIsNotNone(v["change_pct"])
+        with mock.patch.object(ps, "_get", side_effect=OSError("down")):
+            with self.assertRaises(ps.PSXError):
+                ps.fetch_index_value("PSXDIV20")
+
+    def test_the_div20_card_falls_back_to_the_psx_portal_when_there_is_no_investing_page(self):
+        from unittest import mock
+        from psx_app import psx_source as ps
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        orig = investing.fetch_index_value
+        investing.fetch_index_value = lambda src: {"last": 100000.0, "change_pct": 0.1}
+        self.addCleanup(setattr, investing, "fetch_index_value", orig)
+        with mock.patch.object(ps, "fetch_index_value", return_value={"last": 1234.5, "change_pct": -0.4}) as fx:
+            universe.refresh_macro()
+        fx.assert_any_call("PSXDIV20")
+        m = {x["label"]: x for x in universe.macro_strip()}
+        d20 = [x for x in m.values() if x["label"].lower().replace(" ", "").startswith("psxdiv")][0]
+        self.assertEqual(d20["last"], 1234.5)
+        self.assertEqual(d20["change_pct"], -0.4)
+
+    # ---- fundamentals warming ----
+    def test_warm_fundamentals_reads_company_pages_kse30_first_and_not_again_soon(self):
+        from unittest import mock
+        from psx_app import stockview
+        self.seed()
+        with db.tx() as c:
+            c.execute("UPDATE companies SET in_kse30=0, in_kse100=0")
+            c.execute("UPDATE companies SET in_kse30=1 WHERE symbol IN ('DEM05','DEM06')")
+        os.environ["PSX_DEMO"] = "0"
+        self.addCleanup(os.environ.__setitem__, "PSX_DEMO", "1")
+        calls = []
+        with mock.patch.object(stockview, "company", side_effect=lambda s, force=False: calls.append(s)):
+            self.assertEqual(horizon.warm_fundamentals(limit=2), 2)
+            self.assertEqual(sorted(calls), ["DEM05", "DEM06"])                        # KSE-30 first
+            self.assertEqual(horizon.warm_fundamentals(limit=2), 2)
+            self.assertFalse({"DEM05", "DEM06"} & set(calls[2:]))                      # a stock tried a moment ago is left alone for a while
+        os.environ["PSX_DEMO"] = "1"
+        with mock.patch.object(stockview, "company", side_effect=AssertionError("never in demo")):
+            self.assertEqual(horizon.warm_fundamentals(), 0)
+
+    # ---- the unified Opportunities table ----
+    def test_every_opportunities_row_carries_the_columns_of_the_unified_table(self):
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        rows = c.get("/api/opportunities").get_json()["companies"]
+        self.assertGreater(len(rows), 20)
+        for r in rows:
+            for k in ("turnover_label", "rvol", "score", "smart_money", "reason", "risk_label", "hz", "tier", "shariah", "change_pct", "price", "verdict"):
+                self.assertIn(k, r, (r["symbol"], k))
+        tiers = {r["tier"] for r in rows}
+        self.assertTrue(len(tiers) >= 2)
+        self.assertTrue(all(r["turnover_label"] for r in rows if (r["volume"] or 0) > 0))
+
+    def test_top_stock_lists_keep_their_filters_while_the_table_sees_every_stock(self):
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        every = topstocks.table_rows()
+        top = topstocks.top("setups")["items"]
+        self.assertGreaterEqual(len(every), len(top))
+        for it in top:
+            self.assertIn(it["symbol"], every)
+
+    def test_the_page_has_one_table_layout_for_every_risk_group(self):
+        for needle in ("const OPP_HEAD", "function oppRow", "Stock &amp; sector", "Price &amp; change", "Liquidity (PKR)", "Smart money (NCCPL)",
+                       "Horizon &amp; setup reason", "Entry / sell / stop (PKR)", "Score &amp; verdict", "hzDrawer(c,8)", "list.map(oppRow)"):
+            self.assertIn(needle, self.html, needle)
+        self.assertEqual(self.html.count("function oppRow"), 1)                        # a single row builder, so the groups cannot drift apart
+        self.assertEqual(self.html.count("OPP_HEAD"), 2)                              # defined once, used once
+        self.assertNotIn("<th>Risk tier</th>", self.html)
+
+    def test_stock_detail_is_a_real_single_stock_view_and_the_tab_survives_a_reload(self):
+        for needle in ('id="stkLists"', "window.stkBack", "S.stk=r.symbol", "'#stk/'+r.symbol", "location.hash.slice(1).split('/')", "window.goStock=window.pickStock",
+                       "if(!$('t-stk').classList.contains('on'))openTab('stk')", "if(t==='stk'&&!S.stk)loadStockLists()", "Top 10 and my stocks"):
+            self.assertIn(needle, self.html, needle)
+        self.assertEqual(self.html.count("window.goStock="), 1)                        # one definition, not two that disagree
+
+    def test_the_early_label_only_when_nothing_fired(self):
+        from unittest import mock
+        self.seed()
+        yes = (True, ["Breakout + High Vol (up +3.0% today on 2.4x its usual volume)"], [], None, "Buy now")
+        no = (False, [], ["x"], None, "Wait")
+        with mock.patch.object(horizon, "_short", return_value=yes), mock.patch.object(horizon, "_medium", return_value=no), mock.patch.object(horizon, "_long", return_value=no):
+            c = horizon.classify("DEM01")
+        self.assertEqual((c["horizon"], c["fit"]), ("short", "full"))
+        self.assertNotIn("early", c["label"].lower())
 
 
 if __name__ == "__main__":

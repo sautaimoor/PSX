@@ -59,8 +59,8 @@ DEFAULT_SETTINGS = {
     "high_vol": 2.5,            # daily % stdev at/above this => high risk
     "vol_window": 90,           # trading days used for volatility
     "history_days": 300,        # calendar days of PSX daily files to keep (about 205 trading days, enough for MA200)
-    "backfill_bars": 400,       # most daily bars the PSX history backfill keeps per stock (250-780; 320+ lets Score Lab and Asad run)
-    "backfill_auto": True,      # once a day, fetch the full history of stocks that have fewer than 320 stored days
+    "backfill_bars": 400,       # most daily bars the PSX history backfill keeps per stock (250-780; Score Lab and Asad run from 120)
+    "backfill_auto": True,      # once a day, fetch the full history of stocks that have fewer than 200 stored days
     "signal_ttl_min": 50,       # reuse an Investing.com verdict younger than this
     "buy_signal_max_age_min": 180,
     "signal_source": "auto",    # "auto" (Investing.com if available, else PSX algorithm), "psx" (local only), "investing" (strict)

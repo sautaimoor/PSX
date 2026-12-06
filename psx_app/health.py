@@ -24,7 +24,7 @@ SOURCES = {
                     "Risk ratings and computed signals may be based on a shorter history than usual.",
                     "The app retries at the next daily refresh. No action needed unless it lasts for days."),
     "psx_backfill": ("warn", "The PSX history backfill could not fetch most stocks",
-                     "Score Lab and Asad keep saying there is not enough history until the stocks have about 320 stored days.",
+                     "Score Lab and Asad keep saying there is not enough history until the stocks have 120 stored days (the 200-day average needs 200).",
                      "Check the PC's internet connection and that dps.psx.com.pk opens. Settings > Data & Alerts > History backfill has a Retry button."),
     "investing": ("error", "Investing.com cannot be reached",
                   "Auto-buy is paused (a buy needs a fresh Investing.com STRONG BUY). Sells still work with PSX-computed signals.",

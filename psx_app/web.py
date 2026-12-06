@@ -135,6 +135,7 @@ def create_app():
         maps = {m["symbol"]: m for m in db.rows("SELECT * FROM symbol_map")}
         pid = request.args.get("profile_id", type=int)
         hz_all = horizon.classify_all(scanner.get_cfg(pid) if pid else None)
+        extra = topstocks.table_rows()
         out = []
         for c in rows:
             if islamic and c["shariah"] != "Islamic":
@@ -142,7 +143,7 @@ def create_app():
             s = signals.best(c["symbol"]) or {}
             slug = maps.get(c["symbol"], {}).get("slug")
             out.append({
-                "symbol": c["symbol"], "name": c["name"], "price": pkr(c["price_p"]), "change_pct": c["change_pct"],
+                "symbol": c["symbol"], "name": c["name"], "price": pkr(c["price_p"]), "change_pct": c["change_pct"], "volume": c["volume"],
                 "volatility": round(c["volatility"], 2) if c["volatility"] is not None else None,
                 "tier": c["tier"], "shariah": c["shariah"], "bars": c["bars"],
                 "verdict": s.get("verdict"), "signal_source": s.get("source"), "signal_ts": s.get("ts"),
@@ -150,6 +151,7 @@ def create_app():
                 "reliable": s.get("reliable", 0),
                 "investing_url": investing.technical_url(slug) if slug else None,
                 "mapped": bool(slug), "hz": hz_all.get(c["symbol"]),
+                **(extra.get(c["symbol"]) or {}),
             })
         return {"companies": out, "macro": universe.macro_strip(), "status": universe.status(),
                 "kmiall_loaded": db.get_kv("kmiall_loaded", False)}
@@ -279,7 +281,7 @@ def create_app():
     @app.post("/api/history/backfill")
     @api
     def backfill_start():
-        """Fetch the full daily history from the PSX data portal. Default: stocks with under 320 stored days; {"all": true} does every stock."""
+        """Fetch the full daily history from the PSX data portal. Default: stocks with under 200 stored days; {"all": true} does every stock."""
         b = body()
         syms = [safe_symbol(x) for x in b.get("symbols") or []] or None
         started = history.start_backfill(syms, only_short=not b.get("all"))

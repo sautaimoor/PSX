@@ -256,7 +256,7 @@ def _ranked(shariah_only):
     low, high = db.get_setting("low_vol"), db.get_setting("high_vol")
     rows = db.rows("SELECT * FROM companies WHERE price_p>0")
     kse = {c["symbol"] for c in rows if c["in_kse100"]} or {c["symbol"] for c in rows}
-    members, best, spec = [], [], []
+    members, best, spec, every = [], [], [], {}
     for c in rows:
         st = _stats(c["symbol"])
         if c["symbol"] in kse and st["sma20"]:
@@ -264,18 +264,29 @@ def _ranked(shariah_only):
         if shariah_only and c["shariah"] != "Islamic":
             continue
         sig = signals.best(c["symbol"])
+        every[c["symbol"]] = _build(c, sig or {}, st, flows, maxabs, low, high)          # the Opportunities table shows every stock, signal or not
         if not sig or not sig.get("reliable") or sig.get("verdict") in ("SELL", "STRONG SELL"):
             continue
-        item = _build(c, sig, st, flows, maxabs, low, high)
+        item = every[c["symbol"]]
         if item["turnover"] >= FLOOR:
             best.append(item)
         elif item["volume"] > 0:
             spec.append(item)
     for lst in (best, spec):
         lst.sort(key=lambda x: (-x["score"], x["symbol"]))
-    out = {"setups": best[:LIMIT], "speculative": spec[:LIMIT], "pulse": _pulse(members, flows, best)}
+    out = {"setups": best[:LIMIT], "speculative": spec[:LIMIT], "pulse": _pulse(members, flows, best), "all": every}
     _cache[shariah_only] = (time.time(), out)
     return out
+
+
+TABLE_KEYS = ("turnover", "turnover_label", "rvol", "score", "score_parts", "smart_money", "reason", "risk", "risk_label", "risk_why")
+
+
+def table_rows():
+    """{symbol: what the Opportunities table shows besides the price}: liquidity, smart money (NCCPL), setup reason, score and risk pill. Every stock with a
+    price gets one (a stock without a stored signal just scores on liquidity and sector flow). Kept for 5 minutes with the lists."""
+    items = _ranked(False)["all"]
+    return {sym: dict({k: it[k] for k in TABLE_KEYS}, sector_label=it["sector"]) for sym, it in items.items()}
 
 
 def _plain(kind, shariah_only):
