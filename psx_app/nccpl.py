@@ -781,6 +781,76 @@ def start_fetch(pages=None, daily=False):
     return {"started": True}
 
 
+# ---------------- sector flows for the Top 10 screener ----------------
+FLOW_DAYS = 5
+OTHER_SECTOR = "S1111"
+NCCPL_SECTORS = {"S0005": "Cement", "S0007": "Fertilizer", "S0008": "Food and Personal Care Products", "S0019": "Oil and Gas Exploration Companies",
+                 "S0020": "Oil and Gas Marketing Companies", "S0023": "Power Generation and Distribution", "S0026": "Commercial Banks",
+                 "S0028": "Technology and Communication", "S0029": "Textile Composite", OTHER_SECTOR: "All other Sectors"}
+# PSX's own sector codes (the market summary file) -> the NCCPL sector that holds them. Every PSX sector without its own NCCPL line is "All other Sectors", as at NCCPL.
+PSX_TO_NCCPL = {"0804": "S0005", "0809": "S0007", "0810": "S0008", "0820": "S0019", "0821": "S0020", "0824": "S0023", "0807": "S0026", "0828": "S0028", "0829": "S0029"}
+PSX_SHORT = {"S0005": "Cement", "S0007": "Fertilizer", "S0008": "Food & Personal Care", "S0019": "Oil & Gas Exploration", "S0020": "Oil & Gas Marketing",
+             "S0023": "Power", "S0026": "Banks", "S0028": "Technology", "S0029": "Textile Composite", OTHER_SECTOR: "Other sectors"}
+OTHER_NAMES = {"0801": "Automobile", "0818": "Miscellaneous", "0823": "Pharma", "0826": "Sugar"}
+INSTITUTIONS = ("MUTUAL FUNDS", "FOREIGN CORPORATES", "BANKS / DFI", "INSURANCE COMPANIES")
+RETAIL = ("INDIVIDUALS",)
+_NAME_TO_CODE = {_norm(v.replace(" and ", " & ")): k for k, v in NCCPL_SECTORS.items()}
+_NAME_TO_CODE.update({_norm(v): k for k, v in NCCPL_SECTORS.items()})
+
+
+def sector_for(raw):
+    """(NCCPL sector code, short name for a pill) of a stock, from its PSX sector (a code like '0804' or a name like 'CEMENT')."""
+    text = str(raw or "").strip()
+    if not text:
+        return OTHER_SECTOR, PSX_SHORT[OTHER_SECTOR]
+    if text.isdigit():
+        text = text.zfill(4)
+        code = PSX_TO_NCCPL.get(text, OTHER_SECTOR)
+        return code, PSX_SHORT[code] if code != OTHER_SECTOR else OTHER_NAMES.get(text, PSX_SHORT[OTHER_SECTOR])
+    code = _NAME_TO_CODE.get(_norm(text.replace("&", " and ")))
+    if code:
+        return code, PSX_SHORT[code]
+    return OTHER_SECTOR, text.title()[:28]
+
+
+def sector_flows(days=FLOW_DAYS):
+    """Institutions against retail, per sector, summed over the newest `days` saved trading days.
+
+    Only the regular market (MARKET TYPE = REG) counts: futures (FUT), the odd-lot/deliverable-future markets (NDM, GEM), the debt market (BNB, sector S0036)
+    and the TOTAL / GRAND-TOTAL rows are left out. Institutions = mutual funds + foreign corporates + banks/DFIs + insurance companies; retail = individuals.
+    Net = bought minus sold in PKR (positive: they bought more than they sold).
+    Returns {available, dates, days_used, days_wanted, sectors: {code: {code, sector, inst, retail, parts}}, top_inflow, top_outflow}.
+    """
+    out = {"available": False, "dates": [], "days_used": 0, "days_wanted": days, "sectors": {}, "top_inflow": None, "top_outflow": None}
+    dates = [r["d"] for r in db.rows("SELECT DISTINCT date d FROM nccpl_flows WHERE kind IN ('fipi_sector','lipi_sector') AND market='REG' "
+                                       "ORDER BY date DESC LIMIT ?", (days,))]
+    if not dates:
+        return out
+    clients = INSTITUTIONS + RETAIL
+    dmark, cmark = ",".join("?" * len(dates)), ",".join("?" * len(clients))
+    rows = db.rows(f"SELECT sec_code, MAX(sector) sector, client, SUM(net_val) n FROM nccpl_flows WHERE kind IN ('fipi_sector','lipi_sector') AND market='REG' "
+                   f"AND sec_code<>'' AND sec_code<>'S0036' AND date IN ({dmark}) AND client IN ({cmark}) GROUP BY sec_code, client",
+                   tuple(dates) + clients)
+    secs = {}
+    for r in rows:
+        sec = secs.setdefault(r["sec_code"], {"code": r["sec_code"], "sector": r["sector"] or NCCPL_SECTORS.get(r["sec_code"], r["sec_code"]), "inst": 0.0, "retail": 0.0, "parts": {}})
+        v = float(r["n"] or 0)
+        sec["parts"][r["client"]] = v
+        if r["client"] in INSTITUTIONS:
+            sec["inst"] += v
+        else:
+            sec["retail"] += v
+    for sec in secs.values():
+        sec["inst"], sec["retail"] = round(sec["inst"], 2), round(sec["retail"], 2)
+    out.update(available=bool(secs), dates=sorted(dates), days_used=len(dates), sectors=secs)
+    named = [x for x in secs.values() if x["code"] != OTHER_SECTOR] or list(secs.values())
+    if named:
+        best, worst = max(named, key=lambda x: x["inst"]), min(named, key=lambda x: x["inst"])
+        out["top_inflow"] = best if best["inst"] > 0 else None
+        out["top_outflow"] = worst if worst["inst"] < 0 else None
+    return out
+
+
 # ---------------- reading it back ----------------
 def latest(table):
     return db.row(f"SELECT MAX(date) d, COUNT(DISTINCT date) days FROM {table}")

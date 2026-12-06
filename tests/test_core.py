@@ -4514,7 +4514,7 @@ class TestTopStocks(Base):
         self.assertEqual(c.get("/api/stocks/top").status_code, 401)
         c.post("/login", data={"password": "secret123"})
         d = c.get(f"/api/stocks/top?kind=gainers&profile_id={self.pid}").get_json()
-        self.assertEqual((d["kind"], [k["id"] for k in d["kinds"]]), ("gainers", ["setups", "traded", "gainers", "losers"]))
+        self.assertEqual((d["kind"], [k["id"] for k in d["kinds"]]), ("gainers", ["setups", "speculative", "traded", "gainers", "losers"]))
         self.assertEqual(c.get("/api/stocks/top?kind=bogus").status_code, 400)
         self.assertEqual(c.get("/api/stocks/top?profile_id=999").status_code, 400)
 
@@ -4530,6 +4530,287 @@ class TestTopStocks(Base):
         html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
         for needle in ("Top 10 stocks", "My stocks", 'id="topTable"', 'id="myTable"', 'id="topKinds"', "window.pickStock="):
             self.assertTrue(needle in html, "missing from the page: " + needle)
+
+
+SEC_HEAD = ["CLIENT TYPE", "SEC CODE", "SECTOR NAME", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
+
+
+def sec_row(client, code, name, market, net):
+    return [client, code, name, market, "1", "1", "1", "1", "1", f"{net:,}" if net >= 0 else f"({-net:,})", "1"]
+
+
+class TestScreener(Base):
+    """Top 10 screener: liquidity floor, risk tiers, blended score, NCCPL sector flow, the pulse strip."""
+
+    def setUp(self):
+        super().setUp()
+        from psx_app import nccpl
+        self.nc = nccpl
+        self.seed()
+        topstocks._cache.clear()
+        self.addCleanup(topstocks._cache.clear)
+        self.pid = trading.create_profile("Scr", 1_000_000)
+
+    def setv(self, sym, volume=None, price=None, **cols):
+        with db.tx() as c:
+            if volume is not None:
+                c.execute("UPDATE companies SET volume=? WHERE symbol=?", (volume, sym))
+            if price is not None:
+                c.execute("UPDATE companies SET price_p=? WHERE symbol=?", (util.to_p(price), sym))
+            for k, v in cols.items():
+                c.execute(f"UPDATE companies SET {k}=? WHERE symbol=?", (v, sym))
+        topstocks._cache.clear()
+
+    def flow_xml(self, day, mult, extra=True):
+        """One day of FIPI / LIPI sector tables for Cement with every kind of row the rules must ignore."""
+        f = [sec_row("FOREIGN CORPORATES", "S0005", "Cement", "REG", 10_000_000 * mult), sec_row("FOREIGN CORPORATES", "S0005", "Cement", "NDM", 999_000_000),
+             sec_row("FOREIGN CORPORATES", "S0036", "Debt Market", "BNB", 555_000_000), ["", "---", "---", "TOTAL"] + sec_row("", "", "", "", 1)[4:],
+             ["", "---", "---", "GRAND-TOTAL"] + sec_row("", "", "", "", 1)[4:]]
+        l = [sec_row("MUTUAL FUNDS", "S0005", "Cement", "REG", 2_000_000 * mult), sec_row("BANKS / DFI", "S0005", "Cement", "REG", -1_000_000),
+             sec_row("INSURANCE COMPANIES", "S0005", "Cement", "REG", 500_000), sec_row("INDIVIDUALS", "S0005", "Cement", "REG", -5_000_000),
+             sec_row("BROKER PROPRIETARY TRADING", "S0005", "Cement", "REG", 777_000_000), sec_row("INDIVIDUALS", "S0005", "Cement", "FUT", 888_000_000),
+             sec_row("MUTUAL FUNDS", "S0036", "Debt Market", "BNB", 444_000_000), ["", "---", "---", "GRAND-TOTAL"] + sec_row("", "", "", "", 1)[4:]]
+        return nc_xml([("FIPI Sector Wise", {"fipiSectorFromDateFilter": day, "fipiSectorToDateFilter": day}, SEC_HEAD, f),
+                       ("LIPI Sector Wise", {"lipiSectorFromDateFilter": day, "lipiSectorToDateFilter": day}, SEC_HEAD, l)])
+
+    def real_flows(self):
+        with open(NC_XML_FILE, encoding="utf-8") as fh:
+            self.nc.import_xml(fh.read(), "real.xml")
+        topstocks._cache.clear()
+
+    # ---- risk tiers ----
+    def test_risk_tiers_follow_turnover_and_20_day_volatility(self):
+        t = risk.screen_tier
+        self.assertEqual(t(4_900_000, 1.0, 1.5, 2.5)[:2], ("high", "High Risk"))
+        self.assertEqual(t(9_999_999, 0.5, 1.5, 2.5)[0], "high")                  # under PKR 10M is High Risk however calm
+        self.assertEqual(t(10_000_000, 0.5, 1.5, 2.5)[:2], ("mid", "Medium Risk"))
+        self.assertEqual(t(49_000_000, 0.5, 1.5, 2.5)[0], "mid")
+        self.assertEqual(t(50_000_000, 0.5, 1.5, 2.5)[0], "mid")                   # Low needs MORE than PKR 50M
+        self.assertEqual(t(50_000_001, 1.49, 1.5, 2.5)[:2], ("low", "Low Risk"))
+        self.assertEqual(t(80_000_000, 1.5, 1.5, 2.5)[0], "mid")                   # busy but not calm
+        self.assertEqual(t(80_000_000, 2.5, 1.5, 2.5)[0], "high")                  # big swings make it High Risk even when busy
+        self.assertEqual(t(80_000_000, None, 1.5, 2.5)[0], "mid")                  # swings not measurable yet: never Low
+        self.assertEqual(t(None, None, 1.5, 2.5)[0], "high")
+        self.assertIn("PKR 49.0M", t(49_000_000, 1.0, 1.5, 2.5)[2])
+        self.assertEqual(t(80_000_000, 1.0)[0], "low")                             # thresholds default to the saved low_vol / high_vol settings
+        db.set_setting("low_vol", 0.5)
+        self.assertEqual(t(80_000_000, 1.0)[0], "mid")
+
+    def test_money_labels(self):
+        self.assertEqual(topstocks.money(42_500_000), "PKR 42.5M")
+        self.assertEqual(topstocks.money(1_234_000_000), "PKR 1.23B")
+        self.assertEqual(topstocks.money(850_000), "PKR 850K")
+        self.assertEqual((topstocks.money(12_400_000, True), topstocks.money(-3_100_000, True), topstocks.money(0, True)), ("+PKR 12.4M", "-PKR 3.1M", "PKR 0K"))
+
+    # ---- the liquidity floor ----
+    def test_stocks_under_5m_turnover_leave_best_setups_and_go_to_the_speculative_tab(self):
+        best = topstocks.top("setups")["items"]
+        self.assertTrue(best and all(i["turnover"] >= 5_000_000 for i in best))
+        victim = best[0]["symbol"]
+        px = best[0]["price"]
+        self.setv(victim, volume=int(4_900_000 / px))                              # PKR 4.9M of turnover
+        self.assertNotIn(victim, [i["symbol"] for i in topstocks.top("setups")["items"]])
+        spec = {i["symbol"]: i for i in topstocks.top("speculative")["items"]}
+        self.assertIn(victim, spec)
+        self.assertEqual(spec[victim]["risk"], "high")
+        self.assertLess(spec[victim]["turnover"], 5_000_000)
+        self.setv(victim, volume=int(5_000_000 / px) + 1)                          # just over the floor: back among the best
+        again = {i["symbol"]: i for i in topstocks.top("setups")["items"]}
+        self.assertTrue(victim in again or len(again) == 10)                     # back among the candidates (it may rank just outside the ten)
+        self.assertGreaterEqual(db.row("SELECT price_p*volume v FROM companies WHERE symbol=?", (victim,))["v"] / 100.0, 5_000_000)
+        self.setv(victim, volume=0)                                                # a stock that did not trade at all is in neither list
+        self.assertNotIn(victim, [i["symbol"] for i in topstocks.top("speculative")["items"]])
+        self.assertNotIn(victim, [i["symbol"] for i in topstocks.top("setups")["items"]])
+
+    def test_a_sell_signal_stays_out_of_the_speculative_tab_too(self):
+        first = topstocks.top("setups")["items"][0]["symbol"]
+        self.setv(first, volume=1000)
+        self.assertIn(first, [i["symbol"] for i in topstocks.top("speculative")["items"]])
+        with db.tx() as c:
+            c.execute("UPDATE signals SET verdict='SELL' WHERE symbol=?", (first,))
+        topstocks._cache.clear()
+        self.assertNotIn(first, [i["symbol"] for i in topstocks.top("speculative")["items"]])
+
+    # ---- NCCPL sector flow ----
+    def test_sector_flow_reads_only_regular_market_rows_of_the_right_investors(self):
+        self.nc.import_xml(self.flow_xml("2026-11-20", 1), "a.xml")
+        f = self.nc.sector_flows()
+        self.assertEqual(list(f["sectors"]), ["S0005"])                            # no debt sector, no TOTAL / GRAND-TOTAL line
+        cem = f["sectors"]["S0005"]
+        self.assertEqual(cem["inst"], 10_000_000 + 2_000_000 - 1_000_000 + 500_000)  # foreign corporates + mutual funds + banks/DFI + insurance, REG only
+        self.assertEqual(cem["retail"], -5_000_000)                                  # individuals, REG only (their FUT row and the broker's REG row do not count)
+        self.assertEqual(set(cem["parts"]), {"FOREIGN CORPORATES", "MUTUAL FUNDS", "BANKS / DFI", "INSURANCE COMPANIES", "INDIVIDUALS"})
+        self.assertEqual((f["days_used"], f["days_wanted"], f["dates"]), (1, 5, ["2026-11-20"]))
+        self.assertEqual(f["top_inflow"]["code"], "S0005")
+        self.assertIsNone(f["top_outflow"])
+
+    def test_sector_flow_is_a_rolling_sum_of_the_newest_five_saved_days(self):
+        for i in range(7):                                                         # 7 days saved; only the newest 5 may count
+            self.nc.import_xml(self.flow_xml(f"2026-11-{16 + i}", i + 1), f"d{i}.xml")
+        f = self.nc.sector_flows()
+        self.assertEqual((f["days_used"], f["dates"][0], f["dates"][-1]), (5, "2026-11-18", "2026-11-22"))
+        cem = f["sectors"]["S0005"]
+        mult = 3 + 4 + 5 + 6 + 7
+        self.assertEqual(cem["inst"], 10_000_000 * mult + 2_000_000 * mult - 5 * 1_000_000 + 5 * 500_000)
+        self.assertEqual(cem["retail"], -25_000_000)
+        self.assertEqual(self.nc.sector_flows(days=2)["sectors"]["S0005"]["retail"], -10_000_000)
+
+    def test_the_real_file_gives_the_same_sector_totals_as_adding_it_up_by_hand(self):
+        from xml.etree import ElementTree as ET
+        self.real_flows()
+        want = {}
+        for tab in ET.parse(NC_XML_FILE).getroot().findall("Tab"):
+            if tab.get("name") not in ("FIPI Sector Wise", "LIPI Sector Wise"):
+                continue
+            for r in tab.findall("Rows/Row"):
+                c = [x.text or "" for x in r.findall("Cell")]
+                if c[3] != "REG" or c[1] in ("---", "S0036") or c[0] not in self.nc.INSTITUTIONS + self.nc.RETAIL:
+                    continue
+                n = c[9].replace(",", "")
+                n = -float(n[1:-1]) if n.startswith("(") else float(n)
+                key = (c[1], "inst" if c[0] in self.nc.INSTITUTIONS else "retail")
+                want[key] = want.get(key, 0) + n
+        f = self.nc.sector_flows()["sectors"]
+        for (code, side), v in want.items():
+            self.assertAlmostEqual(f[code][side], v, places=1, msg=(code, side))
+        self.assertEqual(f["S0005"]["inst"], -674106091.0)
+        self.assertEqual(self.nc.sector_flows()["top_inflow"]["code"], "S0007")        # fertilizer: the biggest net institutional buying in the named sectors
+        self.assertEqual(self.nc.sector_flows()["top_outflow"]["code"], "S0005")
+
+    def test_a_stocks_psx_sector_maps_to_its_nccpl_sector(self):
+        f = self.nc.sector_for
+        self.assertEqual(f("0804"), ("S0005", "Cement"))
+        self.assertEqual(f("0807")[0], "S0026")
+        self.assertEqual(f("CEMENT")[0], "S0005")
+        self.assertEqual(f("Oil & Gas Exploration Companies")[0], "S0019")
+        self.assertEqual(f("OIL AND GAS MARKETING COMPANIES")[0], "S0020")
+        self.assertEqual(f("0801"), ("S1111", "Automobile"))                       # no NCCPL line of its own: "All other Sectors"
+        self.assertEqual(f("0899")[0], "S1111")
+        self.assertEqual(f(None)[0], "S1111")
+        self.assertEqual(f("Pharmaceuticals"), ("S1111", "Pharmaceuticals"))
+
+    # ---- the blended score ----
+    def test_the_score_is_65_20_15_of_technicals_liquidity_and_sector_flow(self):
+        self.real_flows()
+        self.assertEqual(topstocks.WEIGHTS, {"technicals": 65, "liquidity": 20, "flow": 15})
+        for kind in ("setups",):
+            for it in topstocks.top(kind)["items"]:
+                p = it["score_parts"]
+                self.assertEqual(it["score"], round(p["technicals_pts"] + p["liquidity_pts"] + p["flow_pts"], 1))
+                self.assertAlmostEqual(p["technicals_pts"], p["technicals"] * 0.65, delta=0.06)
+                self.assertAlmostEqual(p["liquidity_pts"], p["liquidity"] * 0.20, delta=0.06)
+                self.assertAlmostEqual(p["flow_pts"], p["flow"] * 0.15, delta=0.06)
+                self.assertTrue(0 <= it["score"] <= 100)
+        scores = [i["score"] for i in topstocks.top("setups")["items"]]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_liquidity_points_grow_with_turnover_and_relative_volume(self):
+        lp = topstocks._liquidity_points
+        self.assertEqual(lp(5_000_000, None), 0.0)
+        self.assertEqual(lp(200_000_000, None), 100.0)
+        self.assertEqual(lp(900_000_000, None), 100.0)
+        self.assertLess(lp(10_000_000, None), lp(50_000_000, None))
+        self.assertLess(lp(50_000_000, 0.5), lp(50_000_000, 1.0))
+        self.assertLess(lp(50_000_000, 1.0), lp(50_000_000, 2.0))
+        self.assertEqual(lp(200_000_000, 2.0), 100.0)
+        self.assertEqual(lp(5_000_000, 0.5), 0.0)
+
+    def test_sector_flow_moves_the_score_and_is_neutral_without_data(self):
+        a = topstocks.top("setups")["items"]
+        self.assertTrue(all(i["score_parts"]["flow"] == 50.0 and not i["smart_money"]["available"] and i["smart_money"]["inst_label"] == "No data" for i in a))
+        sym = a[0]["symbol"]
+        base = a[0]["score"]
+        self.real_flows()
+        for code, want in (("0809", "up"), ("0804", "down")):                       # fertilizer: institutions bought; cement: institutions sold
+            self.setv(sym, sector=code)
+            it = next(i for i in topstocks.top("setups")["items"] if i["symbol"] == sym)
+            sm = it["smart_money"]
+            self.assertEqual((sm["available"], sm["tone"], sm["days"]), (True, want, 1))
+            self.assertEqual(it["score_parts"]["flow"] > 50, want == "up")
+            self.assertEqual(sm["inst_label"], "+PKR 203.5M" if want == "up" else "-PKR 674.1M")
+            self.assertEqual(sm["retail_label"], "-PKR 368.7M" if want == "up" else "+PKR 499.7M")
+            self.assertLessEqual(max(sm["inst_bar"], sm["retail_bar"]), 100)
+            self.assertEqual(it["sector"], "Fertilizer" if want == "up" else "Cement")
+        self.assertEqual(it["score_parts"]["flow"], 0.0)                            # the biggest sector outflow earns no flow points
+        self.assertLess(it["score"], base)
+
+    # ---- setup reasons and the stop-loss ----
+    def test_setup_reason_is_a_short_plain_trigger(self):
+        trig = topstocks._trigger
+        flat = [100.0] * 25
+        self.assertEqual(trig(flat + [99.0, 99.0, 99.0, 105.0], 2.0, {}), "20MA Breakout + Vol")
+        self.assertEqual(trig(flat + [99.0, 99.0, 99.0, 105.0], 0.8, {}), "20MA Breakout")
+        self.assertEqual(trig([100.0 - i for i in range(30)] + [71.0, 74.0], 1.0, {}), "RSI Bounce")
+        self.assertEqual(trig(flat, 1.5, {"ma_buy": 10, "ma_sell": 2}), "Trend + Volume")
+        self.assertEqual(trig(flat, 0.9, {"ma_buy": 10, "ma_sell": 2}), "Uptrend Intact")
+        self.assertEqual(trig([100.0 + i for i in range(30)], 1.0, {"ma_buy": 3, "ma_sell": 9}), "Momentum Build")
+        self.assertEqual(trig([], None, {}), "Early Set-up")
+        for it in topstocks.top("setups")["items"]:
+            self.assertTrue(2 <= len(it["reason"].replace("+ ", "").split()) <= 4, it["reason"])
+        turn = [100.0 - i * 0.8 for i in range(40)] + [68.5 + i * 2.5 for i in range(6)]   # a long fall, then a sharp turn up
+        self.assertIn(trig(turn, 1.0, {}), ("MACD Cross", "20MA Breakout", "RSI Bounce"))
+
+    def test_stop_loss_is_1_5_times_the_20_day_average_range_between_2_and_7_5_percent(self):
+        bars = [{"d": f"2026-10-{i:02d}", "c": 100.0, "v": 1, "provisional": False, "h": 102.0, "l": 98.0} for i in range(1, 29)]
+        atr, est = topstocks._atr_pct(bars)
+        self.assertEqual((round(atr, 2), est), (4.0, False))
+        closes_only = [{"d": f"2026-10-{i:02d}", "c": 100.0 + (i % 2), "v": 1, "provisional": False} for i in range(1, 29)]
+        atr2, est2 = topstocks._atr_pct(closes_only)
+        self.assertTrue(est2 and 0.9 < atr2 < 1.1)
+        self.assertIsNone(topstocks._atr_pct(bars[:10])[0])
+        for it in topstocks.top("setups")["items"]:
+            st = it["stop"]
+            self.assertTrue(2.0 <= st["pct"] <= 7.5)
+            self.assertAlmostEqual(st["price"], it["price"] * (1 - st["pct"] / 100), delta=0.01)
+            self.assertIn("20-day", st["basis"])
+
+    # ---- the pulse strip ----
+    def test_pulse_names_the_trend_the_top_institutional_sector_and_gives_one_tip(self):
+        nodata = topstocks.top("setups")["pulse"]
+        self.assertFalse(nodata["flow"]["available"])
+        self.assertIsNone(nodata["flow"]["sector"])
+        self.real_flows()
+        p = topstocks.top("setups")["pulse"]
+        self.assertEqual((p["flow"]["sector"], p["flow"]["label"], p["flow"]["days"], p["flow"]["days_wanted"]), ("Fertilizer", "+PKR 203.5M", 1, 5))
+        self.assertIn(p["trend"]["label"], ("Uptrend", "Sideways", "Downtrend"))
+        self.assertEqual(p["trend"]["members"], 30)                                 # the demo's KSE-100 members
+        self.assertTrue(p["tip"] and "\n" not in p["tip"] and len(p["tip"]) < 200)
+        flows = self.nc.sector_flows()
+        up = topstocks._pulse([True] * 7 + [False] * 3, flows, [1])
+        self.assertEqual((up["trend"]["label"], up["trend"]["above_pct"]), ("Uptrend", 70))
+        self.assertIn("Fertilizer", up["tip"])
+        self.assertEqual(topstocks._pulse([True] * 3 + [False] * 7, flows, [1])["trend"]["label"], "Downtrend")
+        self.assertIn("Weak market", topstocks._pulse([True] * 3 + [False] * 7, flows, [1])["tip"])
+        self.assertEqual(topstocks._pulse([True] * 5 + [False] * 5, flows, [1])["trend"]["label"], "Sideways")
+        none = topstocks._pulse([], {"available": False, "days_used": 0, "days_wanted": 5, "dates": [], "top_inflow": None}, [])
+        self.assertEqual(none["trend"]["label"], "Unknown")
+
+    def test_api_returns_everything_the_screen_draws(self):
+        self.real_flows()
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        d = c.get(f"/api/stocks/top?kind=setups&profile_id={self.pid}").get_json()
+        self.assertEqual(set(d["pulse"]), {"trend", "flow", "tip"})
+        self.assertEqual((d["weights"], d["floor"]), ({"technicals": 65, "liquidity": 20, "flow": 15}, 5_000_000))
+        it = d["items"][0]
+        for k in ("symbol", "name", "sector", "price", "change_pct", "volume", "turnover", "turnover_label", "rvol", "smart_money", "reason", "risk", "risk_label",
+                  "verdict", "score", "score_parts", "thesis", "stop", "held", "rank"):
+            self.assertIn(k, it, k)
+        self.assertEqual(len(it["thesis"]), 3)
+        self.assertIn("Smart money", it["thesis"][2])
+        self.assertTrue(it["turnover_label"].startswith("PKR "))
+        for kind in ("traded", "gainers", "losers"):                                # the plain lists get the same dynamic risk tier and no pulse strip
+            d = c.get(f"/api/stocks/top?kind={kind}").get_json()
+            self.assertNotIn("pulse", d)
+            self.assertTrue(all(i["risk"] in ("low", "mid", "high") and i["risk_label"].endswith("Risk") for i in d["items"]))
+        self.assertEqual(c.get("/api/stocks/top?kind=speculative").status_code, 200)
+
+    def test_the_page_has_the_pulse_strip_the_seven_columns_and_the_drawer(self):
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="topPulse"', "Stock &amp; sector", "Price &amp; move", ">Liquidity<", "Smart money (NCCPL)", "Setup reason", "Risk, verdict &amp; score",
+                       "toggleDrawer", "Why buy (trade thesis)", "Suggested stop-loss", "Institutions vs retail"):
+            self.assertIn(needle, html, needle)
 
 
 class TestDigest(Base):

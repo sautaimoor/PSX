@@ -74,3 +74,36 @@ def annotate(pf, max_alloc_pct=None):
     pf["risk_mix"] = mix
     pf["risk_limits"] = {"low_vol": low, "high_vol": high, "max_alloc_pct": max_alloc_pct}
     return pf
+
+
+# ---- the screener's own tiers: how easily the stock trades, and how much it swung in the last 20 days ----
+SCREEN_LABEL = {"low": "Low Risk", "mid": "Medium Risk", "high": "High Risk"}
+TURNOVER_LOW_MIN = 50_000_000       # Low Risk needs more than this many PKR traded in the session ...
+TURNOVER_MID_MIN = 10_000_000       # ... Medium needs at least this many; under it the stock is High Risk
+SCREEN_FLOOR = 5_000_000            # under this a stock is not a "best set-up" at all (Speculative / Low Vol list)
+
+
+def _m(x):
+    return f"PKR {x / 1e6:.1f}M" if x >= 1e6 else f"PKR {x / 1e3:.0f}K"
+
+
+def screen_tier(turnover, vol20, low=None, high=None):
+    """(tier key, label, plain-words reason) from today's turnover (price x volume, PKR) and the 20-day volatility (% a day).
+
+    High Risk   turnover under PKR 10M, or 20-day volatility at/above the `high_vol` setting (default 2.5%).
+    Low Risk    turnover over PKR 50M and 20-day volatility under the `low_vol` setting (default 1.5%).
+    Medium Risk everything else (10M to 50M, or over 50M with ordinary swings).
+    A stock whose volatility cannot be measured yet (under 21 days of prices) can never be Low Risk.
+    """
+    low = db.get_setting("low_vol") if low is None else low
+    high = db.get_setting("high_vol") if high is None else high
+    t = float(turnover or 0)
+    vol_txt = "its 20-day swings cannot be measured yet" if vol20 is None else f"it swings about {vol20:.1f}% a day"
+    if t < TURNOVER_MID_MIN:
+        return "high", SCREEN_LABEL["high"], f"Thin trading: only {_m(t)} changed hands (under PKR 10M), so it can be hard to sell at a fair price; {vol_txt}."
+    if vol20 is not None and vol20 >= high:
+        return "high", SCREEN_LABEL["high"], f"Big swings: about {vol20:.1f}% a day over 20 days (high risk starts at {high:g}%); turnover {_m(t)}."
+    if t > TURNOVER_LOW_MIN and vol20 is not None and vol20 < low:
+        return "low", SCREEN_LABEL["low"], f"Heavily traded ({_m(t)}) and calm: about {vol20:.1f}% a day over 20 days (under {low:g}%)."
+    why = f"Turnover {_m(t)}; {vol_txt}."
+    return "mid", SCREEN_LABEL["mid"], why + (" Low Risk needs over PKR 50M turnover and calm swings." if t <= TURNOVER_LOW_MIN or vol20 is None or vol20 >= low else "")

@@ -179,6 +179,20 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
 .drc{min-width:230px}.drb{position:relative;height:10px;background:#e4e7ec;border-radius:5px;margin:4px 0 3px}.drb .dd{position:absolute;top:0;bottom:0;background:#98a2b3;border-radius:5px}.drb .dp{position:absolute;top:-3px;width:4px;height:16px;margin-left:-2px;background:#1570ef;border-radius:2px}.drb .dc{position:absolute;top:-1px;width:2px;height:12px;margin-left:-1px;background:#101828}
 .drn{font-size:11px;color:var(--mut);margin-top:2px;line-height:1.35}.drs{font-size:11px;font-weight:600}.drs.limit_up,.drs.near_high{color:#067647}.drs.limit_down,.drs.near_low{color:#b42318}
 .hsub{font-size:11.5px;color:var(--mut);white-space:normal;margin-top:1px}
+.pulse{display:flex;flex-wrap:wrap;align-items:stretch;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;margin:0 0 10px;font-size:12.5px;overflow:hidden}
+.pulse>div{padding:7px 12px;display:flex;align-items:center;gap:7px}.pulse>div+div{border-left:1px solid var(--line)}.pulse .tip{flex:1 1 280px;color:#344054}
+.pulse .dot{width:9px;height:9px;border-radius:50%;background:#98a2b3;flex:none}.pulse .dot.up{background:#12b76a}.pulse .dot.down{background:#f04438}.pulse .dot.side{background:#f79009}
+@media(max-width:760px){.pulse>div+div{border-left:0;border-top:1px solid var(--line)}.pulse>div{flex:1 1 100%}}
+.pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;background:#eef1f6;color:#475467;white-space:nowrap}
+.pill.up{background:#dcfae6;color:var(--green)}.pill.down{background:#fee4e2;color:var(--red)}.pill.sec{background:#e0eaff;color:#1849a9;font-weight:500}
+table.t2 td{vertical-align:top}table.t2 td.l .sub,table.t2 td .sub{display:block;font-size:11.5px;color:var(--mut);margin-top:2px}
+table.t2 td.stack{line-height:1.45}table.t2 tr.clk.open td{background:#f4f8ff}
+.tdr td{background:#f8fafd;text-align:left;padding:12px 14px;white-space:normal}
+.dr{display:grid;grid-template-columns:1.5fr 1.2fr 1fr;gap:18px}@media(max-width:900px){.dr{grid-template-columns:1fr}}
+.dr h5{margin:0 0 6px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em}.dr ul{margin:0;padding-left:17px;font-size:13px}.dr li{margin:0 0 5px}
+.frow{display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0}.frow .nm{width:78px;flex:none}.frow .bar{flex:1;height:10px;background:#eef1f6;border-radius:5px;overflow:hidden}
+.frow .bar i{display:block;height:100%;border-radius:5px}.frow .bar i.up{background:#12b76a}.frow .bar i.down{background:#f04438}.frow .v{width:92px;text-align:right;flex:none;font-weight:600}
+.stopbig{font-size:22px;font-weight:700;color:var(--red)}
 .tag.over{background:#fee4e2;color:#b42318}.tag.asad{background:#ebe9fe;color:#5925dc}
 .split{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e4e7ec;margin:6px 0}.split i{display:block;height:100%}.split .sa{background:#1570ef}.split .ss{background:#7a5af8}
 .splegend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px}.splegend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;background:#98a2b3}.splegend .sa::before{background:#1570ef}.splegend .ss::before{background:#7a5af8}
@@ -291,7 +305,8 @@ tr.grp .gd{font-weight:400;color:var(--mut);font-size:12px;margin-left:8px;white
       <div class="row"><input type="text" id="stkSym" list="symlist" placeholder="Symbol or company, e.g. DINT" autocomplete="off" style="text-transform:uppercase;width:280px"><button class="pri" id="btnStk">Show</button><button id="btnStkRef" title="Read the PSX page and Investing.com again instead of using the saved copy">Refresh data</button><span class="small mut" id="stkMsg"></span></div></div>
     <div class="panel"><h3>Top 10 stocks <span class="small mut" id="topNote"></span></h3>
       <div class="stabs" id="topKinds" style="margin-bottom:10px"></div>
-      <div class="wrap" style="margin:0"><table id="topTable"></table></div></div>
+      <div class="pulse" id="topPulse" style="display:none"></div>
+      <div class="wrap" style="margin:0"><table id="topTable" class="t2"></table></div></div>
     <div class="panel"><h3>My stocks <span class="small mut" id="myNote"></span></h3>
       <div class="wrap" style="margin:0"><table id="myTable"></table></div></div>
     <div id="stkOut"></div>
@@ -1212,18 +1227,46 @@ S.topKind='setups';
 window.pickStock=s=>{$('stkSym').value=s;loadStock(false).then(()=>{const o=$('stkOut');if(o&&o.firstElementChild)o.scrollIntoView({behavior:'smooth',block:'start'})});
   document.querySelectorAll('#topTable tr[data-s],#myTable tr[data-s]').forEach(r=>r.classList.toggle('sel',r.dataset.s===s))};
 function stkBtns(s){return `<button class="sm pri" onclick="event.stopPropagation();pickStock('${s}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${s}')">Buy</button>`}
+const scoreTip=c=>{const p=c.score_parts,w=p.weights;return `Score ${fmt(c.score,1)} out of 100\nTechnicals ${fmt(p.technicals,0)}/100 x ${w.technicals}% = ${fmt(p.technicals_pts,1)}\nLiquidity ${fmt(p.liquidity,0)}/100 x ${w.liquidity}% = ${fmt(p.liquidity_pts,1)}\nSector flow ${fmt(p.flow,0)}/100 x ${w.flow}% = ${fmt(p.flow_pts,1)}`+(c.smart_money.available?'':'\n(no NCCPL data yet: sector flow counts as neutral 50)')};
+const smartPill=c=>{const m=c.smart_money;return m.available?`<span class="pill ${m.tone==='up'?'up':m.tone==='down'?'down':''}" title="Institutions' net buying (+) or selling (-) in ${esc(m.sector)} over ${m.days} of ${m.days_wanted} saved days, regular market only">${esc(m.inst_label)}</span><span class="sub">${esc(m.sector)} · ${m.days}/${m.days_wanted} d</span>`:`<span class="pill" title="NCCPL data has not been saved yet. Put the daily XML in the folder under Research > Market Data.">No NCCPL data</span>`};
+const flowRow=(nm,v,lbl,bar)=>`<div class="frow"><span class="nm">${nm}</span><span class="bar"><i class="${v>=0?'up':'down'}" style="width:${bar}%"></i></span><span class="v ${v>0?'pos':v<0?'neg':''}">${esc(lbl)}</span></div>`;
+function drawer(c){const m=c.smart_money,st=c.stop;
+  const flow=m.available?`<h5>Institutions vs retail · ${esc(m.sector)}</h5>${flowRow('Institutions',m.inst,m.inst_label,m.inst_bar)}${flowRow('Retail',m.retail,m.retail_label,m.retail_bar)}
+    <div class="small mut">Net bought (+) or sold (-) in the regular market over ${m.days} of ${m.days_wanted} saved days${m.days<m.days_wanted?'; the 5-day view fills in as more days are saved':''}. Institutions = mutual funds, foreign corporates, banks/DFIs and insurance. Retail = individuals.</div>`
+    :`<h5>Institutions vs retail</h5><div class="small mut">No NCCPL data saved yet. Drop the daily XML into the folder under Research > Market Data, and this bar fills in.</div>`;
+  return `<tr class="tdr" id="dr-${c.symbol}" style="display:none"><td colspan="7"><div class="dr">
+    <div><h5>Why buy (trade thesis)</h5><ul>${c.thesis.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>
+    <div>${flow}</div>
+    <div><h5>Suggested stop-loss</h5><div class="stopbig">-${fmt(st.pct,1)}%</div><div>= PKR ${fmt(st.price)} from today's price</div><div class="small mut" style="margin-top:4px">${esc(st.basis)}. Decide the stop before you buy; if the price closes below it, selling limits the loss. Simulated money, not advice.</div></div>
+  </div></td></tr>`}
+function pulseHtml(p){const t=p.trend,f=p.flow,cls=t.label==='Uptrend'?'up':t.label==='Downtrend'?'down':t.label==='Sideways'?'side':'';
+  const ix=t.index?` · index ${fmt(t.index,0)}${t.index_change_pct==null?'':' ('+(t.index_change_pct>0?'+':'')+fmt(t.index_change_pct)+'%)'}`:'';
+  return `<div title="${esc(t.text)}"><span class="dot ${cls}"></span><b>KSE-100: ${esc(t.label)}</b><span class="mut">${esc(t.text)}${esc(ix)}</span></div>
+    <div title="Institutions' net buying in the regular market, summed over the newest ${f.days_wanted} saved days">${f.sector?`<span class="mut">Top institutional inflow</span><b>${esc(f.sector)}</b><span class="pill up">${esc(f.label)}</span><span class="mut">${f.days}/${f.days_wanted} d</span>`:f.available?'<span class="mut">No sector has net institutional buying</span>':'<span class="mut">NCCPL sector flow: no data saved yet</span>'}</div>
+    <div class="tip"><b>Tip</b> ${esc(p.tip)}</div>`}
 async function loadTop(){
   $('topTable').innerHTML='<tr><td class="l mut">Loading...</td></tr>';
   let r;try{r=await api('/api/stocks/top?kind='+S.topKind+(S.pid?'&profile_id='+S.pid:''))}catch(e){$('topTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
   $('topKinds').innerHTML=r.kinds.map(k=>`<button data-k="${k.id}" class="${k.id===r.kind?'on':''}">${k.label}</button>`).join('');
   $('topNote').textContent=r.about+(r.shariah_only?' (Islamic stocks only, as set for this profile.)':'');
-  const sc=r.kind==='setups';
-  $('topTable').innerHTML=`<tr><th>#</th><th class="l">Stock</th><th>Price (PKR)</th><th>Chg %</th><th>Volume</th><th class="l">Risk</th><th>Verdict</th>${sc?'<th>Score</th>':''}<th></th></tr>`+
+  const scored=!!r.pulse;
+  $('topPulse').style.display=scored?'flex':'none';if(scored)$('topPulse').innerHTML=pulseHtml(r.pulse);
+  const empty=`<tr><td colspan="${scored?7:9}" class="l mut">${r.kind==='speculative'?'No low-turnover set-ups right now.':'Nothing to list yet. '+(S.opp&&S.opp.companies&&S.opp.companies.length?'No stock matches this list right now.':'Refresh the market data first (Opportunities tab).')}</td></tr>`;
+  if(scored){
+    $('topTable').innerHTML='<tr><th class="l">Stock &amp; sector</th><th>Price &amp; move</th><th>Liquidity</th><th>Smart money (NCCPL)</th><th class="l">Setup reason</th><th class="l">Risk, verdict &amp; score</th><th></th></tr>'+
+      (r.items.length?r.items.map(c=>`<tr class="clk" data-s="${c.symbol}" onclick="toggleDrawer('${c.symbol}')" title="Click to open the trade thesis"><td class="l"><b>${c.symbol}</b>${c.held?' <span class="tag A" title="You hold this stock in the selected profile">you own</span>':''}<span class="sub">${esc(c.name||'')}</span><span class="pill sec" style="margin-top:3px">${esc(c.sector)}</span></td>
+        <td class="stack">${fmt(c.price)}<span class="sub">${c.change_pct==null?'-':pl(c.change_pct)+'%'}</span></td>
+        <td class="stack"><b>${esc(c.turnover_label)}</b><span class="sub">${fmt(c.volume,0)} sh${c.rvol==null?'':' · '+fmt(c.rvol,1)+'x avg'}</span></td>
+        <td class="stack">${smartPill(c)}</td><td class="l">${esc(c.reason)}</td>
+        <td class="l stack"><span class="rk ${c.risk}" title="${esc(c.risk_why)}">${esc(c.risk_label)}</span> ${verdict(c.verdict,c.signal_source)}<span class="sub" title="${esc(scoreTip(c))}" style="cursor:help">Score <b>${fmt(c.score,1)}</b> /100 &#9432;</span></td>
+        <td>${stkBtns(c.symbol)}</td></tr>`+drawer(c)).join(''):empty);
+    return}
+  $('topTable').innerHTML=`<tr><th>#</th><th class="l">Stock</th><th>Price (PKR)</th><th>Chg %</th><th>Volume</th><th class="l">Risk</th><th>Verdict</th><th></th></tr>`+
     (r.items.length?r.items.map(c=>`<tr class="clk" data-s="${c.symbol}" onclick="pickStock('${c.symbol}')"><td>${c.rank}</td>
       <td class="l"><b>${c.symbol}</b>${c.held?' <span class="tag A" title="You hold this stock in the selected profile">you own</span>':''}<div class="mut small">${esc(c.name||'')}</div></td>
       <td>${fmt(c.price)}</td><td>${c.change_pct==null?'-':pl(c.change_pct)+'%'}</td><td>${c.volume==null?'-':fmt(c.volume,0)}</td>
-      <td class="l"><span class="rk ${c.risk}" title="${esc(c.risk_why)}">${esc(c.risk_label)}</span></td><td>${verdict(c.verdict,c.signal_source)}</td>${sc?`<td><b>${fmt(c.score,1)}</b></td>`:''}<td>${stkBtns(c.symbol)}</td></tr>`).join('')
-     :`<tr><td colspan="9" class="l mut">Nothing to list yet. ${S.opp&&S.opp.companies&&S.opp.companies.length?'No stock matches this list right now.':'Refresh the market data first (Opportunities tab).'}</td></tr>`)}
+      <td class="l"><span class="rk ${c.risk}" title="${esc(c.risk_why)}">${esc(c.risk_label)}</span></td><td>${verdict(c.verdict,c.signal_source)}</td><td>${stkBtns(c.symbol)}</td></tr>`).join(''):empty)}
+window.toggleDrawer=s=>{const d=document.getElementById('dr-'+s),row=document.querySelector(`#topTable tr.clk[data-s="${s}"]`);if(!d)return;const open=d.style.display==='none';d.style.display=open?'table-row':'none';if(row)row.classList.toggle('open',open)};
 async function loadMine(){
   if(!S.pid){$('myNote').textContent='';$('myTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';return}
   let pf;try{pf=await api('/api/portfolio/'+S.pid)}catch(e){$('myTable').innerHTML=`<tr><td class="l neg">${esc(e.message||String(e))}</td></tr>`;return}
