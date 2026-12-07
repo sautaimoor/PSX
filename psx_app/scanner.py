@@ -24,10 +24,46 @@ DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5
                # which horizons the auto-trader may buy; "validate": Asad's back-test must agree before a buy
                "horizons": ["short", "medium", "long"], "validate": True,
                # don't chase a stock that has already run (0 switches each limit off) and don't open tiny positions
-               "max_rsi": 70.0, "max_gain_20d": 30.0, "max_gain_today": 5.0, "min_position": 20000}
+               "max_rsi": 70.0, "max_gain_20d": 30.0, "max_gain_today": 5.0, "min_position": 20000,
+               # Score Lab guardrails: only buy a Fit (or a stock with a positive test-part edge), with a way in for Long-Term value setups; skip a stock flagged Extended
+               "score_lab_gate": False, "score_lab_value_fallback": True, "skip_extended": True}
 MAX_SCAN_SECONDS = 300
 _running = {}
 _lock = threading.Lock()
+
+
+def lab_skip(cfg, sym, hz, row):
+    """The Score Lab guardrails for one shortlisted stock. Returns the sentence for the scan table when the stock is to be skipped, else None.
+    1. Extended (today's Score Lab score is over 80 and its 80-100 band lost money): skipped until it pulls back to its best zone.
+    2. With the Score Lab switch on: it must be a Fit or show a positive test-part edge, unless it is a Long-Term KSE-30 / dividend / low-P/E value setup
+       and that way in is switched on."""
+    need_gate = cfg.get("score_lab_gate")
+    if not need_gate and not cfg.get("skip_extended"):
+        return None
+    try:
+        lab = dayscore.lab_row(sym)
+    except Exception as e:
+        log.exception("score lab row for %s", sym)
+        return f"Skipped: the Score Lab could not be read for it ({type(e).__name__})" if need_gate else None
+    z = lab.get("zone")
+    if z and z.get("best"):
+        row["best_zone"] = z["best"]["label"]
+    row["lab"] = lab.get("status")
+    if cfg.get("skip_extended"):
+        why = dayscore.extended_reason(z)
+        if why:
+            row["extended"] = True
+            return why
+    if need_gate:
+        ok, why = dayscore.gate(lab)
+        if ok:
+            row["lab_note"] = why
+            return None
+        if cfg.get("score_lab_value_fallback") and hz["horizon"] == "long" and hz.get("fit") == "full":
+            row["lab_note"] = "Long-Term value setup (KSE-30 / dividend / low P/E): allowed without a Score Lab Fit"
+            return None
+        return "Skipped: " + why
+    return None
 
 
 def get_cfg(pid):
@@ -94,8 +130,9 @@ def set_cfg(pid, raw):
         if not isinstance(hs, (list, tuple)) or not hs or any(h not in horizon.HORIZONS for h in hs):
             raise trading.OrderError("Choose at least one horizon: short, medium or long")
         cfg["horizons"] = [h for h in horizon.HORIZONS if h in hs]
-    if "validate" in raw:
-        cfg["validate"] = bool(raw["validate"])
+    for flag in ("validate", "score_lab_gate", "score_lab_value_fallback", "skip_extended"):
+        if flag in raw:
+            cfg[flag] = bool(raw[flag])
     if "risk" in raw:
         if raw["risk"] not in RISK_TIERS:
             raise trading.OrderError("Risk must be safe, balanced or all")
@@ -366,8 +403,12 @@ def _scan(pid, force=False, log=True):
                         ok, why_agent, ar = True, "", None
                         hz = horizon.classify(sym, comp=comp, cfg=cfg)
                         row["horizon"] = hz["horizon"]
+                        lab_why = lab_skip(cfg, sym, hz, row) if hz["horizon"] in pipeline.allowed_horizons(cfg) else None
                         if hz["horizon"] not in pipeline.allowed_horizons(cfg):
                             ok, why_agent = False, f"horizon {horizon.HORIZONS[hz['horizon']]['label']} is not switched on for Auto-buy"
+                        elif lab_why:
+                            ok, why_agent = False, lab_why
+                            skipped["lab_extended" if row.get("extended") else "lab_gate"] = skipped.get("lab_extended" if row.get("extended") else "lab_gate", 0) + 1
                         elif agent_id:                                          # stage 2: Asad's back-test (or the agent chosen in the settings) must agree
                             ok, why_agent, ar = agents.gate(agent_id, sym, cfg["agent_min_score"])
                             row["agent"] = {"verdict": ar["verdict"], "score": ar["score"]} if ar else {"verdict": "unavailable"}
@@ -381,6 +422,10 @@ def _scan(pid, force=False, log=True):
                 if strict_inv and investing.is_blocked():
                     res["notes"].append("Investing.com is blocking requests; stopped. Remaining stocks are checked next time")
                     break
+            if skipped.get("lab_extended"):
+                res["notes"].append(f"{skipped['lab_extended']} stocks deferred: flagged Extended by the Score Lab (their score is in a band that lost money for them), wait for a pullback to their best zone")
+            if skipped.get("lab_gate"):
+                res["notes"].append(f"{skipped['lab_gate']} stocks left out: not a Score Lab Fit and no positive test-part edge")
             if skipped.get("extended"):
                 res["notes"].append(f"{skipped['extended']} stocks left out: their score is above the cap of {cfg['max_score']:g} (already extended; bought on the way up instead of at its start)")
             strong.sort(key=lambda x: x[0], reverse=True)

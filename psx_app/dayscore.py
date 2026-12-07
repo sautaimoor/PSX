@@ -53,8 +53,8 @@ BASELINE_STEP = 3
 MIN_TRAIN, MIN_TEST = 15, 6        # trades needed in the tuning and the unseen part once a stock has a long history ...
 SHORT_HISTORY_DAYS = 260           # ... a stock with 120 to 260 stored days cannot make that many signals, so it needs only
 MIN_TRAIN_SHORT, MIN_TEST_SHORT = 5, 2
-BUCKET_MIN_TRADES = 3              # a score band needs this many trades before it can be called a stock's best band
-RULES = "min%d-warm%d_%d-test%d-trades%d_%d-zones-v3" % (MIN_BARS_TOTAL, MIN_WARM, WARM, round(TEST_FRAC * 100), MIN_TRAIN_SHORT, MIN_TEST_SHORT)     # stamped on every saved report; a different stamp means old rules
+BUCKET_MIN_TRADES = 5              # a score band needs this many trades before it can be called a stock's best band (2-3 trade flukes must not win)
+RULES = "min%d-warm%d_%d-test%d-trades%d_%d-zones%d-v4" % (MIN_BARS_TOTAL, MIN_WARM, WARM, round(TEST_FRAC * 100), MIN_TRAIN_SHORT, MIN_TEST_SHORT, BUCKET_MIN_TRADES)     # stamped on every saved report; a different stamp means old rules
 FIT = {"win_rate": 55.0, "avg_net": 0.5, "profit_factor": 1.3, "top_share": 30.0}
 MAX_STOCKS = 600
 
@@ -380,7 +380,7 @@ def _band(b):
 
 def zone_of(buckets, today=None):
     """One stock's score zones, from its own bucket stats (_bucket_stats of that stock's signals only).
-    best = the band with the highest profit factor among bands with at least BUCKET_MIN_TRADES trades and a positive average net return
+    best = the band with the highest profit factor among bands with at least BUCKET_MIN_TRADES (5) trades and a positive average net return
     (None when no band was profitable). extended = today's score is over 80 while the stock's 80-100 band lost money on average: buying it now is
     chasing a peak that, for this stock, did not pay. `pill` is the warning text the pages show."""
     bands = [_band(b) for b in buckets]
@@ -396,7 +396,7 @@ def zone_of(buckets, today=None):
 
 
 _zone_cache = {"at": 0.0, "gen": None, "data": {}}
-_zone_one = {}
+_zone_one = {}                         # symbol -> (time, row, min_score)
 
 
 def zones():
@@ -409,16 +409,55 @@ def zones():
     return data
 
 
-def zone_for(symbol, ttl=900):
-    """The zone of one stock, worked out now from its stored history (Stock Detail), kept for 15 minutes. None when it has under 120 stored days."""
+def _report_min_score():
+    rep = db.get_kv("dayscore_report", None) or {}
+    try:
+        return float((rep.get("params") or {}).get("min_score") or DEFAULT_MIN_SCORE)
+    except (TypeError, ValueError):
+        return DEFAULT_MIN_SCORE
+
+
+def lab_row(symbol, ttl=900):
+    """The Score Lab row of one stock worked out now from its stored history (status, tuning / test results, today's score and its score zones),
+    kept for 15 minutes. Uses the minimum score of the last Score Lab run, so Auto-buy and the Score Lab page agree on what a Fit is."""
     symbol = safe_symbol(symbol)
+    ms = _report_min_score()
     hit = _zone_one.get(symbol)
-    if hit and time.time() - hit[0] < ttl:
+    if hit and hit[2] == ms and time.time() - hit[0] < ttl:
         return hit[1]
     c = db.row("SELECT tier FROM companies WHERE symbol=?", (symbol,))
-    z = (analyse(symbol, (c or {}).get("tier") or "HIGH")["row"]).get("zone")
-    _zone_one[symbol] = (time.time(), z)
-    return z
+    row = analyse(symbol, (c or {}).get("tier") or "HIGH", ms)["row"]
+    _zone_one[symbol] = (time.time(), row, ms)
+    return row
+
+
+def zone_for(symbol, ttl=900):
+    """The score zones of one stock (Stock Detail). None when it has under 120 stored days."""
+    return lab_row(symbol, ttl).get("zone")
+
+
+def gate(row):
+    """(ok, why) for the Auto-buy switch "only buy stocks that pass Score Lab": a Fit, or a positive edge on the unseen test part (at least the
+    minimum number of test trades and an average net return above 0). `why` is the sentence for the scan table."""
+    st = row.get("status")
+    if st == "not enough history":
+        return False, "Score Lab needs %d stored days (%s)" % (MIN_BARS_TOTAL, row.get("reason") or "too few")
+    if st == "fits":
+        return True, "Score Lab Fit"
+    te = row.get("test") or {}
+    if te.get("n", 0) >= (row.get("need_test") or MIN_TEST_SHORT) and (te.get("avg_net") or 0) > 0:
+        return True, "positive test-part edge (%+.2f%% over %d trades)" % (te["avg_net"], te["n"])
+    if st == "not enough evidence":
+        return False, "not enough Score Lab trades to judge it (%s)" % (row.get("reason") or "")
+    return False, "not a Score Lab Fit and no positive test-part edge (%s)" % ((row.get("reason") or "")[:90])
+
+
+def extended_reason(zone):
+    """The scan-table sentence for a stock flagged Extended, or None."""
+    if not zone or not zone.get("extended"):
+        return None
+    best = (zone.get("best") or {}).get("label")
+    return "Skipped: Score %g Extended \u2014 %s" % (zone["score"], ("wait for %s pullback" % best) if best else "no profitable score zone yet, wait for a lower score")
 
 
 def clear_zone_cache():

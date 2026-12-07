@@ -32,6 +32,22 @@ REAL_SCAN_DEFAULTS = dict(scanner.DEFAULT_CFG)
 
 
 class Base(unittest.TestCase):
+    def _wide(self, pid):
+        """Look at more than the best 12 stocks, so all five strong demo stocks are checked."""
+        db.set_kv(f"scan:{pid}", dict(scanner.get_cfg(pid), shortlist=40))
+
+    def _lab(self, per):
+        """Patch dayscore.lab_row with a fake Score Lab row per symbol (a dict of overrides on a 'no fit' row)."""
+        from psx_app import dayscore as ds
+        base = {"status": "no fit", "reason": "tuning part: win rate 40% under 55%", "need_test": 2, "train": {"n": 6, "avg_net": -0.2}, "test": {"n": 3, "avg_net": -0.4},
+                "zone": None, "bars": 205}
+
+        def fake(sym, ttl=900):
+            return dict(base, **per.get(sym, {}))
+        orig = ds.lab_row
+        ds.lab_row = fake
+        self.addCleanup(setattr, ds, "lab_row", orig)
+
     def setUp(self):
         os.environ["PSX_DEMO"] = "1"
         fresh()
@@ -1203,6 +1219,7 @@ class TestScanner(Base):
             orig = getattr(mod, name)
             setattr(mod, name, fn)
             self.addCleanup(setattr, mod, name, orig)
+        self._lab({})                                       # the demo history says nothing real about the Score Lab: tests that care set their own rows
 
     def test_score_behaviour(self):
         good = scanner.score(10, 2, 55, 1.0, 8.0, 2.0, 0.5)
@@ -1346,7 +1363,7 @@ class TestScanner(Base):
         cap = round(sorted(c["score"] for c in scored)[len(scored) // 2] - 0.05, 2)      # about half of them are above it
         self.pid = trading.create_profile("Scan2", 1_000_000)                          # the first scan bought some: a fresh profile sees them all again
         scanner.set_cfg(self.pid, {"budget": 300000, "max_score": cap, "min_score": 0})
-        z = ds.zone_of(ds._bucket_stats([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True)]), {"score": 70})
+        z = ds.zone_of(ds._bucket_stats([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (73, 1.0, False), (75, 1.8, False)]), {"score": 70})
         db.set_kv("dayscore_report", {"generated": util.iso(), "rules": ds.RULES, "params": {}, "rows": [{"symbol": scored[0]["symbol"], "zone": z}]})
         ds.clear_zone_cache()
         self.addCleanup(ds.clear_zone_cache)
@@ -1362,6 +1379,101 @@ class TestScanner(Base):
         scanner.set_cfg(self.pid, {"max_score": 0})                                    # no cap: nothing is skipped for being too high
         r = scanner.scan(self.pid, force=True)
         self.assertFalse(any("above the cap" in c.get("result", "") for c in r["considered"]))
+
+    def test_score_lab_gate_only_buys_fits_or_positive_test_edge_with_a_value_fallback(self):
+        from psx_app import dayscore as ds
+        self._lab({"DEM01": {"status": "fits", "test": {"n": 4, "avg_net": 1.1}},
+                   "DEM02": {"status": "no fit", "test": {"n": 3, "avg_net": 0.8}},          # not a Fit, but the unseen part made money
+                   "DEM09": {"status": "no fit"},
+                   "DEM10": {"status": "not enough history", "reason": "100 finished days stored (need 120)", "bars": 100},
+                   "DEM11": {"status": "not enough evidence", "reason": "3 trades in the tuning part (need 5)", "test": {"n": 1, "avg_net": 2.0}}})
+        scanner.set_cfg(self.pid, {"budget": 5_000_000, "min_score": 0, "max_score": 0, "score_lab_gate": False, "validate": False, "max_per_sector": 0, "max_buys_per_day": 0,
+                                   "max_high_risk_pct": 0, "max_sector_pct": 0})
+        self._wide(self.pid)
+        r = scanner.scan(self.pid, force=True)
+        self.assertFalse(any("Score Lab" in c.get("result", "") for c in r["considered"]))      # switch off: no effect
+        pid2 = trading.create_profile("Gate", 5_000_000)
+        scanner.set_cfg(pid2, {"budget": 5_000_000, "min_score": 0, "max_score": 0, "score_lab_gate": True, "score_lab_value_fallback": False, "validate": False,
+                               "max_per_sector": 0, "max_buys_per_day": 0, "max_high_risk_pct": 0, "max_sector_pct": 0})
+        self._wide(pid2)
+        r = scanner.scan(pid2, force=True)
+        res = {c["symbol"]: c["result"] for c in r["considered"]}
+        self.assertEqual(res["DEM01"], "qualified")
+        self.assertEqual(res["DEM02"], "qualified")
+        self.assertIn("Skipped: not a Score Lab Fit and no positive test-part edge", res["DEM09"])
+        self.assertIn("Skipped: Score Lab needs 120 stored days", res["DEM10"])
+        self.assertIn("Skipped: not enough Score Lab trades", res["DEM11"])
+        notes = {c["symbol"]: c.get("lab_note") for c in r["considered"]}
+        self.assertEqual(notes["DEM01"], "Score Lab Fit")
+        self.assertIn("positive test-part edge (+0.80% over 3 trades)", notes["DEM02"])
+        self.assertTrue(any("not a Score Lab Fit" in n for n in r["notes"]))
+        bought = {b["symbol"] for b in r["bought"]}
+        self.assertFalse(bought & {"DEM09", "DEM10", "DEM11"})
+        # the Long-Term value way in: a KSE-30 / dividend value setup passes without a Fit
+        pid3 = trading.create_profile("Value", 5_000_000)
+        scanner.set_cfg(pid3, {"budget": 5_000_000, "min_score": 0, "max_score": 0, "score_lab_gate": True, "score_lab_value_fallback": True, "validate": False,
+                               "max_per_sector": 0, "max_buys_per_day": 0, "max_high_risk_pct": 0, "max_sector_pct": 0})
+        orig = horizon.classify
+
+        def cls(sym, *a, **k):
+            c = orig(sym, *a, **k)
+            if sym == "DEM09":
+                c = dict(c, horizon="long", fit="full")
+            return c
+        horizon.classify = cls
+        self.addCleanup(setattr, horizon, "classify", orig)
+        self._wide(pid3)
+        r = scanner.scan(pid3, force=True)
+        res = {c["symbol"]: c for c in r["considered"]}
+        self.assertEqual(res["DEM09"]["result"], "qualified")
+        self.assertIn("Long-Term value setup", res["DEM09"]["lab_note"])
+        self.assertIn("Skipped", res["DEM10"]["result"])                               # only Long-Term value setups get the way in
+
+    def test_extended_stocks_are_deferred_with_the_reason_in_the_scan_table(self):
+        from psx_app import dayscore as ds
+        ext = ds.zone_of(ds._bucket_stats([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (73, 1.0, False), (75, 1.8, False), (85, -2.0, False), (88, -1.0, True)]),
+                         {"score": 82.2})
+        self.assertTrue(ext["extended"])
+        self._lab({"DEM01": {"zone": ext, "status": "fits"}})
+        common = {"budget": 5_000_000, "min_score": 0, "max_score": 0, "validate": False, "max_per_sector": 0, "max_buys_per_day": 0, "max_high_risk_pct": 0, "max_sector_pct": 0}
+        scanner.set_cfg(self.pid, dict(common, skip_extended=True))
+        self._wide(self.pid)
+        r = scanner.scan(self.pid, force=True)
+        row = [c for c in r["considered"] if c["symbol"] == "DEM01"][0]
+        self.assertEqual(row["result"], "Skipped: Score 82.2 Extended \u2014 wait for 70-80 pullback")
+        self.assertTrue(row["extended"])
+        self.assertEqual(row["best_zone"], "70-80")
+        self.assertNotIn("DEM01", {b["symbol"] for b in r["bought"]})
+        self.assertTrue(any("flagged Extended" in n for n in r["notes"]))
+        self.assertEqual([c["result"] for c in r["considered"] if c["symbol"] == "DEM02"], ["qualified"])      # the others are not affected
+        pid2 = trading.create_profile("NoSkip", 5_000_000)
+        scanner.set_cfg(pid2, dict(common, skip_extended=False))
+        self._wide(pid2)
+        r = scanner.scan(pid2, force=True)
+        self.assertEqual([c["result"] for c in r["considered"] if c["symbol"] == "DEM01"], ["qualified"])
+        # a stock with no profitable zone is deferred too, with its own wording
+        self.assertEqual(ds.extended_reason(ds.zone_of(ds._bucket_stats([(85, -2.0, False)]), {"score": 91.0})),
+                         "Skipped: Score 91 Extended \u2014 no profitable score zone yet, wait for a lower score")
+        self.assertIsNone(ds.extended_reason(None))
+
+    def test_the_score_lab_switches_are_saved_and_on_the_settings_page(self):
+        self.assertEqual((scanner.DEFAULT_CFG["score_lab_gate"], scanner.DEFAULT_CFG["score_lab_value_fallback"], scanner.DEFAULT_CFG["skip_extended"]), (False, True, True))
+        scanner.set_cfg(self.pid, {"score_lab_gate": True, "score_lab_value_fallback": False, "skip_extended": False})
+        c = scanner.get_cfg(self.pid)
+        self.assertEqual((c["score_lab_gate"], c["score_lab_value_fallback"], c["skip_extended"]), (True, False, False))
+        from pathlib import Path
+        html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="scLabGate"', "Only buy stocks that pass Score Lab (Fit) or have positive Test-part edge", 'id="scLabValue"', 'id="scExtended"',
+                       "score_lab_gate:$('scLabGate').checked", "$('scLabGate').checked=!!c.score_lab_gate", "x.lab_note"):
+            self.assertIn(needle, html, needle)
+
+    def test_gate_sentences_for_each_score_lab_status(self):
+        from psx_app import dayscore as ds
+        self.assertEqual(ds.gate({"status": "fits"}), (True, "Score Lab Fit"))
+        self.assertTrue(ds.gate({"status": "no fit", "need_test": 2, "test": {"n": 2, "avg_net": 0.1}})[0])
+        self.assertFalse(ds.gate({"status": "no fit", "need_test": 2, "test": {"n": 1, "avg_net": 5.0}})[0])      # one trade is not an edge
+        self.assertFalse(ds.gate({"status": "no fit", "need_test": 2, "test": {"n": 4, "avg_net": 0.0}})[0])
+        self.assertFalse(ds.gate({"status": "not enough history", "reason": "80 finished days stored (need 120)"})[0])
 
     def test_min_score_and_paused_and_market_closed(self):
         scanner.set_cfg(self.pid, {"budget": 300000, "min_score": 99.9, "max_score": 0})
@@ -6888,6 +7000,7 @@ class TestAutoBuyGuards(Base):
             orig = getattr(signals, name)
             setattr(signals, name, fn)
             self.addCleanup(setattr, signals, name, orig)
+        self._lab({})
 
     def set_sector(self, sector, *symbols):
         with db.tx() as c:
@@ -8374,9 +8487,30 @@ class TestHorizonRulesAndTableTask(Base):
             self.assertIn("need 5", row["reason"])
         self.assertIn("zone", row)
 
+    def test_lab_row_is_a_fresh_cached_score_lab_row_for_any_stock(self):
+        from psx_app import dayscore as ds
+        xmlstore.save_history("CCM", self.bars(205), "test", eod_fetched=True)
+        with db.tx() as c:
+            c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier,volume) VALUES('CCM','Cherat',10000,'HIGH',900000)")
+        ds.clear_zone_cache()
+        a = ds.lab_row("CCM")
+        self.assertIn(a["status"], ("fits", "no fit", "not enough evidence"))
+        self.assertIs(ds.lab_row("CCM"), a)                                            # kept for 15 minutes
+        self.assertEqual(ds.zone_for("CCM"), a.get("zone"))
+        ok, why = ds.gate(a)
+        self.assertIsInstance(ok, bool)
+        self.assertTrue(why)
+        xmlstore.save_history("TINY", self.bars(60), "test", eod_fetched=True)
+        t = ds.lab_row("TINY")
+        self.assertEqual(t["status"], "not enough history")
+        self.assertFalse(ds.gate(t)[0])
+        self.assertIn("120 stored days", ds.gate(t)[1])
+
     def test_the_card_says_under_120_stored_days(self):
         self.assertIn("under 120 stored days", self.html)
         self.assertNotIn("~320", self.html)
+
+    GOOD_ROWS = [(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (73, 1.0, False), (75, 1.8, False), (85, -2.0, False), (88, -1.0, True)]
 
     def _buckets(self, rows):
         from psx_app import dayscore as ds
@@ -8384,14 +8518,19 @@ class TestHorizonRulesAndTableTask(Base):
 
     def test_each_stock_gets_its_best_score_band_by_profit_factor(self):
         from psx_app import dayscore as ds
-        # (score, net %, in test part): 70-80 wins and loses little, 60-70 is mixed, 80+ loses
-        rows = [(72, 2.0, False), (74, 1.5, False), (78, -0.5, True), (77, 2.5, True),
+        # (score, net %, in test part): 70-80 has 6 trades and a strong profit factor, 50-60 has only 3 (a fluke with an even higher one), 80+ loses
+        rows = [(72, 2.0, False), (74, 1.5, False), (78, -0.5, True), (77, 2.5, True), (75, 1.8, False), (79, 1.2, True),
                 (65, 1.0, False), (66, -1.0, False), (68, 0.4, True),
-                (85, -2.0, False), (88, -1.0, True), (83, 0.5, False), (55, 0.2, False), (56, 0.1, True)]
+                (55, 3.0, False), (56, 2.5, False), (57, 3.5, True),
+                (85, -2.0, False), (88, -1.0, True), (83, 0.5, False)]
         z = ds.zone_of(self._buckets(rows), {"score": 82.0})
         self.assertEqual(z["best"]["label"], "70-80")
+        self.assertEqual(z["best"]["n"], 6)
+        pf5060 = [b for b in z["bands"] if b["label"] == "50-60"][0]
+        self.assertEqual(pf5060["n"], 3)
+        self.assertGreater(pf5060["profit_factor"], z["best"]["profit_factor"])        # the 3-trade band looks better on paper, but is not allowed to win
+        self.assertEqual(ds.BUCKET_MIN_TRADES, 5)
         self.assertGreater(z["best"]["profit_factor"], 3)
-        self.assertEqual(z["best"]["n"], 4)
         self.assertLess(z["high"]["avg_net"], 0)
         self.assertTrue(z["extended"])
         self.assertEqual(z["pill"], "Extended (>80) \u2014 Best Edge: 70-80")
@@ -8401,12 +8540,14 @@ class TestHorizonRulesAndTableTask(Base):
         self.assertIsNone(z2["pill"])
         self.assertEqual(z2["best"]["label"], "70-80")
         # an 80-100 band that made money is no warning
-        good_high = rows[:7] + [(85, 2.0, False), (88, 1.0, True), (83, 0.5, False)]
+        good_high = rows[:12] + [(85, 2.0, False), (88, 1.0, True), (83, 0.5, False)]
         self.assertFalse(ds.zone_of(self._buckets(good_high), {"score": 90.0})["extended"])
         # no 80-100 history at all: no evidence, no warning
-        self.assertFalse(ds.zone_of(self._buckets(rows[:7]), {"score": 90.0})["extended"])
-        # a band needs 3 trades to be "best"; none profitable: no best zone, the pill still warns
+        self.assertFalse(ds.zone_of(self._buckets(rows[:12]), {"score": 90.0})["extended"])
+        # a band needs 5 trades to be "best"; none profitable: no best zone, the pill still warns
         loser = [(72, -1.0, False), (74, -0.5, False), (76, -0.4, True), (85, -2.0, False)]
+        few = [(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (73, 1.0, False), (85, -2.0, False)]
+        self.assertIsNone(ds.zone_of(self._buckets(few), {"score": 90.0})["best"])      # 4 profitable trades are still too few
         z3 = ds.zone_of(self._buckets(loser), {"score": 90.0})
         self.assertIsNone(z3["best"])
         self.assertTrue(z3["extended"])
@@ -8416,7 +8557,7 @@ class TestHorizonRulesAndTableTask(Base):
     def test_opportunities_and_stock_detail_carry_the_zone_and_the_pill(self):
         from psx_app import dayscore as ds
         self.seed()
-        z = ds.zone_of(self._buckets([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (85, -2.0, False), (88, -1.0, True)]), {"score": 84.0})
+        z = ds.zone_of(self._buckets(self.GOOD_ROWS), {"score": 84.0})
         self.assertTrue(z["extended"])
         db.set_kv("dayscore_report", {"generated": util.iso(), "rules": ds.RULES, "params": {}, "rows": [
             {"symbol": "DEM01", "status": "fits", "zone": z, "train": {}, "test": {}}]})
