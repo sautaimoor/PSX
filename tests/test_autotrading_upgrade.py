@@ -325,7 +325,7 @@ class TestAutoTradingUpgrade(Base):
         self._set_company("DEM03", price_p=12_600, quote_updated=util.iso())
         self.assertEqual(pipeline.exits(self.pid, p, True, sell, note), 1)     # Stage 1 sells 10
         with db.tx() as c:
-            c.execute("INSERT OR REPLACE INTO signals(symbol,source,ts,verdict,reliable) VALUES('DEM03','psx',?,'STRONG SELL',1)", (util.iso(),))
+            c.execute("INSERT OR REPLACE INTO signals(symbol,source,ts,verdict,reliable) VALUES('DEM03','demo',?,'STRONG SELL',1)", (util.iso(),))
         self.assertEqual(pipeline.exits(self.pid, p, True, sell, note), 1)     # Stage 2 exits remaining 10 on STRONG SELL
         self.assertIn("STRONG SELL", sold[-1][2])
 
