@@ -55,7 +55,7 @@ class Base(unittest.TestCase):
         saved = dict(scanner.DEFAULT_CFG)
         self.addCleanup(lambda: (scanner.DEFAULT_CFG.clear(), scanner.DEFAULT_CFG.update(saved)))
         # The Asad back-test check, the horizon filter and the portfolio caps are switched off here too; the pipeline tests switch them on.
-        scanner.DEFAULT_CFG.update(max_rsi=0.0, max_gain_20d=0.0, max_gain_today=0.0, min_position=0, validate=False, max_high_risk_pct=0.0, max_sector_pct=0.0)
+        scanner.DEFAULT_CFG.update(max_rsi=0.0, max_gain_20d=0.0, max_gain_today=0.0, min_position=0, validate=False, max_high_risk_pct=0.0, max_sector_pct=0.0, risk="balanced")
         from psx_app import horizon as _hz
         _hz.clear_cache()
         self.addCleanup(_hz.clear_cache)
@@ -2349,8 +2349,8 @@ class TestNccpl(Base):
         flows = self.nc.parse_page(NC_PAGE)["flows"]
         sec = [r for r in flows if r["kind"] == "fipi_sector"]
         self.assertEqual((sec[0]["sec_code"], sec[0]["sector"], sec[0]["market"]), ("S0026", "Commercial Banks", "NDM" if False else "REG"))
-        tot = [r for r in sec if r["market"] == "TOTAL"][0]
-        self.assertEqual((tot["sec_code"], tot["sector"], tot["client"]), ("", "", "FOREIGN CORPORATES"))      # "---" is blank, and the total stays with its client
+        self.assertEqual({r["market"] for r in sec}, {"REG"})                                         # sector tables keep the regular market only: no TOTAL, BNB, NDM or FUT rows
+        self.assertTrue(all(r["sec_code"] for r in sec))
         sm = {(r["kind"], r["client"], r["market"]): r for r in flows if r["kind"].endswith("_sum")}
         self.assertEqual(sm[("fipi_sum", "FOREIGN CORPORATES", "EQUITY")]["net_val"], 11001805.0)
         self.assertEqual(sm[("fipi_sum", "ALL", "TOTAL")]["buy_val"], 2288775489.0)                      # a summary total is everybody, not the client above it
@@ -2733,8 +2733,8 @@ class TestNccplXml(Base):
     def test_the_real_file_is_read_in_full_and_dated_by_its_own_date_boxes(self):
         p = self.nc.parse_xml(self.xml)
         self.assertEqual(p["date"], "2026-12-04")                                                           # the file is named ..._20261205 but holds Friday 4 December
-        self.assertEqual(p["tables"], {"fipi": 10, "fipi_sector": 41, "lipi": 37, "lipi_sector": 130, "fipi_sum": 5, "lipi_sum": 16})   # the debt total under the debt rows is left out
-        self.assertEqual(len(p["flows"]), 239)
+        self.assertEqual(p["tables"], {"fipi": 10, "fipi_sector": 24, "lipi": 37, "lipi_sector": 68, "fipi_sum": 5, "lipi_sum": 16})   # sector tables: REG rows only; the debt total under the debt rows is left out
+        self.assertEqual(len(p["flows"]), 160)
         self.assertEqual({r["date"] for r in p["flows"]}, {"2026-12-04"})
         self.assertEqual(p["notes"], [])
         g = {(r["kind"], r["client"], r["market"]): r for r in p["flows"]}
@@ -2744,11 +2744,13 @@ class TestNccplXml(Base):
         self.assertEqual(g[("fipi_sum", "FOREIGN CORPORATES", "EQUITY")]["net_val"], -258607137.0)
         self.assertEqual(g[("fipi_sum", "ALL", "TOTAL")]["buy_val"], 2930856298.0)
         self.assertEqual(g[("fipi", "FOREIGN CORPORATES", "NDM")]["sell_val"], -510503350.0)
-        sec = [r for r in p["flows"] if r["kind"] == "lipi_sector" and r["market"] == "TOTAL"]
-        self.assertTrue(sec and all(r["sec_code"] == "" and r["sector"] == "" and r["client"] != "ALL" for r in sec))     # empty cells in a total row stay with their client
-        self.assertEqual(self.nc.save(p), {"var": 0, "flows": 239, "mfs": 0, "settle": 0})
+        sec = [r for r in p["flows"] if r["kind"].endswith("_sector")]
+        self.assertTrue(sec and all(r["market"] == "REG" and r["sec_code"] and r["client"] != "ALL" for r in sec))     # no BNB, FUT, NDM, GEM or total row in a sector table
+        tot = [r for r in p["flows"] if r["kind"] == "lipi" and r["market"] == "TOTAL"]
+        self.assertTrue(tot and all(r["sec_code"] == "" and r["sector"] == "" and r["client"] != "ALL" for r in tot))     # empty cells in a total row stay with their client
+        self.assertEqual(self.nc.save(p), {"var": 0, "flows": 160, "mfs": 0, "settle": 0})
         self.nc.save(p)
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 239)                            # the same day again replaces it
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 160)                            # the same day again replaces it
         s = self.nc.summary()
         self.assertEqual(s["flow_date"], "2026-12-04")
         self.assertEqual([r["client"] for r in s["flows"]["fipi"]][-1], "ALL")
@@ -2793,50 +2795,120 @@ class TestNccplXml(Base):
         h = ["CLIENT TYPE", "MARKET TYPE", "BUY VOLUME", "BUY VALUE - PKR", "SELL VOLUME", "SELL VALUE - PKR", "NET VOLUME", "NET VALUE - PKR", "USD"]
         return nc_xml([("FIPI Normal", {"fipiNormalDateFilter": day}, h, [["X", "GRAND-TOTAL", "1", "2", "(3)", "(4)", "1", str(net), "1"]])])
 
-    def test_the_inbox_reads_only_the_newest_file_once_and_never_moves_files(self):
+    def test_the_inbox_reads_each_new_or_changed_file_oldest_first_and_never_moves_files(self):
         self.assertEqual(self.nc.inbox_dir(), self.inbox)
-        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
-        self.drop("NCCPL_FIPI_LIPI_20261204.xml", self.day_xml("2026-12-03", 5))                            # older by its name: ignored
+        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)                                                 # holds Friday 4 December
+        self.drop("NCCPL_FIPI_LIPI_20261204.xml", self.day_xml("2026-12-03", 5))                            # an older file is read too (a missed day catches up)
         self.drop("notes.txt", "not xml")
         r = self.nc.run_inbox()
-        self.assertEqual((r["read"], r["failed"], r["waiting"]), (1, 0, 0))
-        self.assertIn("2026-12-04", r["messages"][0])
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 239)                           # only the 5 December file was read
+        self.assertEqual((r["read"], r["failed"], r["waiting"]), (2, 0, 0))
+        self.assertIn("2026-12-03", r["messages"][0])                                                       # oldest first
+        self.assertIn("2026-12-04", r["messages"][1])
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 160)
         self.assertEqual(sorted(p.name for p in self.inbox.iterdir() if p.is_file()),
                          ["NCCPL_FIPI_LIPI_20261204.xml", "NCCPL_FIPI_LIPI_20261205.xml", "README.txt", "notes.txt"])      # nothing moved or deleted
         self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 0, "messages": []})        # nothing is read twice
         st = self.nc.status()["inbox"]
         self.assertEqual((st["newest"], st["waiting"], st["files"]), ("NCCPL_FIPI_LIPI_20261205.xml", [], 2))
-        self.assertIn("data of 2026-12-04", st["done"][0])
+        self.assertIn("data of 2026-12-04", " ".join(st["done"]))
         self.assertTrue(self.nc.status()["last"]["ok"] and self.nc.status()["last"]["engine"] == "xml")
-        self.assertEqual(self.nc.run_inbox(quiet=0, force=True)["read"], 1)                                  # "Read folder now" reads it again on purpose
-        # the next day's file arrives: the newest one is taken, by the date in its name
+        self.assertEqual(self.nc.run_inbox(quiet=0, force=True)["read"], 2)                                  # "Scan folder now" reads them again on purpose
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 160)     # ... and nothing is doubled
+        # the next day's file arrives
         self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 7), age=60)
         self.assertEqual(self.nc.status()["inbox"]["waiting"], ["NCCPL_FIPI_LIPI_20261206.xml"])
         self.assertEqual(self.nc.run_inbox()["read"], 1)
         self.assertEqual(db.row("SELECT net_val FROM nccpl_flows WHERE date='2026-12-05'")["net_val"], 7.0)
         self.assertEqual(self.nc.run_inbox()["read"], 0)
-        # the file changes (the scheduler writes it again): it is read again
+        # the file changes (the scheduler writes it again): it is read again and the trade date is replaced
         self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 9), age=30)
         self.assertEqual(self.nc.run_inbox()["read"], 1)
         self.assertEqual(db.row("SELECT net_val FROM nccpl_flows WHERE date='2026-12-05'")["net_val"], 9.0)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-05'")["n"], 1)
 
-    def test_a_file_still_being_written_is_waited_for_not_replaced_by_an_older_one(self):
+    def test_only_files_named_like_the_nccpl_export_are_read(self):
+        for good in ("NCCPL_FIPI_LIPI_20261205.xml", "NCCPL_FIPI_LIPI_20261205_v2.xml", "nccpl_fipi_lipi_20261205 (1).xml"):
+            self.assertTrue(self.nc.FILE_RE.match(good), good)
+        for bad in ("report_final.xml", "NCCPL_FIPI_LIPI_2026-12-05.xml", "NCCPL_FIPI_LIPI_20261305.xml", "NCCPL_FIPI_LIPI_20261205.txt", "x_NCCPL_FIPI_LIPI_20261205.xml"):
+            self.assertFalse(self.nc.FILE_RE.match(bad), bad)
+        self.drop("old.xml", self.day_xml("2026-12-03", 1), age=600)
+        self.drop("NCCPL_FIPI_LIPI_2026-12-05.xml", self.day_xml("2026-12-04", 2), age=60)
+        r = self.nc.run_inbox()
+        self.assertEqual((r["read"], r["failed"], r["waiting"]), (0, 0, 0))
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 0)
+        self.assertEqual(self.nc.status()["inbox"]["files"], 0)
+        self.assertEqual({self.nc._file_day(self.inbox / n) for n in ("NCCPL_FIPI_LIPI_20261206.xml", "a_20261206_b.xml")}, {"2026-12-06"})
+        self.assertEqual(self.nc._file_day(self.inbox / "report_final.xml"), "")
+
+    def test_a_file_still_being_written_is_left_for_the_next_scan_while_the_others_are_read(self):
         self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
         self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 7), age=2)                      # touched a moment ago
         r = self.nc.run_inbox()
-        self.assertEqual((r["read"], r["waiting"]), (0, 1))
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 0)
+        self.assertEqual((r["read"], r["waiting"]), (1, 1))
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-05'")["n"], 0)
         self.assertEqual(self.nc.run_inbox(quiet=0)["read"], 1)
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 1)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-05'")["n"], 1)
 
-    def test_without_a_day_in_the_name_the_file_time_decides(self):
-        self.drop("old.xml", self.day_xml("2026-12-03", 1), age=600)
-        self.drop("new.xml", self.day_xml("2026-12-04", 2), age=60)
-        self.assertEqual(self.nc.run_inbox()["read"], 1)
-        self.assertEqual([r["date"] for r in db.rows("SELECT date FROM nccpl_flows")], ["2026-12-04"])
-        self.assertEqual({self.nc._file_day(self.inbox / n) for n in ("a_2026-12-06.xml", "a_20261206_b.xml", "a.2026.12.06.xml")}, {"2026-12-06"})
-        self.assertEqual(self.nc._file_day(self.inbox / "report_final.xml"), "")
+    def test_only_regular_market_rows_of_the_sector_tables_are_kept_and_a_trade_date_is_replaced_whole(self):
+        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
+        self.nc.run_inbox()
+        mk = {(r["kind"], r["market"]) for r in db.rows("SELECT DISTINCT kind, market FROM nccpl_flows WHERE kind LIKE '%\\_sector' ESCAPE '\\'")}
+        self.assertEqual(mk, {("fipi_sector", "REG"), ("lipi_sector", "REG")})
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE sector LIKE '%Debt%' OR sec_code='S0036'")["n"], 0)       # no bond (BNB) sector
+        db.rows("SELECT 1")
+        with db.tx() as c:                                                                                     # a leftover row of an earlier, longer version of the same day
+            c.execute("INSERT INTO nccpl_flows(date,kind,client,sec_code,sector,market,net_val) VALUES('2026-12-04','fipi_sector','OLD','S9999','Old','REG',1)")
+        self.nc.run_inbox(quiet=0, force=True)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE client='OLD'")["n"], 0)              # re-reading the date replaces it as a whole
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 160)
+
+    def test_the_folder_is_scanned_on_start_then_monday_to_friday_at_1930_and_2030(self):
+        from datetime import datetime
+        T = lambda d, h, m: datetime(2026, 12, d, h, m, tzinfo=config.TZ)                                      # 7 December 2026 is a Monday
+        self.nc._scan_boot["done"] = False
+        self.addCleanup(self.nc._scan_boot.update, done=True)
+        self.drop("NCCPL_FIPI_LIPI_20261204.xml", self.day_xml("2026-12-03", 1))
+        r = self.nc.maybe_scan(T(7, 9, 0))                                                                      # first look after the app starts
+        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "start"))
+        self.assertIsNone(self.nc.maybe_scan(T(7, 9, 1)))
+        self.assertIsNone(self.nc.maybe_scan(T(7, 19, 29)))
+        self.drop("NCCPL_FIPI_LIPI_20261207.xml", self.day_xml("2026-12-04", 2))
+        r = self.nc.maybe_scan(T(7, 19, 30))
+        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "19:30"))
+        self.assertIsNone(self.nc.maybe_scan(T(7, 19, 31)))                                                     # once per time per day
+        self.drop("NCCPL_FIPI_LIPI_20261207.xml", self.day_xml("2026-12-04", 3), age=20)
+        r = self.nc.maybe_scan(T(7, 20, 30))
+        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "20:30"))
+        self.assertIsNone(self.nc.maybe_scan(T(7, 22, 0)))
+        r = self.nc.maybe_scan(T(8, 21, 0))                                                                     # the app was down at 19:30 and 20:30: one catch-up scan, both times done
+        self.assertEqual(self.nc.status()["inbox"]["last_scan"]["trigger"], "20:30")
+        self.assertIsNone(self.nc.maybe_scan(T(8, 21, 1)))
+        self.assertIsNone(self.nc.maybe_scan(T(12, 19, 30)))                                                    # Saturday
+        self.assertIsNone(self.nc.maybe_scan(T(13, 20, 30)))                                                    # Sunday
+        self.assertTrue(self.nc.maybe_scan(T(14, 19, 30)) is not None)                                          # Monday again
+        self.assertTrue(self.nc.next_scan(T(11, 20, 31)).startswith("2026-12-14T19:30"))                       # Friday night -> Monday
+        self.assertTrue(self.nc.next_scan(T(9, 8, 0)).startswith("2026-12-09T19:30"))
+
+    def test_a_file_being_written_at_the_scan_time_is_looked_at_again_two_minutes_later(self):
+        from datetime import datetime
+        T = lambda h, m: datetime(2026, 12, 7, h, m, tzinfo=config.TZ)
+        self.nc._scan_boot["done"] = True
+        f = self.drop("NCCPL_FIPI_LIPI_20261207.xml", self.day_xml("2026-12-04", 2), age=0)
+        r = self.nc.maybe_scan(T(19, 30))
+        self.assertEqual((r["read"], r["waiting"]), (0, 1))
+        self.assertIsNone(self.nc.maybe_scan(T(19, 31)))
+        os.utime(f, (time.time() - 60, time.time() - 60))
+        r = self.nc.maybe_scan(T(19, 32))
+        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "retry"))
+        self.assertIsNone(self.nc.maybe_scan(T(19, 33)))
+
+    def test_scan_times_can_be_changed_and_are_checked(self):
+        self.assertEqual(self.nc.scan_times(), [(19, 30), (20, 30)])
+        self.assertEqual(self.nc.set_scan_times("21:00, 7:15"), [(7, 15), (21, 0)])
+        self.assertEqual(self.nc.status()["inbox"]["times"], ["07:15", "21:00"])
+        with self.assertRaises(ValueError):
+            self.nc.set_scan_times("25:00")
+        self.assertEqual(self.nc.set_scan_times(""), [(19, 30), (20, 30)])
 
     def test_a_file_that_cannot_be_read_is_reported_once_and_kept(self):
         self.drop("NCCPL_FIPI_LIPI_20261206.xml", "<NCCPL><Tab")
@@ -2883,7 +2955,7 @@ class TestNccplXml(Base):
         with c.session_transaction() as s:
             h = {"X-CSRF": s["csrf"]}
         self.assertEqual(c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()["messages"], ["No XML file is waiting in the folder"])
-        self.drop("fresh.xml", self.xml, age=0)                                                              # just written: the button still reads it
+        self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml, age=0)                                                              # just written: the button still reads it
         r = c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()
         self.assertEqual((r["read"], r["failed"]), (1, 0))
         self.assertEqual(c.post("/api/nccpl/inbox/run", json={}, headers=h).get_json()["read"], 1)           # and reads it again when pressed again
@@ -2891,14 +2963,16 @@ class TestNccplXml(Base):
         st = c.post("/api/nccpl/set", json={"inbox_dir": other}, headers=h).get_json()
         self.assertEqual((st["inbox"]["dir"], st["inbox"]["custom"]), (other, True))
         self.assertEqual(c.post("/api/nccpl/set", json={"inbox_dir": "nope"}, headers=h).status_code, 400)
+        self.assertEqual(c.post("/api/nccpl/set", json={"scan_times": "18:45,20:00"}, headers=h).get_json()["inbox"]["times"], ["18:45", "20:00"])
+        self.assertEqual(c.post("/api/nccpl/set", json={"scan_times": "6pm"}, headers=h).status_code, 400)
         up = c.post("/api/nccpl/import", headers=h, data={"file": (io.BytesIO(self.xml.encode("utf-8")), "NCCPL_FIPI_LIPI_20261205.xml")}, content_type="multipart/form-data")
         self.assertEqual((up.status_code, up.get_json()["date"]), (200, "2026-12-04"))                       # an XML file can also be picked by hand
         self.assertEqual(c.post("/api/nccpl/import", headers=h, data={"file": (io.BytesIO(b"<NCCPL/>"), "x.xml")}, content_type="multipart/form-data").status_code, 400)
         html = c.get("/").get_data(as_text=True)
-        for needle in ('id="ncInboxRun"', 'id="ncInboxDir"', "Daily XML folder", "/api/nccpl/inbox/run"):
+        for needle in ('id="ncInboxRun"', 'id="ncInboxDir"', 'id="ncInboxTimes"', "Daily XML folder", "Scan Folder Now", "19:30 and 20:30", "/api/nccpl/inbox/run"):
             self.assertIn(needle, html)
         with open(os.path.join(os.path.dirname(web.__file__), "scheduler.py"), encoding="utf-8") as fh:
-            self.assertIn("nccpl.run_inbox()", fh.read())                                                    # the scheduler looks at the folder on every tick
+            self.assertIn("nccpl.maybe_scan()", fh.read())                                                   # the scheduler asks every minute whether a scan is due
 
 
 class TestPush(Base):
@@ -3194,7 +3268,7 @@ class TestPush(Base):
 
 
 class TestMenu(Base):
-    """The top menu: four groups, and every page is still reachable from them."""
+    """The top menu: five groups (the last one is the Tutorial), and every page is still reachable from them."""
 
     def setUp(self):
         super().setUp()
@@ -3202,12 +3276,12 @@ class TestMenu(Base):
         c.post("/login", data={"password": "secret123"})
         self.html = c.get("/").get_data(as_text=True)
 
-    def test_four_groups_hold_every_page_once(self):
+    def test_five_groups_hold_every_page_once(self):
         groups = re.findall(r'<button data-g="(\w+)"', self.html)
-        self.assertEqual(groups, ["trade", "money", "research", "settings"])
+        self.assertEqual(groups, ["trade", "money", "research", "settings", "tutorial"])
         nav = self.html.split('<nav id="tabs"')[1].split("</nav>")[0]
         in_group = {g: re.findall(r'data-t="(\w+)"', body) for g, body in re.findall(r'<div class="grp[^"]*" data-g="(\w+)">(.*?)</div>', nav, re.S)}
-        self.assertEqual(in_group, {"trade": ["opp", "stk"], "money": ["prof", "port", "time", "ledg", "perf"], "research": ["lab", "mkt"], "settings": ["auto", "url", "mob"]})
+        self.assertEqual(in_group, {"trade": ["opp", "stk"], "money": ["prof", "port", "time", "ledg", "perf"], "research": ["lab", "mkt"], "settings": ["auto", "url", "mob"], "tutorial": ["tut"]})
         for pages in in_group.values():
             for t in pages:
                 self.assertIn(f'<section class="tab', self.html)
@@ -4847,6 +4921,26 @@ class TestScreener(Base):
         self.assertEqual(f("0899")[0], "S1111")
         self.assertEqual(f(None)[0], "S1111")
         self.assertEqual(f("Pharmaceuticals"), ("S1111", "Pharmaceuticals"))
+
+    def test_every_psx_sector_code_seen_on_the_live_portal_lands_in_the_right_nccpl_sector(self):
+        # Code -> name pairs read from the live PSX portal (company pages and the 04 Dec 2026 closing file); 130 KSE-100 / KMI-30 stocks.
+        named = {"0804": "Cement", "0807": "Commercial Banks", "0809": "Fertilizer", "0810": "Food & Personal Care Products",
+                 "0820": "Oil & Gas Exploration Companies", "0821": "Oil & Gas Marketing Companies", "0824": "Power Generation & Distribution",
+                 "0828": "Technology & Communication", "0829": "Textile Composite"}
+        want = {"0804": "S0005", "0807": "S0026", "0809": "S0007", "0810": "S0008", "0820": "S0019", "0821": "S0020", "0824": "S0023",
+                "0828": "S0028", "0829": "S0029"}
+        for code, nc in want.items():
+            self.assertEqual(self.nc.sector_for(code)[0], nc, named[code])
+            self.assertEqual(self.nc.sector_for(named[code])[0], nc, named[code])      # the name form agrees with the code form
+        everything = ["08%02d" % n for n in range(1, 40) if n not in (14, 17)]            # 0814 and 0817 are not used by the portal
+        for code in everything:
+            if code in want:
+                continue
+            got, pill = self.nc.sector_for(code)
+            self.assertEqual(got, "S1111", code)                                       # refineries, pharma, autos, textile spinning... are "All other Sectors"
+            self.assertNotEqual(pill, "Other sectors", code)                           # and each still has its own readable pill name
+        self.assertEqual(self.nc.sector_for("0825"), ("S1111", "Refinery"))
+        self.assertEqual(self.nc.sector_for("0813"), ("S1111", "Investment Banks"))
 
     # ---- the blended score ----
     def test_the_score_is_65_20_15_of_technicals_liquidity_and_sector_flow(self):
@@ -8455,7 +8549,7 @@ class TestHorizonRulesAndTableTask(Base):
             self.assertTrue(it["hz"]["active"], it["symbol"])                            # the Top 10 only lists BUY / STRONG BUY set-ups
 
     def test_the_page_shows_a_gray_watchlist_badge_and_a_watchlist_pill(self):
-        for needle in (".hz.watch{background:#eef0f3;color:#667085", "h.active===false?'watch':h.horizon", "['watch','Watchlist']", "c.hz.active===false",
+        for needle in (".hz.watch{background:#eef0f3;color:#667085", "h.active===false?'watch':h.horizon", "['watch','Waiting for BUY']", "c.hz.active===false",
                        "Watchlist: wait for BUY", "r.active===false?"):
             self.assertIn(needle, self.html, needle)
 
@@ -8614,6 +8708,622 @@ class TestHorizonRulesAndTableTask(Base):
             c = horizon.classify("DEM01")
         self.assertEqual((c["horizon"], c["fit"]), ("short", "full"))
         self.assertNotIn("early", c["label"].lower())
+
+
+class TestResearchTutorialAndWatch(TestHorizonRulesAndTableTask):
+    """Round 4: Score Lab drill-down charts, the + Research queue, Watchlist alerts, the Tutorial tab and SYSTEM_ARCHITECTURE.md."""
+
+    def _ccm(self, sym="CCM", n=205, seed=5, drift=0.0006):
+        xmlstore.save_history(sym, self.bars(n, seed, drift), "test", eod_fetched=True)
+        with db.tx() as c:
+            c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier,volume) VALUES(?,?,?,'HIGH',900000)", (sym, sym + " Ltd", 10000))
+        from psx_app import dayscore as ds
+        ds.clear_zone_cache()
+
+    def login(self):
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            tok = s["csrf"]
+        return c, {"X-CSRF": tok}
+
+    # ---- Score Lab drill-down: chart data and the plain-English verdict ----
+    def test_chart_data_compounds_the_trades_and_marks_the_split(self):
+        from psx_app import dayscore as ds
+        trades = [{"net_pct": 10.0, "exit_date": "2025-01-05", "test": False}, {"net_pct": -10.0, "exit_date": "2025-01-09", "test": False},
+                  {"net_pct": 5.0, "exit_date": "2025-02-01", "test": True}]
+        ch = ds.chart_data({"zone": {"bands": [{"label": "70-80", "n": 6}], "best": {"label": "70-80"}, "extended": False, "score": 71}}, trades)
+        self.assertEqual([p["cum"] for p in ch["cum"]], [10.0, -1.0, 3.95])            # 1.10, then x0.90 = 0.99, then x1.05 = 1.0395
+        self.assertEqual([p["test"] for p in ch["cum"]], [False, False, True])
+        self.assertEqual((ch["split"], ch["train_total"], ch["test_total"], ch["best"]), (2, -1.0, 5.0, "70-80"))
+        self.assertEqual(ds.chart_data({}, [])["cum"], [])
+
+    def test_verdict_summary_is_two_plain_sentences_per_status(self):
+        from psx_app import dayscore as ds
+        zone = ds.zone_of(ds._bucket_stats([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (73, 1.0, False), (75, 1.8, False), (77, 2.2, True),
+                                            (85, -2.0, False), (88, -1.0, True)]), {"score": 82.2})
+        row = {"status": "no fit", "bars": 205, "train": {"n": 6, "avg_net": -2.47, "win_rate": 33.0}, "test": {"n": 6, "avg_net": 0.61, "win_rate": 50.0}, "zone": zone,
+               "need_train": 5, "need_test": 2}
+        t = ds.verdict_summary(row)
+        self.assertTrue(t.startswith("No fit: the early tuning part lost -2.47% on average over 6 trades"), t)
+        self.assertIn("though the unseen test part improved to +0.61% over 6 trades", t)
+        self.assertIn("Best edge is in the 70-80 score band (+1.83% average over 6 trades)", t)
+        self.assertIn("today's score 82.2 is Extended", t)
+        self.assertEqual(len(re.findall(r"(?<=[a-z%0-9)])\. ", t)), 1, t)               # one full stop between the two sentences
+        fit = dict(row, status="fits", train={"n": 8, "avg_net": 1.2, "win_rate": 62.0}, test={"n": 7, "avg_net": 0.9, "win_rate": 57.0}, zone=dict(zone, extended=False, score=71))
+        self.assertTrue(ds.verdict_summary(fit).startswith("Fit: it passed on both parts, averaging +1.20% over 8 tuning trades and +0.90% over 7"), ds.verdict_summary(fit))
+        self.assertIn("avoid chasing above 80", ds.verdict_summary(fit))
+        self.assertTrue(ds.verdict_summary(dict(row, status="not enough evidence")).startswith("Not enough evidence"))
+        self.assertTrue(ds.verdict_summary({"status": "not enough history", "bars": 80}).startswith("Not enough history: only 80 finished days"))
+        none = dict(row, zone=ds.zone_of(ds._bucket_stats([(55, -1.0, False)]), {"score": 56}))
+        self.assertIn("No score band has paid yet with at least 5 trades", ds.verdict_summary(none))
+
+    def test_stock_detail_returns_chart_and_summary(self):
+        from psx_app import dayscore as ds
+        self._ccm()
+        d = ds.stock_detail("CCM", 40)
+        self.assertEqual(set(d["chart"]), {"bands", "best", "extended", "score", "cum", "split", "train_total", "test_total"})
+        self.assertEqual(len(d["chart"]["bands"]), 5)
+        self.assertEqual(len(d["chart"]["cum"]), d["chart"]["split"] + sum(1 for p in d["chart"]["cum"] if p["test"]))
+        self.assertTrue(d["summary"])
+        c, h = self.login()
+        r = c.get("/api/dayscore/stock/CCM?min_score=40").get_json()
+        self.assertIn("summary", r)
+        self.assertIn("chart", r)
+
+    def test_the_drill_down_page_has_charts_a_callout_and_a_more_detail_toggle(self):
+        for needle in ("function svgBandChart", "function svgCumChart", "Verdict &amp; fit summary", "class=\"callout ${cls}\"", "chartgrid", "id=\"labMore\"",
+                       "'Hide Detail':'More Detail'", "id=\"labMoreBox\" style=\"display:none", "Score band performance", "Cumulative simulated return",
+                       "LAB_MIN_BAND=5", "Trade-by-trade log"):
+            self.assertIn(needle, self.html, needle)
+        h = self.html
+        k = h.index("window.showLabStock=")
+        body = h[k:h.index("$('labMore').onclick", k)]
+        shown = body[body.index('<div class="callout'):body.index('id="labMoreBox"')]                  # what is visible before the button is pressed
+        self.assertNotIn("<table", shown)
+        built = body[:body.index('<div class="callout')]                                                # the tables are only put into the hidden box
+        for tbl in ("<th class=\"l\">Part</th><th>Points</th>", "Trade-by-trade log"):
+            self.assertIn(tbl, built, tbl)
+        self.assertIn("${d}</div>", body[body.index('id="labMoreBox"'):])
+
+    # ---- research queue ----
+    def test_research_queue_adds_removes_persists_and_tests_in_the_background(self):
+        from psx_app import dayscore as ds
+        self._ccm("CCM")
+        self._ccm("MFL", seed=9)
+        ds.research_set("CCM", True, run=False)
+        ds.research_set("mfl", True, run=False)
+        self.assertEqual(ds.research_queue(), ["CCM", "MFL"])
+        ds.research_set("CCM", True, run=False)                                         # adding twice changes nothing
+        self.assertEqual(ds.research_queue(), ["CCM", "MFL"])
+        ds.research_start(wait=True)
+        st = ds.research_status()
+        self.assertEqual([r["symbol"] for r in st["rows"]], ["CCM", "MFL"])
+        for r in st["rows"]:
+            self.assertIn(r["status"], ("fits", "no fit", "not enough evidence"))
+            self.assertTrue(r["summary"])
+            self.assertIn("tested_at", r)
+        self.assertIsNone(db.get_kv("dayscore_report", None))                           # the main Score Lab report is never touched
+        ds.research_set("CCM", False)
+        self.assertEqual((ds.research_queue(), [r["symbol"] for r in ds.research_status()["rows"]]), (["MFL"], ["MFL"]))
+        with self.assertRaises(ValueError):
+            ds.research_set("NOSUCH", True)
+        self.assertEqual(ds.research_clear()["symbols"], [])
+        self.assertEqual(db.get_kv("research_rows"), {})
+
+    def test_a_stock_taken_out_while_it_is_tested_does_not_come_back(self):
+        from psx_app import dayscore as ds
+        self._ccm("CCM")
+        ds.research_set("CCM", True, run=False)
+        real = ds.analyse
+
+        def slow(sym, tier, ms, with_trades=False):
+            ds.research_set(sym, False, run=False)                                      # removed during the test
+            return real(sym, tier, ms)
+        ds.analyse = slow
+        self.addCleanup(setattr, ds, "analyse", real)
+        ds.research_run()
+        self.assertEqual(db.get_kv("research_rows", {}), {})
+
+    def test_the_queue_is_limited(self):
+        from psx_app import dayscore as ds
+        with db.tx() as c:
+            for i in range(ds.QUEUE_MAX + 1):
+                c.execute("INSERT OR REPLACE INTO companies(symbol,name,price_p,tier) VALUES(?,?,?,'HIGH')", (f"QQ{i:02d}", "x", 1000))
+        for i in range(ds.QUEUE_MAX):
+            ds.research_set(f"QQ{i:02d}", True, run=False)
+        with self.assertRaises(ValueError):
+            ds.research_set(f"QQ{ds.QUEUE_MAX:02d}", True, run=False)
+
+    def test_research_queue_api_and_opportunities_flag(self):
+        self._ccm("CCM")
+        c, h = self.login()
+        r = c.post("/api/research/queue", json={"symbol": "CCM", "on": True}, headers=h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["symbols"], ["CCM"])
+        for _ in range(100):                                                            # the background test finishes
+            q = c.get("/api/research/queue").get_json()
+            if not q["running"] and q["rows"]:
+                break
+            time.sleep(0.1)
+        self.assertEqual([x["symbol"] for x in q["rows"]], ["CCM"])
+        self.assertEqual(c.get("/api/opportunities").get_json()["research"], ["CCM"])
+        self.assertEqual(c.post("/api/research/queue", json={"symbol": "ZZZZ", "on": True}, headers=h).status_code, 400)
+        self.assertEqual(c.post("/api/research/queue", json={"clear": True}, headers=h).get_json()["symbols"], [])
+        self.assertEqual(c.post("/api/research/queue", json={"symbol": "CCM"}).status_code, 403)    # CSRF is required
+        self.assertEqual(c.post("/api/research/queue/run", json={}, headers=h).status_code, 200)
+
+    def test_the_page_has_the_research_buttons_pills_and_watchlist_filter(self):
+        for needle in ("const researchBtn", "&#10003; In Research", "+ Research", "window.researchSym", "inResearch(sym)", "id=\"labQueueBar\"", "researchClear()",
+                       "Clear All", "class=\"qpill\"", "researchDrop(", "id=\"labQueuePanel\"", "labQueueRefresh", "['saved','Watchlist']", "['watch','Waiting for BUY']",
+                       "hf==='saved'?ws.has(c.symbol)", "const WATCH_TIP='Bookmark to Watchlist & alert via WAHA/Push when signal upgrades to BUY or hits Entry zone'",
+                       "const watchedSet", "&#9733; Watching", "const on=!watchedSet().has(s)"):
+            self.assertIn(needle, self.html, needle)
+
+    # ---- watchlist alerts ----
+    def _watch_setup(self, verdicts):
+        from psx_app import watchalerts
+        self.seed()
+        pid = trading.create_profile("W", 1_000_000)
+        trading.watch(pid, "DEM05", True)
+        sent = []
+        orig = (signals.best, waha.send_text, waha.configured)
+        signals.best = lambda sym: {"verdict": verdicts["v"], "source": "demo", "reliable": 1, "ts": util.iso()}
+        waha.send_text = lambda text, only=None: sent.append(text) or 1
+        waha.configured = lambda: True
+        self.addCleanup(lambda: (setattr(signals, "best", orig[0]), setattr(waha, "send_text", orig[1]), setattr(waha, "configured", orig[2])))
+        horizon.clear_cache()
+        return watchalerts, pid, sent
+
+    def test_watchlist_alert_fires_once_when_the_verdict_rises_to_buy(self):
+        v = {"v": "NEUTRAL"}
+        wa, pid, sent = self._watch_setup(v)
+        trading.update_profile(pid, {"whatsapp_on": 1})
+        self.assertEqual(wa.check(), 0)                                                 # first look: only remembers
+        v["v"] = "SELL"
+        self.assertEqual(wa.check(), 0)
+        v["v"] = "BUY"
+        horizon.clear_cache()
+        self.assertEqual(wa.check(), 1)
+        ev = db.row("SELECT * FROM events WHERE kind='watchalert'")
+        self.assertIn("DEM05 upgraded to BUY (was SELL)", ev["message"])
+        self.assertEqual(ev["profile_id"], pid)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("DEM05 upgraded to BUY", sent[0])
+        self.assertEqual(wa.check(), 0)                                                 # same state: no second alert
+        v["v"] = "STRONG BUY"
+        horizon.clear_cache()
+        self.assertEqual(wa.check(), 1)                                                 # BUY -> STRONG BUY is an upgrade too
+        v["v"] = "NEUTRAL"
+        self.assertEqual(wa.check(), 0)                                                 # a fall alerts nobody ...
+        v["v"] = "BUY"
+        horizon.clear_cache()
+        self.assertEqual(wa.check(), 1)                                                 # ... but the next rise does
+        feed = mobile.notifications(None, 0, 50, "any")["notifications"]
+        self.assertTrue([n for n in feed if n["type"] == "watchalert" and n["symbol"] == "DEM05"])
+
+    def test_watchlist_alert_needs_whatsapp_switched_on_and_forgets_unwatched_stocks(self):
+        v = {"v": "NEUTRAL"}
+        wa, pid, sent = self._watch_setup(v)
+        wa.check()
+        v["v"] = "BUY"
+        horizon.clear_cache()
+        wa.check()
+        self.assertEqual(sent, [])                                                      # whatsapp_on is 0: Timeline and push only
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM events WHERE kind='watchalert'")["n"], 1)
+        self.assertTrue(any(k.endswith(":DEM05") for k in db.get_kv("watch_alert_state")))
+        trading.watch(pid, "DEM05", False)
+        wa.check()
+        self.assertEqual(db.get_kv("watch_alert_state"), {})
+
+    def test_the_scheduler_runs_the_watch_alerts_and_the_feed_carries_them(self):
+        src = open(scheduler.__file__, encoding="utf-8").read()
+        self.assertIn("watchalerts.check()", src)
+        self.assertIn("'watchalert'", open(mobile.__file__, encoding="utf-8").read())
+
+    # ---- the Tutorial tab ----
+    def test_tutorial_tab_is_in_the_top_menu_after_settings_with_seven_sections(self):
+        h = self.html
+        self.assertLess(h.index('<button data-g="settings">Settings</button>'), h.index('<button data-g="tutorial">Tutorial</button>'))
+        for needle in ('<div class="grp" data-g="tutorial"><button data-t="tut">', 'id="t-tut"', 'id="tutQ"', "function tutFilter", "tutCount"):
+            self.assertIn(needle, h, needle)
+        for k in range(1, 8):
+            self.assertIn(f'id="tut{k}"', h)
+        for title in ("System overview &amp; daily workflow", "Data sources &amp; ingestion", "Blended scoring engine", "Investment horizons &amp; exit rules",
+                      "Score Lab &amp; the Asad (PyBroker) agent", "Risk management &amp; position sizing", "Automation &amp; alerts"):
+            self.assertIn(title, h, title)
+
+    def test_tutorial_numbers_match_the_code(self):
+        from psx_app import dayscore as ds, topstocks, charges as ch
+        sec = self.html[self.html.index('id="t-tut"'):self.html.index('id="t-lab"')]
+        txt = re.sub(r"<[^>]+>", " ", sec).replace("&gt;", ">").replace("&amp;", "&")
+        txt = " ".join(txt.split())
+        for key, h in horizon.HORIZONS.items():
+            self.assertIn("+%g%%" % h["target"], txt, key)
+        self.assertIn("-%g%% trailing" % horizon.HORIZONS["medium"]["trail"], txt)
+        self.assertIn("-%g%% trailing" % horizon.HORIZONS["long"]["trail"], txt)
+        self.assertEqual(topstocks.WEIGHTS, {"technicals": 65, "liquidity": 20, "flow": 15})
+        for needle in ("65%", "20%", "15%", "PKR 5 million", "120 stored days", "65% tuning / 35% unseen", "at least <b>5 historical trades</b>", "High-Risk cap 20%",
+                       "Sector cap 25%", "0.5% Safe", "1% Standard", "2% Aggressive", "Extended", "REG", "BNB", "NDM", "Watchlist (Value)", "STRONG BUY", "WAHA",
+                       "Firebase", "KSE-30", "Rs 3.50 per Rs 100,000", "Rs 0.65 per Rs 100,000"):
+            self.assertIn(needle, " ".join(re.sub(r"&gt;", ">", sec).split()).replace("&amp;", "&") if needle.startswith("at least <b>") else txt, needle)
+        self.assertEqual((ds.MIN_BARS_TOTAL, ds.TEST_FRAC, ds.BUCKET_MIN_TRADES), (120, 0.35, 5))
+        self.assertEqual((ch.SCHEDULE["trading_fee_per_lakh"], ch.SCHEDULE["secp_levy_per_lakh"]), (3.5, 0.65))
+        self.assertEqual((REAL_SCAN_DEFAULTS["max_high_risk_pct"], REAL_SCAN_DEFAULTS["max_sector_pct"], REAL_SCAN_DEFAULTS["max_score"]), (20.0, 25.0, 85.0))
+        self.assertEqual(ticket.RISK_OPTIONS, ((0.5, "Safe"), (1.0, "Standard"), (2.0, "Aggressive")))
+
+    def test_tutorial_tier_numbers_match_the_tier_defaults(self):
+        from psx_app import tiers
+        sec = self.html[self.html.index('id="t-tut"'):self.html.index('id="t-lab"')]
+        txt = " ".join(re.sub(r"<[^>]+>", " ", sec).split())
+        d = tiers.DEFAULTS
+        self.assertEqual((d["tier_low_pct"], d["tier_mid_pct"], d["tier_high_pct"]), (60.0, 30.0, 10.0))
+        for needle in ("Cautious 60% Low / 30% Medium / 10% High", "Auto-buy score of at least %g" % d["tier_mid_min_score"], "a hard -%g%% stop" % d["tier_high_stop"],
+                       "PKR 10 million", "0.5% of equity at risk", "Export All Settings (.json)", "Import Settings (.json)"):
+            self.assertIn(needle, txt, needle)
+        self.assertEqual((d["tier_risk_low"], d["tier_risk_mid"], d["tier_risk_high"], d["tier_high_min_turnover"]), (1.0, 1.0, 0.5, 10_000_000))
+
+    # ---- SYSTEM_ARCHITECTURE.md ----
+    @classmethod
+    def _arch(cls):
+        from pathlib import Path
+        return (Path(__file__).resolve().parent.parent / "SYSTEM_ARCHITECTURE.md").read_text(encoding="utf-8")
+
+    def test_system_architecture_lists_every_table_column_route_and_module(self):
+        doc = self._arch()
+        for m in re.finditer(r"CREATE TABLE IF NOT EXISTS (\w+)\((.*?)\);", db.SCHEMA, re.S):
+            self.assertIn(f"### `{m.group(1)}`", doc, m.group(1))
+            first_col = m.group(2).split()[0]
+            self.assertIn(f"`{first_col}`", doc, (m.group(1), first_col))
+        with open(web.__file__, encoding="utf-8") as f:
+            routes = re.findall(r'@app\.(?:get|post|route)\("([^"]+)"', f.read())
+        self.assertGreater(len(routes), 100)
+        for r in routes:
+            self.assertIn(f"`{r}`", doc, r)
+        for r in re.findall(r'add\("([^"]+)"', open(mobile.__file__, encoding="utf-8").read()):
+            self.assertIn("`/api/m/v1" + r + "`", doc, r)
+        from pathlib import Path
+        for f in sorted((Path(web.__file__).parent).glob("*.py")) + sorted((Path(web.__file__).parent / "agents").glob("*.py")):
+            if f.name != "__init__.py" or f.parent.name == "agents":
+                self.assertIn("`psx_app/" + (("agents/" if f.parent.name == "agents" else "") + f.name) + "`", doc, f.name)
+
+    def test_system_architecture_has_the_business_logic_a_reader_needs(self):
+        doc = self._arch()
+        for needle in ("Tech stack", "Directory structure", "scheduler tick", "Scoring formulas", "Investment horizons and exit rules", "Score Lab", "PyBroker",
+                       "Auto-trader execution lifecycle", "WAHA", "65% tuning / 35% unseen test", "BUCKET_MIN_TRADES = 5", "0.65 * technicals + 0.20 * liquidity + 0.15 * flow",
+                       "`REG`", "`BNB`", "research_queue", "watch_alert_state", "watchalerts.check()", "integer paisa", "Python 3.9 to 3.15", "+6%", "+15%", "+25%",
+                       "Watchlist (Value | Trend | Swing)", "Extended (>80)", "More Detail / Hide Detail", "X-CSRF", "Cautious 60 / 30 / 10", "nccpl_scan_times",
+                       "nccpl.maybe_scan()", "`nccpl_scan`", "NCCPL_FIPI_LIPI_YYYYMMDD*.xml", "never imported", "tiers.risk_spend"):
+            self.assertIn(needle, doc, needle)
+        self.assertEqual(doc.count("{{"), 0)                                            # no template placeholder left behind
+        self.assertNotIn("TODO", doc)
+
+
+class TestTieredAutoBuy(Base):
+    """Round 5: Auto-buy across Low / Medium / High Risk pools (Cautious 60/30/10 by default) with each tier's own rules."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed()
+        self.pid = trading.create_profile("Tier", 5_000_000)
+        self.strong = {"DEM01"}
+        self.sc = {}                                    # symbol -> Auto-buy score (default 80)
+        self.spec = {}                                  # symbol -> {"ok": [horizons with a set-up], "inflow": PKR, "known": bool}
+        self.turn = {}                                  # symbol -> 20-day average turnover (default PKR 50M)
+        with db.tx() as c:
+            for sym, tier in (("DEM01", "SAFE"), ("DEM02", "SAFE"), ("DEM09", "MEDIUM"), ("DEM10", "MEDIUM"), ("DEM11", "HIGH"), ("DEM12", "HIGH")):
+                c.execute("UPDATE companies SET tier=? WHERE symbol=?", (tier, sym))
+
+        def best(sym):
+            return {"symbol": sym, "verdict": "NEUTRAL", "reliable": 1, "ma_buy": 8, "ma_sell": 4, "rsi": 55.0, "macd": 0.5}
+
+        def get_signal(sym, **k):
+            v = "STRONG BUY" if sym in self.strong else "NEUTRAL"
+            return {"symbol": sym, "verdict": v, "source": "demo", "reliable": 1, "ts": util.iso(), "ma_buy": self.sc.get(sym, 80.0), "ma_sell": 0, "rsi": 58.0, "macd": 1.2}
+
+        def fake_classify(sym, comp=None, price=None, cfg=None, fetch_fund=False):
+            sp = self.spec.get(sym, {"ok": ["long", "medium", "short"]})
+            px = (comp["price_p"] / 100.0) if comp else 100.0
+            cards = {h: dict(horizon.plan(h, px, None, cfg), ok=h in sp["ok"], why=[f"{h} set-up"]) for h in horizon.HORIZONS}
+            first = next((h for h in horizon.ORDER if h in sp["ok"]), "short")
+            return {"symbol": sym, "price": px, "horizon": first, "fit": "full" if sp["ok"] else "partial", "label": horizon.HORIZONS[first]["label"], "also": [], "cards": cards,
+                    "plan": cards[first], "tech": {"atr": None}, "reasons": [], "active": True,
+                    "flow": {"known": sp.get("known", True), "inflow_5d": sp.get("inflow", 5_000_000.0), "sector": "Cement"}}
+
+        def fake_stats(sym):
+            return 5.0, 1_000_000.0, self.turn.get(sym, 50_000_000.0)
+        for mod, name, fn in ((signals, "best", best), (signals, "get_signal", get_signal), (horizon, "classify", fake_classify), (scanner, "_hist_stats", fake_stats),
+                              (scanner, "score", lambda ma_buy, *a, **k: float(ma_buy or 0))):               # the test passes each stock's score in as "ma_buy"
+            orig = getattr(mod, name)
+            setattr(mod, name, fn)
+            self.addCleanup(setattr, mod, name, orig)
+        self._lab({})
+        scanner.set_cfg(self.pid, {"budget": 5_000_000, "max_positions": 5, "risk": "tiered", "on": True, "validate": False, "max_buys_per_day": 0, "max_per_sector": 0, "min_turnover": 0})
+        self._wide(self.pid)
+
+    def run_scan(self):
+        return scanner.scan(self.pid, force=True)
+
+    def reset(self):
+        """Forget what was bought so far (holdings, trades, cooldowns) and give the cash back."""
+        with db.tx() as c:
+            c.execute("DELETE FROM holdings WHERE profile_id=?", (self.pid,))
+            c.execute("DELETE FROM trades WHERE profile_id=?", (self.pid,))
+            c.execute("UPDATE profiles SET cash_p=start_cash_p WHERE id=?", (self.pid,))
+        db.set_kv(f"scan_last:{self.pid}", None)
+
+    def row(self, res, sym):
+        return next(r for r in res["considered"] if r["symbol"] == sym)
+
+    # ---- settings ----
+    def test_the_default_is_tiered_with_the_cautious_60_30_10_split(self):
+        self.assertEqual(REAL_SCAN_DEFAULTS["risk"], "tiered")
+        self.assertEqual((REAL_SCAN_DEFAULTS["tier_low_pct"], REAL_SCAN_DEFAULTS["tier_mid_pct"], REAL_SCAN_DEFAULTS["tier_high_pct"]), (60.0, 30.0, 10.0))
+        from psx_app import tiers
+        self.assertEqual(tiers.preset_of(REAL_SCAN_DEFAULTS), "cautious")
+        self.assertEqual((REAL_SCAN_DEFAULTS["tier_risk_low"], REAL_SCAN_DEFAULTS["tier_risk_mid"], REAL_SCAN_DEFAULTS["tier_risk_high"]), (1.0, 1.0, 0.5))
+        self.assertEqual((REAL_SCAN_DEFAULTS["tier_mid_min_score"], REAL_SCAN_DEFAULTS["tier_high_min_turnover"], REAL_SCAN_DEFAULTS["tier_high_stop"]), (72.0, 10_000_000, 2.5))
+        self.assertEqual(tiers.HORIZONS, {"low": ("long", "medium"), "mid": ("medium", "short"), "high": ("short",)})
+
+    def test_the_split_must_add_up_to_100_and_presets_set_all_three(self):
+        from psx_app import tiers
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(self.pid, {"tier_low_pct": 50, "tier_mid_pct": 30, "tier_high_pct": 30})
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(self.pid, {"tier_preset": "yolo"})
+        with self.assertRaises(trading.OrderError):
+            scanner.set_cfg(self.pid, {"tier_risk_high": 9})
+        c = scanner.set_cfg(self.pid, {"tier_preset": "growth"})
+        self.assertEqual((c["tier_low_pct"], c["tier_mid_pct"], c["tier_high_pct"]), (25.0, 45.0, 30.0))
+        self.assertEqual(tiers.preset_of(c), "growth")
+        c = scanner.set_cfg(self.pid, {"tier_low_pct": 70, "tier_mid_pct": 20, "tier_high_pct": 10})
+        self.assertEqual(tiers.preset_of(c), "custom")
+        self.assertEqual(scanner.set_cfg(self.pid, {"risk": "balanced"})["risk"], "balanced")              # the old modes still work
+        with self.assertRaises(ValueError):
+            tiers.check_split(60, 30, 20)
+
+    # ---- Low Risk ----
+    def test_low_risk_buys_long_term_first_and_sizes_a_stop_out_to_one_percent_of_equity(self):
+        r = self.run_scan()
+        b = r["bought"][0]
+        self.assertEqual((b["symbol"], b["horizon"], b["tier"]), ("DEM01", "long", "low"))
+        h = db.row("SELECT * FROM holdings WHERE profile_id=? AND symbol='DEM01'", (self.pid,))
+        equity = trading.portfolio(self.pid)["scorecard"]["equity"]
+        self.assertAlmostEqual(h["cost_p"] / 100.0, 5_000_000 * 0.01 / 0.08, delta=5_000_000 * 0.01 / 0.08 * 0.01)          # 1% of PKR 5M lost at an 8% stop = PKR 625,000
+        self.assertEqual((h["horizon"], h["trail_pct"]), ("long", 8.0))
+        self.assertTrue(r["bought"][0]["amount"] < 3_000_000)                                                   # inside the 60% pool (PKR 3M)
+
+    def test_low_risk_takes_medium_term_when_there_is_no_long_term_set_up_and_never_short_term(self):
+        self.spec["DEM01"] = {"ok": ["medium", "short"]}
+        b = self.run_scan()["bought"][0]
+        self.assertEqual(b["horizon"], "medium")
+        self.reset()
+        self.spec["DEM01"] = {"ok": ["short"]}
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertIn("Low Risk stocks are bought for Long-Term or Medium-Term set-ups only", self.row(r, "DEM01")["result"])
+
+    # ---- Medium Risk ----
+    def test_medium_risk_needs_a_score_of_72_and_institutions_buying_the_sector(self):
+        self.strong = {"DEM09"}
+        self.sc["DEM09"] = 71.0
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertIn("below minimum 72", self.row(r, "DEM09")["result"])
+        self.sc["DEM09"] = 72.0
+        self.spec["DEM09"] = {"ok": ["short"], "inflow": -2_000_000.0}
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertIn("net buyers of Cement", self.row(r, "DEM09")["result"])
+        self.spec["DEM09"] = {"ok": ["short"], "known": False, "inflow": None}
+        self.assertIn("no saved NCCPL data", self.row(self.run_scan(), "DEM09")["result"])
+        self.spec["DEM09"] = {"ok": ["short"], "inflow": 1_000_000.0}
+        b = self.run_scan()["bought"][0]
+        self.assertEqual((b["symbol"], b["horizon"], b["tier"]), ("DEM09", "short", "mid"))                   # Short-Term is allowed for Medium Risk
+        self.assertLessEqual(b["amount"], 5_000_000 * 0.30)
+
+    def test_medium_risk_prefers_medium_term_and_refuses_long_term_only_set_ups(self):
+        self.strong = {"DEM09"}
+        self.spec["DEM09"] = {"ok": ["long", "medium", "short"]}
+        self.assertEqual(self.run_scan()["bought"][0]["horizon"], "medium")
+        self.reset()
+        self.spec["DEM09"] = {"ok": ["long"]}
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertIn("Medium Risk stocks are bought for Medium-Term or Short-Term set-ups only", self.row(r, "DEM09")["result"])
+
+    # ---- High Risk ----
+    def test_high_risk_is_short_term_only_with_a_hard_2_5_percent_stop_and_half_a_percent_risk(self):
+        self.strong = {"DEM11"}
+        self.spec["DEM11"] = {"ok": ["medium"]}
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertIn("High Risk stocks are bought for Short-Term set-ups only", self.row(r, "DEM11")["result"])
+        self.spec["DEM11"] = {"ok": ["short", "medium"]}
+        db.set_kv(f"scan:{self.pid}", dict(scanner.get_cfg(self.pid), budget=1_000_000))                          # a PKR 1M budget: the 10% pool is PKR 100,000
+        b = self.run_scan()["bought"][0]
+        self.assertEqual((b["symbol"], b["horizon"], b["tier"]), ("DEM11", "short", "high"))
+        h = db.row("SELECT * FROM holdings WHERE profile_id=? AND symbol='DEM11'", (self.pid,))
+        px = db.row("SELECT price_p FROM companies WHERE symbol='DEM11'")["price_p"]
+        self.assertAlmostEqual(h["stop_p"], px * 0.975, delta=1.5)                                                # hard -2.5% stop
+        self.assertIsNone(h["trail_pct"])
+        self.assertLessEqual(h["cost_p"] / 100.0, 100_000 * 1.001)                                                # inside the 10% pool even though 0.5% risk would allow PKR 1M
+
+    def test_high_risk_sizing_uses_half_a_percent_of_equity_when_the_pool_is_large_enough(self):
+        self.strong = {"DEM11"}
+        self.spec["DEM11"] = {"ok": ["short"]}
+        scanner.set_cfg(self.pid, {"tier_low_pct": 0, "tier_mid_pct": 0, "tier_high_pct": 100})                    # the whole budget is the High Risk pool
+        db.execute = None
+        with db.tx() as c:
+            c.execute("UPDATE profiles SET max_alloc_pct=100 WHERE id=?", (self.pid,))
+        self.run_scan()
+        h = db.row("SELECT * FROM holdings WHERE profile_id=? AND symbol='DEM11'", (self.pid,))
+        self.assertAlmostEqual(h["cost_p"] / 100.0, 5_000_000 * 0.005 / 0.025, delta=10_000)                      # 0.5% of PKR 5M lost at a 2.5% stop = PKR 1,000,000
+
+    def test_high_risk_is_skipped_when_extended_even_with_the_extended_switch_off(self):
+        from psx_app import dayscore as ds
+        self.strong = {"DEM11"}
+        self.spec["DEM11"] = {"ok": ["short"]}
+        scanner.set_cfg(self.pid, {"skip_extended": False})
+        ext = ds.zone_of(ds._bucket_stats([(72, 2.0, False), (74, 1.5, False), (78, 2.5, True), (73, 1.0, False), (75, 1.8, False), (85, -2.0, False), (88, -1.0, True)]), {"score": 82.2})
+        self._lab({"DEM11": {"zone": ext}})
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertIn("Extended", self.row(r, "DEM11")["result"])
+        self.strong = {"DEM01"}
+        self.spec["DEM01"] = {"ok": ["long"]}
+        self._lab({"DEM01": {"zone": ext}})
+        self.assertEqual(self.run_scan()["bought"][0]["symbol"], "DEM01")                                         # Low Risk follows the switch, which is off
+
+    def test_high_risk_needs_ten_million_of_daily_turnover_even_when_the_general_floor_is_off(self):
+        self.strong = {"DEM11"}
+        self.spec["DEM11"] = {"ok": ["short"]}
+        self.turn["DEM11"] = 9_000_000.0
+        r = self.run_scan()
+        self.assertEqual(r["bought"], [])
+        self.assertNotIn("DEM11", [x["symbol"] for x in r["considered"]])                                          # never even shortlisted
+        self.assertTrue(any("average daily turnover under" in n for n in r["notes"]))
+        self.turn["DEM11"] = 10_000_000.0
+        self.assertEqual(self.run_scan()["bought"][0]["symbol"], "DEM11")
+
+    def test_a_full_pool_keeps_its_tier_out_of_the_shortlist_and_unrated_stocks_are_never_bought(self):
+        self.strong = {"DEM11", "DEM12", "DEM01"}
+        self.spec["DEM11"] = self.spec["DEM12"] = {"ok": ["short"]}
+        scanner.set_cfg(self.pid, {"budget": 1_000_000, "min_position": 20000, "max_positions": 5})
+        r = self.run_scan()
+        self.assertEqual(sorted(b["symbol"] for b in r["bought"] if b["tier"] == "high"), ["DEM11"])             # the 10% pool (PKR 100,000) takes one stock
+        db.set_kv(f"scan_last:{self.pid}", None)
+        r2 = self.run_scan()
+        self.assertTrue(any("pool of their risk tier is already full" in n for n in r2["notes"]))
+        self.assertNotIn("DEM12", [x["symbol"] for x in r2["considered"]])
+        with db.tx() as c:
+            c.execute("UPDATE companies SET tier='UNRATED' WHERE symbol='DEM02'")
+        self.assertNotIn("DEM02", [x["symbol"] for x in self.run_scan()["considered"]])
+        from psx_app import tiers
+        self.assertEqual(tiers.gate(scanner.get_cfg(self.pid), {"tier": "UNRATED"}, 90, {}, ["short"])[0][:8], "Skipped:")
+
+    def test_pools_are_tracked_in_the_exposure_and_shown_on_the_scan_state(self):
+        self.run_scan()
+        e = pipeline.exposure(self.pid)
+        self.assertEqual(set(e["tiers"]), {"SAFE", "MEDIUM", "HIGH"})
+        self.assertAlmostEqual(sum(e["tiers"].values()), e["total"], places=2)
+        self.assertGreater(e["tiers"]["SAFE"], 0)
+        st = scanner.state(self.pid)["tiers"]
+        self.assertEqual((st["on"], st["preset"]), (True, "cautious"))
+        pools = {x["tier"]: x for x in st["pools"]}
+        self.assertEqual([pools[k]["pool"] for k in ("low", "mid", "high")], [3_000_000.0, 1_500_000.0, 500_000.0])
+        self.assertGreater(pools["low"]["used"], 0)
+        self.assertAlmostEqual(pools["low"]["free"], pools["low"]["pool"] - pools["low"]["used"], places=1)
+        self.assertIn("Long-Term and Medium-Term", pools["low"]["rules"])
+
+    def test_the_old_modes_do_not_use_the_tier_rules(self):
+        scanner.set_cfg(self.pid, {"risk": "balanced", "horizons": ["short"]})
+        self.strong = {"DEM01"}
+        self.spec["DEM01"] = {"ok": ["short"]}
+        b = self.run_scan()["bought"]
+        self.assertEqual(b[0]["tier"], None)
+        self.assertEqual(b[0]["horizon"], "short")                                                                 # a Low Risk stock bought for Short-Term: only tiered mode forbids that
+
+    def test_settings_page_has_the_tier_controls_and_the_api_saves_them(self):
+        html = web.create_app().test_client()
+        c = web.create_app().test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as s:
+            h = {"X-CSRF": s["csrf"]}
+        page = c.get("/").get_data(as_text=True)
+        for needle in ('value="tiered"', 'id="tierBox"', 'id="tPreset"', "Cautious 60 / 30 / 10", 'id="tLow"', 'id="tMid"', 'id="tHigh"', 'id="tRiskHigh"', 'id="tMidScore"', 'id="tHiTurn"',
+                       'id="tHiStop"', 'id="tierTable"', "function tierBody", "tierBadge(x.tier)", "...tierBody()"):
+            self.assertIn(needle, page, needle)
+        r = c.post(f"/api/scan/{self.pid}/config", json={"tier_preset": "balanced"}, headers=h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        st = c.get(f"/api/scan/{self.pid}").get_json()
+        self.assertEqual((st["config"]["tier_low_pct"], st["tiers"]["preset"]), (40.0, "balanced"))
+        self.assertEqual(c.post(f"/api/scan/{self.pid}/config", json={"tier_low_pct": 10, "tier_mid_pct": 10, "tier_high_pct": 10}, headers=h).status_code, 400)
+
+
+class TestSettingsBackup(Base):
+    """Round 5: Export All Settings / Import Settings (.json)."""
+
+    def setUp(self):
+        super().setUp()
+        self.pid = trading.create_profile("Backup", 2_000_000)
+        self.c = web.create_app().test_client()
+        self.c.post("/login", data={"password": "secret123"})
+        with self.c.session_transaction() as s:
+            self.h = {"X-CSRF": s["csrf"]}
+
+    def test_the_export_holds_every_section_and_no_secret(self):
+        db.set_setting("waha_api_key", "TOPSECRET")
+        scanner.set_cfg(self.pid, {"budget": 400000, "tier_preset": "growth", "hz_short_target": 7})
+        r = self.c.get(f"/api/settings/export/{self.pid}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("attachment; filename=\"psx-settings-Backup-", r.headers["Content-Disposition"])
+        self.assertNotIn("TOPSECRET", r.get_data(as_text=True))
+        d = r.get_json()
+        self.assertEqual((d["format"], d["version"], d["profile"]["name"]), ("psx-smart-advisor-settings", 1, "Backup"))
+        self.assertEqual(set(d), {"format", "version", "exported_at", "note", "profile", "risk_and_costs", "autopilot", "auto_buy", "asad", "agent_watch", "switches"})
+        self.assertEqual((d["auto_buy"]["budget"], d["auto_buy"]["tier_high_pct"], d["auto_buy"]["hz_short_target"]), (400000.0, 30.0, 7))
+        self.assertEqual(d["risk_and_costs"]["fee_bps"], 15)
+        self.assertEqual(d["autopilot"]["max_loss_pct"], 10.0)
+        self.assertEqual(d["asad"]["max_positions"], 5)
+        self.assertNotIn("on", d["auto_buy"])
+        self.assertNotIn("on", d["asad"])
+        for k in ("waha_api_key", "waha_url", "password_hash"):
+            self.assertNotIn(k, json.dumps(d))
+        self.assertEqual(set(d["switches"]), {"autopilot_on", "paused", "auto_buy_on", "auto_sell", "asad_on", "agent_watch_mode"})
+
+    def test_an_import_restores_numbers_but_never_touches_the_on_off_switches(self):
+        scanner.set_cfg(self.pid, {"budget": 400000, "tier_preset": "growth", "min_score": 61, "horizons": ["medium", "long"], "hz_long_target": 30, "on": True})
+        db.set_setting("fee_bps", 22)
+        trading.update_profile(self.pid, {"max_loss_pct": 7, "interval_min": 30})
+        backup = self.c.get(f"/api/settings/export/{self.pid}").get_json()
+        # change everything, switch auto-buy off, then restore
+        scanner.set_cfg(self.pid, {"budget": 100000, "tier_preset": "cautious", "min_score": 50, "horizons": ["short"], "hz_long_target": 0, "on": False})
+        db.set_setting("fee_bps", 15)
+        trading.update_profile(self.pid, {"max_loss_pct": 12, "interval_min": 60})
+        r = self.c.post(f"/api/settings/import/{self.pid}", json={"data": backup}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        out = r.get_json()
+        self.assertEqual(out["errors"], {})
+        self.assertEqual(set(out["applied"]), {"risk_and_costs", "autopilot", "auto_buy", "asad", "agent_watch"})
+        cfg = scanner.get_cfg(self.pid)
+        self.assertEqual((cfg["budget"], cfg["tier_low_pct"], cfg["min_score"], cfg["horizons"], cfg["hz_long_target"]), (400000.0, 25.0, 61.0, ["medium", "long"], 30.0))
+        self.assertEqual(cfg["on"], False)                                                                         # the switch stayed as it was (off), although the backup was made with it on
+        self.assertEqual(db.get_setting("fee_bps"), 22)
+        p = trading.get_profile(self.pid)
+        self.assertEqual((p["max_loss_pct"], p["interval_min"]), (7.0, 30))
+        self.assertTrue(db.row("SELECT 1 FROM events WHERE profile_id=? AND message LIKE 'Imported a settings backup%'", (self.pid,)))
+
+    def test_a_bad_part_is_refused_with_a_reason_and_the_other_parts_still_apply(self):
+        d = self.c.get(f"/api/settings/export/{self.pid}").get_json()
+        d["auto_buy"].update(tier_low_pct=50, tier_mid_pct=30, tier_high_pct=30, min_score=77)
+        d["risk_and_costs"].update(low_vol=3.0, high_vol=2.0, fee_bps=18)
+        d["autopilot"]["max_loss_pct"] = 8
+        out = self.c.post(f"/api/settings/import/{self.pid}", json={"data": d}, headers=self.h).get_json()
+        self.assertIn("add up to 100", out["errors"]["auto_buy"])
+        self.assertIn("low_vol must be below high_vol", out["errors"]["risk_and_costs"])
+        self.assertEqual(db.get_setting("fee_bps"), 15)                                                            # a section is all or nothing
+        self.assertEqual(trading.get_profile(self.pid)["max_loss_pct"], 8.0)                                       # the good section went through
+        d["risk_and_costs"] = {"fee_bps": "lots", "signal_source": "nope", "mystery": 1}
+        out = self.c.post(f"/api/settings/import/{self.pid}", json={"data": d}, headers=self.h).get_json()
+        self.assertIn("fee_bps must be a number", out["errors"]["risk_and_costs"])
+        self.assertIn("signal_source must be auto, psx or investing", out["errors"]["risk_and_costs"])
+        self.assertIn("risk_and_costs.mystery: not a setting this backup restores", out["skipped"])
+
+    def test_files_that_are_not_backups_are_refused(self):
+        for bad in (None, [], {"format": "something-else"}, {"format": "psx-smart-advisor-settings", "version": 99}, {"format": "psx-smart-advisor-settings"}):
+            self.assertEqual(self.c.post(f"/api/settings/import/{self.pid}", json={"data": bad}, headers=self.h).status_code, 400, bad)
+        self.assertEqual(self.c.post(f"/api/settings/import/{self.pid}", json={"data": {}}).status_code, 403)       # CSRF header needed
+        self.assertEqual(self.c.get("/api/settings/export/999").status_code, 400)
+        self.assertEqual(web.create_app().test_client().get(f"/api/settings/export/{self.pid}").status_code, 401)
+
+    def test_the_settings_page_has_the_buttons_at_the_top_of_auto_trading(self):
+        page = self.c.get("/").get_data(as_text=True)
+        for needle in ('id="btnExport"', "Export All Settings (.json)", 'id="btnImport"', "Import Settings (.json)", 'id="fileImport"', "/api/settings/export/", "/api/settings/import/",
+                       "psx-smart-advisor-settings"):
+            self.assertIn(needle, page, needle)
+        self.assertLess(page.index('id="bkBar"'), page.index('id="s-ap"'))
+        self.assertLess(page.index('<button data-s="auto" class="on">Auto-Trading'), page.index('id="bkBar"'))
 
 
 if __name__ == "__main__":

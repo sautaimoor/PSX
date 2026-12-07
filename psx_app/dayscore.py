@@ -550,6 +550,69 @@ def run_report(params=None, progress=None):
     return rep
 
 
+def _sg(x, d=2):
+    return "%+.*f%%" % (d, x)
+
+
+def chart_data(row, trades):
+    """What the drill-down charts draw: the five score bands (win rate, average net, trades) and the cumulative simulated return after every trade,
+    tuning part first, then the unseen test part. `trades` are the stock's non-overlapping trades in time order."""
+    z = row.get("zone") or {}
+    cum, k, out = 1.0, 0, []
+    for t in trades:
+        cum *= 1 + t["net_pct"] / 100.0
+        k += 1
+        out.append({"n": k, "date": t["exit_date"], "net": t["net_pct"], "cum": round((cum - 1) * 100.0, 2), "test": bool(t.get("test"))})
+
+    def total(sel):
+        c = 1.0
+        for t in sel:
+            c *= 1 + t["net_pct"] / 100.0
+        return round((c - 1) * 100.0, 2) if sel else None
+    return {"bands": z.get("bands") or [], "best": (z.get("best") or {}).get("label"), "extended": bool(z.get("extended")), "score": z.get("score"),
+            "cum": out, "train_total": total([t for t in trades if not t.get("test")]), "test_total": total([t for t in trades if t.get("test")]),
+            "split": sum(1 for t in trades if not t.get("test"))}
+
+
+def verdict_summary(row):
+    """Two plain-English sentences on why a stock is Fit or No fit, and where its edge is. Built only from numbers the test produced."""
+    st, tr, te, z = row.get("status"), row.get("train") or {}, row.get("test") or {}, row.get("zone") or {}
+    if st == "not enough history":
+        return "Not enough history: only %d finished days are stored and the Score Lab needs %d before it can judge a stock. Run again after the next daily history update." % (
+            row.get("bars") or 0, MIN_BARS_TOTAL)
+    ntr, nte = tr.get("n", 0), te.get("n", 0)
+    if st == "not enough evidence":
+        first = "Not enough evidence: the tuning part made %d trades (it needs %d) and the test part %d (it needs %d), so any pattern here is a first look, not a verdict." % (
+            ntr, row.get("need_train") or MIN_TRAIN, nte, row.get("need_test") or MIN_TEST)
+    elif st == "fits":
+        first = "Fit: it passed on both parts, averaging %s over %d tuning trades and %s over %d unseen test trades (test win rate %s%%)." % (
+            _sg(tr["avg_net"]), ntr, _sg(te["avg_net"]), nte, "%g" % te["win_rate"])
+    else:
+        a, b = tr.get("avg_net"), te.get("avg_net")
+        lead = ("the early tuning part lost %s on average over %d trades" % (_sg(a), ntr)) if (a is not None and a < 0) else \
+               ("the tuning part averaged %s over %d trades" % (_sg(a), ntr)) if a is not None else "the tuning part had no trades"
+        if b is None:
+            tail = ""
+        elif a is not None and b > a:
+            tail = ", though the unseen test part improved to %s over %d trades" % (_sg(b), nte)
+        else:
+            tail = ", and the unseen test part gave %s over %d trades" % (_sg(b), nte)
+        first = "No fit: %s%s, which does not clear the fit rules on both parts." % (lead, tail)
+    best, high = z.get("best"), z.get("high") or {}
+    loses_high = high.get("n", 0) >= 1 and (high.get("avg_net") or 0) < 0
+    if best:
+        second = "Best edge is in the %s score band (%s average over %d trades)" % (best["label"], _sg(best["avg_net"]), best["n"])
+        second += "; avoid chasing above 80." if loses_high else "."
+        if z.get("extended"):
+            second = second[:-1] + ": today's score %g is Extended, so wait for a pullback." % z["score"]
+    elif z.get("bands"):
+        second = "No score band has paid yet with at least %d trades, so there is no sweet spot to aim for" % BUCKET_MIN_TRADES
+        second += "; avoid chasing above 80." if loses_high else "."
+    else:
+        second = ""
+    return (first + " " + second).strip()
+
+
 def stock_detail(symbol, min_score=DEFAULT_MIN_SCORE):
     symbol = safe_symbol(symbol)
     c = db.row("SELECT symbol,name,tier FROM companies WHERE symbol=?", (symbol,))
@@ -560,7 +623,122 @@ def stock_detail(symbol, min_score=DEFAULT_MIN_SCORE):
     r["row"]["inv"] = investing_verdicts({symbol}).get(symbol)
     trades = r.get("trades", [])
     return {"row": r["row"], "trades": [{k: v for k, v in t.items() if k not in ("i", "exit_i")} for t in trades[-40:]][::-1],
-            "weights": WEIGHTS}
+            "weights": WEIGHTS, "chart": chart_data(r["row"], trades), "summary": verdict_summary(r["row"])}
+
+
+# ---------------- research queue ("+ Research" on Opportunities) ----------------
+QUEUE_MAX = 40
+_qlock = threading.Lock()
+_rstate = {"running": False, "done": 0, "total": 0, "message": ""}
+
+
+def research_queue():
+    q = db.get_kv("research_queue", None)
+    return [x for x in q if isinstance(x, str)] if isinstance(q, list) else []
+
+
+def research_status():
+    """The queue, the test result of every queued stock that has one, and whether a queue run is going."""
+    q = research_queue()
+    rows = db.get_kv("research_rows", None) or {}
+    with _qlock:
+        st = dict(_rstate)
+    return {"symbols": q, "rows": [rows[x] for x in q if x in rows], "running": st["running"], "progress": st}
+
+
+def research_set(symbol, on=True, run=True):
+    """Add a stock to the queue (and test it in the background), or take it out. Returns the new status."""
+    symbol = safe_symbol(symbol)
+    with _qlock:
+        q = research_queue()
+        if on:
+            if not db.row("SELECT 1 FROM companies WHERE symbol=?", (symbol,)):
+                raise ValueError(f"{symbol} is not in the discovered universe")
+            if symbol not in q:
+                if len(q) >= QUEUE_MAX:
+                    raise ValueError("The research queue holds at most %d stocks. Remove some first." % QUEUE_MAX)
+                q.append(symbol)
+        else:
+            q = [x for x in q if x != symbol]
+            rows = db.get_kv("research_rows", None) or {}
+            if symbol in rows:
+                rows.pop(symbol)
+                db.set_kv("research_rows", rows)
+        db.set_kv("research_queue", q)
+    if on and run:
+        research_start([symbol])
+    return research_status()
+
+
+def research_clear():
+    with _qlock:
+        db.set_kv("research_queue", [])
+        db.set_kv("research_rows", {})
+    return research_status()
+
+
+def research_run(symbols=None, progress=None):
+    """Test the queued stocks (or just `symbols`) one by one, with the minimum score of the last Score Lab run. The main Score Lab report is
+    not touched: results are kept apart and shown above its table."""
+    todo = [safe_symbol(x) for x in (symbols if symbols is not None else research_queue())]
+    ms = _report_min_score()
+    names = {r["symbol"]: r["name"] for r in db.rows("SELECT symbol,name FROM companies")}
+    for k, sym in enumerate(todo):
+        if progress:
+            progress(k, len(todo), sym)
+        tier = (db.row("SELECT tier FROM companies WHERE symbol=?", (sym,)) or {}).get("tier") or "HIGH"
+        try:
+            row = analyse(sym, tier, ms)["row"]
+        except Exception as e:                                       # one odd history must not stop the queue
+            log.exception("research %s", sym)
+            row = {"symbol": sym, "tier": tier, "bars": 0, "status": "error", "reason": type(e).__name__, "train": metrics([]), "test": metrics([]), "today": None, "own": None}
+        row["name"] = names.get(sym)
+        try:
+            row["inv"] = investing_verdicts({sym}).get(sym)
+        except Exception:
+            row["inv"] = None
+        row["tested_at"] = iso()
+        row["summary"] = verdict_summary(row)
+        with _qlock:
+            if sym in research_queue():                              # taken out while it was being tested: do not bring it back
+                rows = db.get_kv("research_rows", None) or {}
+                rows[sym] = row
+                db.set_kv("research_rows", rows)
+    return len(todo)
+
+
+def research_start(symbols=None, wait=False):
+    """Run the queue test in the background (one run at a time; stocks added during a run are picked up by the next call)."""
+    with _qlock:
+        if _rstate["running"]:
+            _rstate["again"] = list(dict.fromkeys(_rstate.get("again", []) + [safe_symbol(x) for x in (symbols or research_queue())]))
+            return {"started": False, "queued": True}
+        _rstate.update(running=True, done=0, total=0, message="Starting...", again=[])
+
+    def progress(k, n, s):
+        with _qlock:
+            _rstate.update(done=k, total=n, message=f"Testing {s} ({k + 1} of {n})")
+
+    def work():
+        try:
+            research_run(symbols, progress)
+            while True:
+                with _qlock:
+                    more = _rstate.get("again", [])
+                    _rstate["again"] = []
+                if not more:
+                    break
+                research_run(more, progress)
+        except Exception:
+            log.exception("research queue run")
+        finally:
+            with _qlock:
+                _rstate.update(running=False, message="")
+    if wait:
+        work()
+    else:
+        threading.Thread(target=work, daemon=True, name="research-queue").start()
+    return {"started": True}
 
 
 def get_report():

@@ -70,6 +70,11 @@ def tick():
         except Exception:
             log.exception("price alerts")
         try:
+            from . import watchalerts
+            watchalerts.check()
+        except Exception:
+            log.exception("watchlist alerts")
+        try:
             from . import ticket
             ticket.run_checks()
         except Exception:
@@ -91,7 +96,7 @@ def tick():
             log.exception("horizon fundamentals")
         try:
             from . import nccpl
-            nccpl.run_inbox()
+            nccpl.maybe_scan()
         except Exception:
             log.exception("nccpl inbox")
         try:

@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
+from . import backup, dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
 from .util import pkr, iso, safe_symbol, age_minutes, to_p
 
 log = logging.getLogger("psx.web")
@@ -155,7 +155,7 @@ def create_app():
                 **(extra.get(c["symbol"]) or {}), "zone": zones.get(c["symbol"]),
             })
         return {"companies": out, "macro": universe.macro_strip(), "status": universe.status(),
-                "kmiall_loaded": db.get_kv("kmiall_loaded", False)}
+                "kmiall_loaded": db.get_kv("kmiall_loaded", False), "research": dayscore.research_queue()}
 
     @app.post("/api/signal/refresh")
     @api
@@ -721,6 +721,8 @@ def create_app():
             db.set_setting("nccpl_daily", bool(b["daily"]))
         if "inbox_dir" in b:
             nccpl.set_inbox_dir(str(b["inbox_dir"] or ""))
+        if "scan_times" in b:
+            nccpl.set_scan_times(str(b["scan_times"] or ""))
         if "engine" in b or "mode" in b:
             e, m = nccpl.settings()
             nccpl.set_engine(b.get("engine", e), b.get("mode", m))
@@ -729,7 +731,7 @@ def create_app():
     @app.post("/api/nccpl/inbox/run")
     @api
     def nccpl_inbox_run():
-        out = nccpl.run_inbox(quiet=0, force=True)          # the person pressed the button: read the folder now, even a file written a moment ago
+        out = nccpl.scan_now("manual")          # the person pressed the button: read the folder now, even a file written a moment ago
         if not (out["read"] or out["failed"]):
             out["messages"].append("No XML file is waiting in the folder")
         return out
@@ -796,6 +798,24 @@ def create_app():
     def dayscore_run():
         return dayscore.start(body())
 
+    @app.get("/api/research/queue")
+    @api
+    def research_get():
+        return dayscore.research_status()
+
+    @app.post("/api/research/queue")
+    @api
+    def research_post():
+        b = body()
+        if b.get("clear"):
+            return dayscore.research_clear()
+        return dayscore.research_set(b.get("symbol"), bool(b.get("on", True)))
+
+    @app.post("/api/research/queue/run")
+    @api
+    def research_run_all():
+        return {**dayscore.research_start(), **dayscore.research_status()}
+
     @app.get("/api/dayscore/stock/<symbol>")
     @api
     def dayscore_stock(symbol):
@@ -831,6 +851,22 @@ def create_app():
 
     # ---------- settings & mapping ----------
     SECRET = {"waha_api_key"}
+
+    @app.get("/api/settings/export/<int:pid>")
+    def settings_export(pid):
+        try:
+            data = backup.export_settings(pid)
+        except (trading.OrderError, ValueError, KeyError) as e:
+            return jsonify(error=str(e)), 400
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", data["profile"]["name"]).strip("_") or "profile"
+        resp = jsonify(data)
+        resp.headers["Content-Disposition"] = f'attachment; filename="psx-settings-{name}-{data["exported_at"][:10]}.json"'
+        return resp
+
+    @app.post("/api/settings/import/<int:pid>")
+    @api
+    def settings_import(pid):
+        return backup.import_settings(pid, body().get("data"))
 
     @app.get("/api/settings")
     @api

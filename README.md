@@ -69,6 +69,7 @@ history (hidden unless you tick "include before last reset").
 
 ## Files
 
+* `SYSTEM_ARCHITECTURE.md` - one file that explains the whole code base (stack, folders, every table and route, formulas, back-test and auto-trader logic, WAHA). Hand it to an AI assistant before asking it to change anything.
 * `psx_autopilot.db` - SQLite: profiles, holdings, trades, settings.
 * `data/history/SYMBOL.xml` - daily prices built from PSX's daily closing files (first run downloads about 200 small files, 1-3 minutes; after that one file per day). Prices are rescaled automatically on bonus/split/dividend dates using PSX's own previous-close (LDCP). If a download fails, live quotes are accumulated as daily bars so nothing is lost.
 * `data/signals/`, `data/news/`, `data/cache/` - Investing.com snapshots, headlines, name matching cache.
@@ -100,9 +101,15 @@ Tab "Score Lab" (or `python psx_cli.py score-lab run|stock`). **Nothing trades f
 - **At least 120 stored days** are needed (the old 320-day check is gone). The first 40 or more days only warm the indicators up (`max(40, min(200, days - 120))`), so the tested stretch is 120 days when the history allows it, and **the first 65% of it is the tuning part and the newest 35% is kept unseen** (a stock with 205 stored days: 85 warm-up, 78 tuning, 42 unseen; at exactly 120 days the tested stretch is 80 days). A stock such as CCM with 205 stored days runs at once and fills the win-rate and profit-factor table. Every saved report is stamped with the rules it was made under: a report saved by older code (for example one that says "205 finished days stored (need 320)") is not shown any more, and the scheduler re-runs it with the same settings within a minute of the new version starting; **Run again** always tests every stock from the stored history.
 - **How many trades a stock needs.** A stock with 120 to 260 stored days cannot make many signals, so it is judged as **Fit** or **No fit** with at least **5 trades in the tuning part and 2 in the unseen part** (the old 15 and 6 still apply above 260 days). Such a row is marked **thin**: it is a first look, not proof. Below those minimums it stays "not enough evidence" (the reason says how many trades it had and how many it needs). The summary card says "not enough history: under 120 stored days".
 - **Optimal score zone (per stock).** For every stock the lab also keeps the results of its own signals by score band (40-50, 50-60, 60-70, 70-80, 80-100). The stock's **best zone** is the band with the highest profit factor among bands with at least **5 trades** and a positive average net return (so a 3-trade fluke cannot beat a 6-trade band) (for example *70-80*); it is shown in the lab table, in the stock's detail with the full band table, on **Trade > Opportunities** (under the score), on **Stock Detail**, and next to each checked stock in the **Auto-buy** scan table. When the stock's Score Lab score today is **over 80** and its **80-100 band lost money on average**, an amber pill **"Extended (>80) \u2014 Best Edge: 70-80"** warns that buying now is chasing a peak that did not pay for this stock. A stock with no 80-100 history gets no warning (there is no evidence either way). The zones come from the last Score Lab run (run it for every risk level to cover every stock); Stock Detail works the zone out from the stored history on the spot.
+- **Click a stock to see it, not a table dump.** The drill-down opens with a plain-English **Verdict & fit summary** (two sentences: why the stock is Fit or No Fit, and where its best edge is), a **Score band performance** chart (win rate and average net result for 40-50 up to 80-100; bands with fewer than 5 trades are drawn faded) and a **Cumulative simulated return** chart (tuning trades against the unseen test trades). The score breakdown, the full band table and the trade-by-trade log sit behind **More Detail / Hide Detail**. The charts are plain inline SVG, so they work offline.
+- **+ Research queue.** On Trade > Opportunities every row has a **+ Research** button. It adds the stock to a saved list and tests it in the background; the button turns into **✓ In Research** (press again to remove). Research > Score Lab shows the list as removable tags (`MFL x`, `EFERT x`, **Clear All**) above a results table. Queued stocks are tested on their own and never replace the main Score Lab report. After a full Score Lab run the queue is tested again with the new minimum score.
 - The tab opens by testing every high-risk stock by itself. The stock list shows the Investing.com verdict (latest saved) and the app's own verdict side by side, and can be filtered and sorted STRONG BUY to STRONG SELL (or the reverse), by best record, or by today's score.
 - The report shows whether higher scores gave better results, how that compares with entering on any day, and how many stocks that fitted the tuning part also passed the unseen part.
 - Limits: signals are recomputed from stored daily bars (Investing.com's past verdicts were never saved); some days lack open/high/low and are judged on closes (marked ~); about three years per stock is thin; news is not tested. Demo data has no edge, so run it on the real data on the production machine.
+
+## Watchlist: bookmark and alerts
+
+On Trade > Opportunities, **Watch** bookmarks a stock for the selected profile (the old pill named "Watchlist", which meant "good set-up but no BUY verdict yet", is now **Waiting for BUY**). The **Watchlist (N)** pill next to All / Short-Term / Medium-Term / Long-Term shows only your bookmarks. Every minute the system compares each bookmarked stock with what it saw last time. It sends an alert when the verdict **rises to BUY or STRONG BUY**, or when the stock **newly reaches its entry zone** (a full-fit horizon set-up while the verdict is BUY or STRONG BUY). The first look at a new bookmark only records the state, so a stock that is already BUY does not alert at once; after a fall the next rise alerts again. The alert appears in the Timeline and as a phone push, and goes to WhatsApp when that profile has WhatsApp switched on and WAHA is set up.
 
 ## Phone push notifications
 
@@ -110,7 +117,7 @@ The mobile app can be told about every buy and sell of the profile it is logged 
 
 ## Menu layout
 
-The top menu has four groups; pressing one opens the page you last used in it, and its pages show as small buttons underneath.
+The top menu has five groups; pressing one opens the page you last used in it, and its pages show as small buttons underneath.
 
 | Group | Pages |
 |---|---|
@@ -118,6 +125,7 @@ The top menu has four groups; pressing one opens the page you last used in it, a
 | **My Money** | Profiles & Buying, Portfolio & Trade History, Timeline, Ledger, Performance Chart |
 | **Research** | Score Lab, Market Data (NCCPL) |
 | **Settings** | Autopilot Settings (with its own sub-tabs), Data Sources, Mobile API |
+| **Tutorial** | A searchable operator manual: daily workflow, data sources, scoring, horizons, Score Lab and Asad, risk and sizing, automation and alerts |
 
 Data Sources (the old "URL Manager") is split into three small pages: Download engine, Source addresses, and Investing.com pages per stock.
 
@@ -126,8 +134,8 @@ Data Sources (the old "URL Manager") is split into three small pages: Download e
 NCCPL often refuses downloads made by programs, so the app can read a file that **your own scheduler** saves instead. Drop each day's XML (for example `NCCPL_FIPI_LIPI_20261205.xml`, about 6 PM) into the inbox folder:
 
 - **Folder:** any folder on the computer that runs the app (a local path like `E:\NCCPL` or a network share like `\\server\share\nccpl`; the account running the app needs read access). Default: `data\nccpl_inbox` inside the app folder. Set it under Research > Market Data > Download & settings > **Daily XML folder**, or in the setting `nccpl_inbox_dir`.
-- **Automatic, newest file only:** the app looks at the folder every minute while it runs and reads the **newest** `.xml` file (the date in its file name, such as `NCCPL_FIPI_LIPI_20261206.xml`, decides; the file time breaks a tie). A file is read once it has not changed for 10 seconds, so a file still being written is left alone, and the app waits for it rather than reading an older one. Each file is read once (remembered by name, time and size) and read again only if it changes. Older files are ignored. **Your files are never moved, renamed or deleted**; a file that cannot be read is reported on the Market Data page and in the Timeline. **Read folder now** (or `python psx_cli.py nccpl inbox`) reads the newest file straight away, even if it was read before.
-- **The day comes from the file's own date boxes** (the `Filters` of each tab), never from the file name or the clock. A file named `..._20261205` saved on Saturday that holds Friday's data is stored as Friday. A tab whose date boxes show a range, or a future day, is skipped with a note. Reading the same day again replaces it.
+- **Automatic, Monday to Friday:** only files named `NCCPL_FIPI_LIPI_YYYYMMDD*.xml` (for example `NCCPL_FIPI_LIPI_20261205.xml`) are picked up; other `.xml` files in the folder are ignored. The app scans the folder **when it starts**, then **Monday to Friday at 19:30 and 20:30 Pakistan time** (change the times under Research > Market Data (NCCPL) > Download & Settings > **Scan times**, or in the setting `nccpl_scan_times`), and whenever you press **Scan Folder Now**. A scan that was missed because the app was off runs once when it starts. Every **new or changed** file is read, **oldest first** (so a few days of files catch up in order; at most the newest 10 at once), and a file that has not been still for 10 seconds is left for the next minute. Each file is read once (remembered by name, time and size) and read again only if it changes. Upload the same day twice and the later file **replaces** that day (no duplicates). **Your files are never moved, renamed or deleted**; a file that cannot be read is reported on the Market Data page and in the Timeline, and a failed scan is retried after a few minutes. The panel shows the last scan and the next one. `python psx_cli.py nccpl inbox` reads the folder from the command line.
+- **The day comes from the file's own date boxes** (the `Filters` of each tab), never from the file name or the clock. A file named `..._20261205` saved on Saturday that holds Friday's data is stored as Friday. A tab whose date boxes show a range, or a future day, is skipped with a note. Reading the same day again replaces it. **Sector tables keep the regular market only (`MARKET TYPE = REG`)**: `BNB` (bonds), futures and the total rows are not stored for the two *Sector Wise* tabs.
 - **Tabs understood:** `FIPI Normal`, `FIPI Sector Wise`, `LIPI Normal`, `LIPI Sector Wise`, `FIPI`, `LIPI` (foreign and local investor flows). Tabs named VaR, MFS or UIN/Settlement in the same table layout are also read if you add them later (not yet tried on real files). The debt total under the debt rows of the `LIPI` summary is left out, like all debt figures.
 - Safety: files over 20 MB, and XML that uses DOCTYPE/ENTITY, are refused. You can also pick an XML file by hand with **Import saved page**.
 
@@ -188,6 +196,20 @@ price x shares traded, averaged over the last 20 sessions; a penny stock can tra
 counts everything the profile holds, hand-bought stocks included, and a stock with no sector on record is not limited),
 **Max new buys per day** (default 3) and **Stop buying after a loss of X%** (default off: stops buying for the day once
 today's realized sales losses exceed X% of the profile's value). A scan says in its notes what each guard left out.
+
+## Tiered Auto-buy: Low / Medium / High Risk pools
+In **Settings > Auto-Trading & Horizons**, choose the risk level **All tiers: Low / Medium / High pools** (the default for a profile with no saved Auto-buy settings; a profile you already saved keeps its old choice). The robots' budget is split into three pools. The default split is **Cautious: 60% Low Risk / 30% Medium Risk / 10% High Risk**; presets Balanced (40 / 40 / 20) and Growth (25 / 45 / 30) are one click away, or type your own (they must add up to 100). A stock's tier is the risk rating the rest of the app shows (Safe = Low, Medium, High); a stock that is not rated yet is never bought in this mode.
+
+| Pool | Allowed set-ups | Extra rules | Position size |
+|---|---|---|---|
+| **Low Risk** (60%) | Long-Term and Medium-Term | the usual Auto-buy rules | a stop-out costs **1.0%** of the profile's equity |
+| **Medium Risk** (30%) | Medium-Term and Short-Term | Auto-buy score **72 or more** and institutions **net buyers** of the stock's sector in the NCCPL files (last 5 saved days); with no NCCPL data saved the stock is skipped | **1.0%** |
+| **High Risk** (10%) | Short-Term only | a fresh **STRONG BUY**, **not** flagged *Extended*, average daily turnover of at least **PKR 10M**, a hard **-2.5%** stop | **0.5%** |
+
+Size = equity x risk % / (entry - stop). The spend is also cut to what is left in that tier's pool, to the max allocation per stock, and to cash; a full pool skips its stocks (the scan table says why). The existing caps (20% High Risk, 25% per sector), the PSX Schedule of Charges and the WhatsApp alerts work as before. All numbers are editable in the same panel.
+
+## Settings backup (Export / Import)
+At the top of **Settings > Auto-Trading & Horizons**: **Export All Settings (.json)** downloads one file (`psx-settings-<profile>-<date>.json`) with the profile's Auto-Trading, Horizon, Asad Agent and Risk & Costs settings (guardrails, Auto-buy including the tier pools, Asad, agent watch, fees and volatility limits). **Import Settings (.json)** restores them after a confirmation and tells you what was applied and what was refused. The file holds **no passwords, tokens or keys**, and importing **never switches Auto-buy, Auto-sell or Asad on or off**. The Risk & Costs part is all-or-nothing: one invalid value and that part is left unchanged.
 
 ## Auto-sell, hand-over and the Timeline
 In the Auto-buy panel, **Auto-buy** and **Auto-sell** are separate switches. With auto-sell ON the autopilot sells on your

@@ -323,6 +323,8 @@ def parse_flows(kind, heads, body, date):
             continue                                       # the total under the debt rows: debt is not part of this app's equity figures
         if cell:
             client = cell                                  # a blank client cell means "same client as the row above"
+        if kind.endswith("_sector") and market != "REG":
+            continue                                       # sector tables keep the regular market only: BNB (bonds), FUT, NDM, GEM and the TOTAL / GRAND-TOTAL rows are dropped
         # GRAND-TOTAL is everybody; in a summary table the TOTAL row is everybody too, while in the by-client tables it is that client's subtotal
         row_client = "ALL" if market == "GRAND-TOTAL" or (kind.endswith("_sum") and market == "TOTAL") else client
         if not row_client:
@@ -421,15 +423,18 @@ XML_TABS = [("fipi sector", "fipi_sector"), ("lipi sector", "lipi_sector"), ("fi
 MAX_XML = 20 * 1024 * 1024
 INBOX_NOTE = """NCCPL inbox
 ===========
-Drop the daily NCCPL XML file here (for example NCCPL_FIPI_LIPI_20261206.xml), about 6 PM.
+Drop the daily NCCPL XML file here. The name must look like NCCPL_FIPI_LIPI_20261206.xml (NCCPL_FIPI_LIPI_, then the date as YYYYMMDD, anything after it, .xml).
 
-- The PSX Smart Advisor app looks in this folder every minute while it is running.
-- It reads only the newest file (the date in the file name decides; the file time breaks a tie),
-  once it has not changed for 10 seconds, and reads each file only once.
+- The PSX Smart Advisor app looks in this folder when it starts, on Monday to Friday at 19:30 and 20:30 (Pakistan time),
+  and when you press "Scan folder now". Every file that is new or has changed is read, oldest first.
+- A file is read once it has not changed for 10 seconds. A file that does not match the name above is ignored.
 - Your files are never moved, renamed or deleted.
-- The date of the data is taken from inside the file, not from the file name.
-- Reading the same day twice is harmless: the day is simply replaced.
+- Only the regular market (REG) rows of the FIPI and LIPI sector tables are kept; bond (BNB) and total rows are ignored.
+- The trade date is taken from inside the file, not from the file name. Reading the same trade date again replaces it, so nothing is doubled.
 """
+FILE_RE = re.compile(r"^NCCPL_FIPI_LIPI_(20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[^/\\]*\.xml$", re.I)
+SCAN_TIMES_DEFAULT = "19:30,20:30"
+MAX_BACKLOG = 10                   # at most this many of the newest matching files are looked at in one scan
 INBOX_QUIET_SECONDS = 10           # a file is read only when it has not been touched for this long (the other program may still be writing it)
 
 
@@ -534,7 +539,7 @@ def inbox_files(quiet=None):
         if not note.exists() and not str(db.get_setting("nccpl_inbox_dir") or "").strip():
             note.write_text(INBOX_NOTE, encoding="utf-8")        # only in the app's own folder, never in a folder the person chose
         for p in sorted(d.glob("*.xml")):
-            if not p.is_file():
+            if not p.is_file() or not FILE_RE.match(p.name):
                 continue
             (ready if time.time() - p.stat().st_mtime >= quiet else busy).append(p)
     except OSError:
@@ -580,41 +585,124 @@ def import_xml(text, filename="file.xml"):
 
 
 def run_inbox(quiet=None, force=False):
-    """Read the newest XML file in the inbox, once. Files are never moved: what was read is remembered by name, time and size, so a file
-    is read again only when it changes (or when force=True, the "Read folder now" button). Older files are left alone.
+    """Read every matching XML file in the inbox that is new or has changed, oldest first (at most the newest MAX_BACKLOG files). Files are never
+    moved: what was read is remembered by name, time and size, so a file is read again only when it changes (or when force=True, the
+    "Scan folder now" button). A file still being written is left for the next scan. Reading a trade date again replaces it.
     Returns {read, failed, waiting, messages}."""
     ready, busy = inbox_files(quiet)
-    out = {"read": 0, "failed": 0, "waiting": 0, "messages": []}
-    newest = _newest(ready + busy)
-    if newest is None:
-        return out
-    if newest in busy:
-        out["waiting"] = 1                                   # the newest file is still being written: wait, do not fall back to an older one
-        return out
+    out = {"read": 0, "failed": 0, "waiting": len(busy), "messages": []}
+    files = sorted(ready, key=lambda p: (_file_day(p), p.stat().st_mtime, p.name))[-MAX_BACKLOG:]
     seen = db.get_kv("nccpl_inbox_seen") or {}
-    old = seen.get(newest.name)
-    if old and old.get("sig") == _sig(newest) and not force:
-        return out
-    entry = {"sig": _sig(newest), "at": iso(), "ok": False, "why": "", "date": ""}
-    try:
-        if newest.stat().st_size > MAX_XML:
-            raise ValueError("The file is larger than 20 MB")
-        rec = import_xml(newest.read_text(encoding="utf-8-sig"), newest.name)
-        entry.update(ok=True, date=rec["date"])
-        out["read"] = 1
-        out["messages"].append(rec["message"])
-    except (ValueError, UnicodeDecodeError, OSError) as e:
-        why = "The file is not UTF-8 text" if isinstance(e, UnicodeDecodeError) else str(e)[:300]
-        entry["why"] = why
-        out["failed"] = 1
-        out["messages"].append(f"{newest.name}: {why}")
-        db.set_kv("nccpl_last", {"at": iso(), "ok": False, "message": f"{newest.name}: {why}", "done": [], "failed": {newest.name: why}, "stopped": False})
-        db.log_event(0, "system", f"NCCPL file {newest.name} could not be read: {why}")
-    seen[newest.name] = entry
-    for k in sorted(seen, key=lambda n: seen[n]["at"])[:-20]:
+    for f in files:
+        old = seen.get(f.name)
+        if old and old.get("sig") == _sig(f) and not force:
+            continue
+        entry = {"sig": _sig(f), "at": iso(), "ok": False, "why": "", "date": ""}
+        try:
+            if f.stat().st_size > MAX_XML:
+                raise ValueError("The file is larger than 20 MB")
+            rec = import_xml(f.read_text(encoding="utf-8-sig"), f.name)
+            entry.update(ok=True, date=rec["date"])
+            out["read"] += 1
+            out["messages"].append(rec["message"])
+        except (ValueError, UnicodeDecodeError, OSError) as e:
+            why = "The file is not UTF-8 text" if isinstance(e, UnicodeDecodeError) else str(e)[:300]
+            entry["why"] = why
+            out["failed"] += 1
+            out["messages"].append(f"{f.name}: {why}")
+            db.set_kv("nccpl_last", {"at": iso(), "ok": False, "message": f"{f.name}: {why}", "done": [], "failed": {f.name: why}, "stopped": False})
+            db.log_event(0, "system", f"NCCPL file {f.name} could not be read: {why}")
+        seen[f.name] = entry
+    for k in sorted(seen, key=lambda n: seen[n]["at"])[:-30]:
         seen.pop(k)
     db.set_kv("nccpl_inbox_seen", seen)
     return out
+
+
+# ---- when the folder is looked at: on start, Monday-Friday at the scan times, and on the button ----
+_scan_lock = threading.Lock()
+_scan_boot = {"done": False}
+
+
+def scan_times():
+    """The weekday scan times as [(hour, minute)], from the setting nccpl_scan_times ('19:30,20:30')."""
+    out = []
+    for part in str(db.get_setting("nccpl_scan_times") or SCAN_TIMES_DEFAULT).split(","):
+        m = re.fullmatch(r"\s*([01]?\d|2[0-3]):([0-5]\d)\s*", part)
+        if m:
+            out.append((int(m.group(1)), int(m.group(2))))
+    return sorted(set(out)) or [(19, 30), (20, 30)]
+
+
+def set_scan_times(text):
+    parts = [t.strip() for t in str(text or "").split(",") if t.strip()]
+    if not parts:
+        db.set_setting("nccpl_scan_times", "")
+        return scan_times()
+    for t in parts:
+        if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
+            raise ValueError(f"'{t}' is not a time like 19:30 (24-hour clock, Pakistan time)")
+    db.set_setting("nccpl_scan_times", ",".join(f"{int(t.split(':')[0]):02d}:{t.split(':')[1]}" for t in parts))
+    return scan_times()
+
+
+def scan_now(trigger="manual", quiet=None, force=None, now=None):
+    """Look at the folder now and remember what happened (kv nccpl_scan). trigger: 'start' | 'HH:MM' | 'retry' | 'manual'."""
+    force = trigger == "manual" if force is None else force
+    quiet = 0 if trigger == "manual" and quiet is None else quiet
+    with _scan_lock:
+        out = run_inbox(quiet=quiet, force=force)
+        st = db.get_kv("nccpl_scan", None) or {}
+        now = now or now_pkt()
+        st["last"] = {"at": iso(now), "trigger": trigger, "read": out["read"], "failed": out["failed"], "waiting": out["waiting"]}
+        if out["waiting"] and trigger != "manual":
+            st["retry_at"] = iso(now + timedelta(minutes=2))            # a file is still being written: look again in two minutes
+        else:
+            st.pop("retry_at", None)
+        db.set_kv("nccpl_scan", st)
+    if out["read"] or out["failed"]:
+        log.info("nccpl scan (%s): %s read, %s failed", trigger, out["read"], out["failed"])
+    return out
+
+
+def maybe_scan(now=None):
+    """Called from the scheduler tick (every minute). Scans the folder once when the app starts, then on Monday to Friday at each scan time
+    (19:30 and 20:30 by default) once per day per time, and again two minutes later while a file is still being written.
+    Returns the scan result, or None when nothing was due."""
+    now = now or now_pkt()
+    if not _scan_boot["done"]:
+        _scan_boot["done"] = True
+        return scan_now("start", now=now)
+    st = db.get_kv("nccpl_scan", None) or {}
+    retry = parse_iso(st.get("retry_at") or "")
+    if retry and retry.tzinfo is None:
+        retry = retry.replace(tzinfo=config.TZ)
+    if retry and retry <= now:
+        return scan_now("retry", now=now)
+    if now.weekday() >= 5:
+        return None
+    today = now.date().isoformat()
+    slots = st.get("slots") if st.get("day") == today else []
+    due = [t for t in scan_times() if (now.hour, now.minute) >= t and f"{t[0]:02d}:{t[1]:02d}" not in slots]
+    if not due:
+        return None
+    st = {**st, "day": today, "slots": sorted(set(slots) | {f"{t[0]:02d}:{t[1]:02d}" for t in due})}     # every overdue time counts as done: one scan covers them all
+    db.set_kv("nccpl_scan", st)
+    return scan_now(f"{due[-1][0]:02d}:{due[-1][1]:02d}", now=now)
+
+
+def next_scan(now=None):
+    """The next weekday scan time after now, as an ISO string (Pakistan time)."""
+    now = now or now_pkt()
+    for add in range(8):
+        d = (now + timedelta(days=add)).date()
+        if d.weekday() >= 5:
+            continue
+        for h, m in scan_times():
+            at = datetime(d.year, d.month, d.day, h, m, tzinfo=config.TZ)
+            if at > now:
+                return iso(at)
+    return None
 
 
 def inbox_status():
@@ -623,12 +711,14 @@ def inbox_status():
     files = ready + busy
     seen = db.get_kv("nccpl_inbox_seen") or {}
     newest = _newest(files)
-    pending = newest is not None and (newest in busy or (seen.get(newest.name) or {}).get("sig") != _sig(newest))
+    todo = [f for f in files if f in busy or (seen.get(f.name) or {}).get("sig") != _sig(f)]
     recent = sorted(seen.items(), key=lambda kv: kv[1]["at"], reverse=True)
+    st = db.get_kv("nccpl_scan", None) or {}
     return {"dir": str(d), "custom": bool(str(db.get_setting("nccpl_inbox_dir") or "").strip()), "files": len(files),
-            "newest": newest.name if newest else "", "waiting": [newest.name] if pending else [],
+            "newest": newest.name if newest else "", "waiting": [f.name for f in todo][-MAX_BACKLOG:],
             "done": [f"{n} (data of {e['date']})" for n, e in recent if e.get("ok")][:3],
-            "failed": [f"{n}: {e['why']}" for n, e in recent if not e.get("ok")][:2]}
+            "failed": [f"{n}: {e['why']}" for n, e in recent if not e.get("ok")][:2],
+            "times": [f"{h:02d}:{m:02d}" for h, m in scan_times()], "next_scan": next_scan(), "last_scan": st.get("last")}
 
 
 # ---------------- storing ----------------
@@ -640,6 +730,14 @@ def save(parsed):
     """Store every table read. Returns the row counts. Saving the same day again just replaces its rows."""
     n = {"var": 0, "flows": 0, "mfs": 0, "settle": 0}
     with db.tx() as c:
+        for d in {r["date"] for r in parsed["var"]}:
+            c.execute("DELETE FROM nccpl_var WHERE date=?", (d,))                 # a trade date is replaced as a whole, so an updated file leaves no old row behind
+        for d, k in {(r["date"], r["kind"]) for r in parsed["flows"]}:
+            c.execute("DELETE FROM nccpl_flows WHERE date=? AND kind=?", (d, k))
+        for d in {r["date"] for r in parsed["mfs"]}:
+            c.execute("DELETE FROM nccpl_mfs WHERE date=?", (d,))
+        for d in {r["date"] for r in parsed["settle"]}:
+            c.execute("DELETE FROM nccpl_settle WHERE date=?", (d,))
         for r in parsed["var"]:
             c.execute("INSERT OR REPLACE INTO nccpl_var(date,symbol,var_value,haircut,avg26,acc_qty,half_hour,free_float) VALUES(?,?,?,?,?,?,?,?)",
                       (r["date"], r["symbol"], r["var_value"], r["haircut"], r["avg26"], r["acc_qty"], r["half_hour"], r["free_float"]))
@@ -791,7 +889,12 @@ NCCPL_SECTORS = {"S0005": "Cement", "S0007": "Fertilizer", "S0008": "Food and Pe
 PSX_TO_NCCPL = {"0804": "S0005", "0809": "S0007", "0810": "S0008", "0820": "S0019", "0821": "S0020", "0824": "S0023", "0807": "S0026", "0828": "S0028", "0829": "S0029"}
 PSX_SHORT = {"S0005": "Cement", "S0007": "Fertilizer", "S0008": "Food & Personal Care", "S0019": "Oil & Gas Exploration", "S0020": "Oil & Gas Marketing",
              "S0023": "Power", "S0026": "Banks", "S0028": "Technology", "S0029": "Textile Composite", OTHER_SECTOR: "Other sectors"}
-OTHER_NAMES = {"0801": "Automobile", "0818": "Miscellaneous", "0823": "Pharma", "0826": "Sugar"}
+# Short pill names for the PSX sectors that have no NCCPL line of their own (they all sit in S1111). Checked against the live portal's company pages (Dec 2026).
+OTHER_NAMES = {"0801": "Automobile", "0802": "Auto Parts", "0803": "Cable & Electrical", "0805": "Chemical", "0806": "Closed-End Funds", "0808": "Engineering",
+               "0811": "Glass & Ceramics", "0812": "Insurance", "0813": "Investment Banks", "0815": "Leasing", "0816": "Leather", "0818": "Miscellaneous",
+               "0819": "Modarabas", "0822": "Paper & Packaging", "0823": "Pharma", "0825": "Refinery", "0826": "Sugar", "0827": "Synthetic & Rayon",
+               "0830": "Textile Spinning", "0831": "Textile Weaving", "0832": "Tobacco", "0833": "Transport", "0834": "Vanaspati", "0835": "Woollen",
+               "0836": "REITs", "0837": "ETFs", "0838": "Property", "0839": "Apparel"}
 INSTITUTIONS = ("MUTUAL FUNDS", "FOREIGN CORPORATES", "BANKS / DFI", "INSURANCE COMPANIES")
 RETAIL = ("INDIVIDUALS",)
 _NAME_TO_CODE = {_norm(v.replace(" and ", " & ")): k for k, v in NCCPL_SECTORS.items()}
@@ -899,7 +1002,7 @@ def _flow_block(date):
     secs = {}
     for kind in ("fipi_sector", "lipi_sector"):
         for r in db.rows("SELECT sec_code, sector, SUM(net_val) n FROM nccpl_flows WHERE date=? AND kind=? AND sec_code<>'' AND sec_code<>? "
-                         "AND market IN ('REG','NDM','GEM') AND client<>'ALL' GROUP BY sec_code, sector", (date, kind, DEBT_SECTOR)):
+                         "AND market='REG' AND client<>'ALL' GROUP BY sec_code, sector", (date, kind, DEBT_SECTOR)):
             secs.setdefault(r["sec_code"], {"sector": r["sector"], "fipi": 0.0, "lipi": 0.0})[kind[:4]] = r["n"] or 0.0
     out["sectors"] = sorted(secs.values(), key=lambda x: -abs(x["fipi"]))[:10]
     return out

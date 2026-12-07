@@ -315,7 +315,7 @@ def notifications(pid=None, after=0, limit=30, token_id=None):
         q += " AND (profile_id=? OR profile_id=0)"
         args.append(pid)
     order = "ASC" if after else "DESC"
-    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder','pricealert','notice') ORDER BY id {order} LIMIT 400", args)
+    rows = db.rows(q + f" AND kind IN ('autopilot','scan','alert','priceorder','pricealert','watchalert','notice') ORDER BY id {order} LIMIT 400", args)
     if not after:
         rows.reverse()
     names = {p["id"]: p["name"] for p in trading.list_profiles()}
@@ -339,6 +339,10 @@ def notifications(pid=None, after=0, limit=30, token_id=None):
                         "level": "price", "title": e["message"], "body": [x for x in (det.get("note"),) if x], "trades": [],
                         "symbol": det.get("symbol"), "price": det.get("price"), "direction": det.get("direction"), "alert_id": det.get("alert_id"),
                         **({"token_id": det.get("token_id")} if token_id == "any" else {})})
+            continue
+        if e["kind"] == "watchalert":
+            out.append({"id": e["id"], "ts": e["ts"], "profile_id": e["profile_id"] or None, "profile": names.get(e["profile_id"]), "type": "watchalert",
+                        "level": "watch", "title": e["message"], "body": [], "trades": [], "symbol": det.get("symbol"), "verdict": det.get("verdict")})
             continue
         if e["kind"] == "alert":
             level, title, body = "warning", e["message"], warns or [c["t"] for c in det.get("children", [])][:3]

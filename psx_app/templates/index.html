@@ -210,7 +210,7 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
 .guidewrap{margin:0 0 10px}.guidelink{font-size:12.5px;font-weight:600;color:var(--blue);text-decoration:none;border:1px solid #d6e4ff;background:#f5f9ff;border-radius:99px;padding:2px 11px;display:inline-block}.guidelink:hover{background:#eaf2ff}
 .guidewrap .howto{margin:8px 0 0}.guidewrap .howto[hidden]{display:none}
 .hzgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:10px 0}.hzcol{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fbfcfe;display:flex;flex-direction:column;gap:8px}
-.hz{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}.hz.short{background:#e0eaff;color:#1849a9}.hz.medium{background:#ebe9fe;color:#5925dc}.hz.long{background:#d1fadf;color:#05603a}.hz.watch{background:#eef0f3;color:#667085;font-weight:600}.ext{display:inline-block;background:#fff4d6;color:#8a5a00;border:1px solid #f5c451;border-radius:99px;padding:2px 9px;font-size:11px;font-weight:700;margin:3px 0;white-space:normal}.zbest{display:block;font-size:11.5px;color:var(--mut);margin-top:2px;white-space:normal;max-width:230px;line-height:1.35}.hz.part{opacity:.65;border:1px dashed currentColor}
+.tierbox{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#f8fafc}.tierbox h4{margin:0 0 4px;font-size:14px}.tiersum.bad{color:#b42318;font-weight:700}.tierbadge{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:99px;margin-left:4px}.tierbadge.low{background:#dcfae6;color:#067647}.tierbadge.mid{background:#fef0c7;color:#93370d}.tierbadge.high{background:#fee4e2;color:#b42318}.bkbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.hz{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}.hz.short{background:#e0eaff;color:#1849a9}.hz.medium{background:#ebe9fe;color:#5925dc}.hz.long{background:#d1fadf;color:#05603a}.hz.watch{background:#eef0f3;color:#667085;font-weight:600}.ext{display:inline-block;background:#fff4d6;color:#8a5a00;border:1px solid #f5c451;border-radius:99px;padding:2px 9px;font-size:11px;font-weight:700;margin:3px 0;white-space:normal}.zbest{display:block;font-size:11.5px;color:var(--mut);margin-top:2px;white-space:normal;max-width:230px;line-height:1.35}.hz.part{opacity:.65;border:1px dashed currentColor}
 .hzlv{font-size:11.5px;color:var(--mut);line-height:1.5;white-space:nowrap}.hzlv b{color:var(--ink)}.hzlv .t{color:var(--green)}.hzlv .s{color:var(--red)}
 .hzcards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 14px}@media(max-width:1000px){.hzcards{grid-template-columns:1fr}}
 .hzc{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff;display:flex;flex-direction:column;gap:7px}.hzc.setup{border-color:#abefc6;background:#fbfffc}.hzc h4{margin:0;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -231,6 +231,18 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
 .al i{flex:none;width:10px;height:10px;border-radius:50%;margin-top:5px;background:#f79009}.al.error i{background:#f04438}
 .al .at{font-weight:650;font-size:13.5px}.al .ad{font-size:12.5px;color:#475467;margin-top:2px;line-height:1.45}
 .al .ad b{color:#344054}.al .ab{flex:none;align-self:center}
+button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weight:600}
+.qpill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 6px 3px 10px;border-radius:99px;background:#e8f1ff;border:1px solid #b2ccff;color:#1849a9;margin:2px 4px 2px 0}
+.qpill a{color:#1849a9;text-decoration:none;font-size:15px;line-height:1;padding:0 3px;border-radius:99px}.qpill a:hover{background:#b2ccff}
+.callout{border-radius:10px;padding:10px 14px;margin:8px 0 10px;font-size:13.5px;line-height:1.5;border:1px solid #d0d5dd;background:#f9fafb}
+.callout b{display:block;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px}
+.callout.fit{background:#ecfdf3;border-color:#abefc6;color:#05603a}.callout.nofit{background:#fffaeb;border-color:#fedf89;color:#7a2e0e}
+.chartgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:6px 0 10px}@media(max-width:900px){.chartgrid{grid-template-columns:1fr}}
+.chartcard{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff}.chartcard h4{margin:0 0 4px;font-size:13px}.chartcard svg{width:100%;height:auto;display:block}
+.chartcard text{font-family:system-ui,Segoe UI,Roboto,sans-serif}
+.tutsec h3{margin-top:0}.tutitem{margin:12px 0}.tutitem h4{margin:0 0 4px;font-size:14px;color:#1849a9}.tutitem p,.tutitem li{line-height:1.55}.tutitem ul,.tutitem ol{margin:4px 0 4px 20px;padding:0}
+.tuttbl{margin:6px 0;font-size:13px}.tuttbl td,.tuttbl th{white-space:normal;vertical-align:top}.tutsec code{background:#eef1f6;padding:1px 5px;border-radius:5px;font-size:12.5px}
+#t-tut .hide{display:none!important}
 </style></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -249,13 +261,14 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
   <div class="rtbox" id="rtBox" style="display:none"></div>
   <div class="sub" id="scoreSub"></div>
   <nav id="groups">
-    <button data-g="trade" class="on">Trade</button><button data-g="money">My Money</button><button data-g="research">Research</button><button data-g="settings">Settings</button>
+    <button data-g="trade" class="on">Trade</button><button data-g="money">My Money</button><button data-g="research">Research</button><button data-g="settings">Settings</button><button data-g="tutorial">Tutorial</button>
   </nav>
   <nav id="tabs" class="show">
     <div class="grp on" data-g="trade"><button data-t="opp" class="on">Opportunities</button><button data-t="stk">Stock Detail</button></div>
     <div class="grp" data-g="money"><button data-t="prof">Profiles &amp; Buying</button><button data-t="port">Portfolio &amp; Trade History</button><button data-t="time">Timeline</button><button data-t="ledg">Ledger</button><button data-t="perf">Performance Chart</button></div>
     <div class="grp" data-g="research"><button data-t="lab">Score Lab</button><button data-t="mkt">Market Data (NCCPL)</button></div>
     <div class="grp" data-g="settings"><button data-t="auto">Autopilot Settings</button><button data-t="url">Data Sources</button><button data-t="mob">Mobile API</button></div>
+    <div class="grp" data-g="tutorial"><button data-t="tut">Operator manual</button></div>
   </nav>
 
   <section class="tab on" id="t-opp">
@@ -334,6 +347,102 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
     </div>
   </section>
 
+  <section class="tab" id="t-tut">
+    <div class="panel"><h3>Tutorial: how the whole system works</h3>
+      <div class="small mut">An operator manual for every part of the app. Type a word (for example <i>stop</i>, <i>NCCPL</i>, <i>Extended</i>, <i>WAHA</i>) to show only the matching topics. Everything here uses simulated money and is not investment advice.</div>
+      <div class="form" style="margin-top:10px"><label class="f" style="min-width:320px;flex:1">Search the manual<input type="search" id="tutQ" placeholder="stop, turnover, Score Lab, fees, WhatsApp..." spellcheck="false" autocomplete="off"></label>
+        <button id="tutClear">Clear</button></div>
+      <div class="small" id="tutCount" style="margin:4px 0 8px"></div>
+      <div class="stabs" id="tutToc"><button data-s="tut1">1. Overview &amp; daily workflow</button><button data-s="tut2">2. Data sources</button><button data-s="tut3">3. Scoring engine</button><button data-s="tut4">4. Horizons &amp; exits</button><button data-s="tut5">5. Score Lab &amp; Asad</button><button data-s="tut6">6. Risk &amp; sizing</button><button data-s="tut7">7. Automation &amp; alerts</button></div></div>
+
+    <article class="panel tutsec" id="tut1"><h3>1. System overview &amp; daily workflow</h3>
+      <div class="tutitem"><h4>What the system is</h4><p>A simulator and advisor for the Pakistan Stock Exchange (PSX). It reads market data, scores every listed stock, suggests a plan (entry, target, stop) and can buy and sell <b>simulated</b> money for you through profiles. It never touches a real broker account.</p></div>
+      <div class="tutitem"><h4>The daily workflow</h4><ol>
+        <li><b>Morning, before the open.</b> The app refreshes the PSX stock list, prices and index cards by itself (nothing to press). Open <i>Trade &gt; Opportunities</i>: check the index strip, then read the stocks marked Short-Term, Medium-Term or Long-Term.</li>
+        <li><b>During the session.</b> Prices refresh while the market is open. Use <i>Details</i> for a stock's plan, <i>Buy</i> for the order ticket, <i>Watch</i> to bookmark it, <i>+ Research</i> to send it to the Score Lab.</li>
+        <li><b>Evening, after the close (about 6 PM).</b> Drop the day's NCCPL FIPI/LIPI XML into the inbox folder (or let the NCCPL download run). The app scans the folder on start and on weekdays at 19:30 and 20:30 (or press Scan Folder Now) and updates the institutional sector flow. Today's end-of-day prices are stored as history.</li>
+        <li><b>Validate with the Score Lab.</b> Open <i>Research &gt; Score Lab</i>. A stock that <b>fits</b> passed the back-test on both the tuning part and the unseen test part. Click a row for charts and a two-sentence verdict.</li>
+        <li><b>Execute.</b> Either buy by hand from the order ticket, or switch on <i>Auto-buy</i> in <i>Settings &gt; Autopilot Settings</i> and let the scanner, Asad and the auto-trader do it inside your limits.</li></ol></div>
+      <div class="tutitem"><h4>The five top-level tabs</h4><ul>
+        <li><b>Trade</b>: Opportunities (the ranked table with horizon plans) and Stock Detail (one stock in depth, top-10 lists).</li>
+        <li><b>My Money</b>: Profiles &amp; Buying, Portfolio &amp; Trade History, Timeline, Ledger, Performance Chart.</li>
+        <li><b>Research</b>: Score Lab and Market Data (NCCPL).</li>
+        <li><b>Settings</b>: Autopilot Settings (Auto-buy, Asad, alerts, WhatsApp), Data Sources, Mobile API.</li>
+        <li><b>Tutorial</b>: this manual.</li></ul></div>
+      <div class="tutitem"><h4>Buttons on every Opportunities row</h4><ul>
+        <li><b>Details</b> opens Stock Detail. <b>Buy</b> opens the order ticket (it sizes the position from your risk rule).</li>
+        <li><b>Watch</b> bookmarks the stock into your Watchlist for the selected profile. You get an alert (timeline, phone push, and WhatsApp if switched on) when its verdict upgrades to BUY or STRONG BUY, or when it reaches its entry zone (a complete horizon set-up with a BUY verdict). The first look at a new bookmark only records where the stock stands, so you are not alerted about something that was already true.</li>
+        <li><b>+ Research</b> adds the stock to the persisted research queue and the Score Lab tests it in the background without touching your main Score Lab report. The button turns into <b>&#10003; In Research</b>; click it again to remove the stock. Queued stocks appear as removable tags in the Score Lab filter bar, with a <b>Clear All</b> button.</li>
+        <li>The <b>Watchlist (N)</b> pill filters the table to your bookmarked stocks. <b>Waiting for BUY (N)</b> shows stocks that fit a horizon but whose verdict is still NEUTRAL or SELL.</li></ul></div>
+    </article>
+
+    <article class="panel tutsec" id="tut2"><h3>2. Data sources &amp; ingestion</h3>
+      <div class="tutitem"><h4>PSX Data Portal (dps.psx.com.pk)</h4><p>The main source. It supplies the list of listed companies and sectors, index membership (KSE-100, KSE-30, KMI-30, PSX Dividend 20), live prices, volume (OHLCV) and the index cards on its home page (KSE-100, KSE-30, KMI-30, KSE All Share, KMI All Shares, PSX Div 20). Each company page also gives fundamentals: dividend yield and P/E, which the Long-Term horizon uses. Daily end-of-day bars are stored per stock as history; the history backfill fills the older days.</p></div>
+      <div class="tutitem"><h4>Investing.com technicals</h4><p>The technical summary (STRONG BUY, BUY, NEUTRAL, SELL, STRONG SELL) for each mapped stock, plus RSI, MACD and moving-average counts. Requests are spaced out on purpose. When Investing.com blocks or limits the app, the verdict falls back to the app's own algorithm worked out from stored PSX prices (the header chip then reads <i>Signals: PSX Algo</i>). Open <i>Settings &gt; Data Sources</i> to map a stock to its Investing.com page.</p></div>
+      <div class="tutitem"><h4>NCCPL FIPI / LIPI sector-wise XML</h4><p>The National Clearing Company publishes foreign (FIPI) and local (LIPI) investor flows by sector and client type. The app reads the day's XML from an inbox folder (files named NCCPL_FIPI_LIPI_YYYYMMDD*.xml; on start, weekdays at 19:30 and 20:30, and on the Scan Folder Now button; a file is read again only when it changes) or downloads the page politely. <b>Only the regular market counts</b>: rows with market type <b>REG</b> feed the flow. Futures (FUT), the odd-lot and deliverable markets (NDM, GEM) and the debt market (BNB, the bonds sector) are filtered out because they are not stock buying and selling. The flow shown for a stock is its sector's 5-day net rupees from institutions (mutual funds, foreign corporates, banks and DFIs, insurance).</p></div>
+      <div class="tutitem"><h4>Where it is stored</h4><p>Everything is kept in one SQLite database next to the app plus per-stock history files in the <code>data</code> folder. The scheduler runs one 60-second tick that refreshes only what is due, so a restart loses nothing. The health panel in Settings shows when each feed last worked.</p></div>
+    </article>
+
+    <article class="panel tutsec" id="tut3"><h3>3. Blended scoring engine</h3>
+      <div class="tutitem"><h4>The blended score on the Best set-ups list (0-100)</h4><table class="tuttbl"><tr><th class="l">Part</th><th>Weight</th><th class="l">What it measures</th></tr>
+        <tr><td class="l">Technicals</td><td>65%</td><td class="l">Moving-average agreement, RSI, MACD, 20-day momentum and support (with a penalty for chasing a stock already up 5% today).</td></tr>
+        <tr><td class="l">Rupee liquidity / relative volume</td><td>20%</td><td class="l">Half is today's turnover in rupees (0 points at PKR 5M, full points at PKR 200M, log scale); half is relative volume against the 20-day average (0 points at 0.5x, full at 2x).</td></tr>
+        <tr><td class="l">NCCPL institutional sector flow</td><td>15%</td><td class="l">The stock's sector 5-day net institutional rupees in the regular market. 50 means no net buying or selling; no NCCPL data also counts as 50.</td></tr></table>
+        <p>Stocks that traded under PKR 5 million in the session are not "best set-ups" at all; they sit in the Speculative / Low Vol list. A SELL verdict removes a stock from the list.</p></div>
+      <div class="tutitem"><h4>Three different scores, do not mix them up</h4><ul>
+        <li><b>Blended score</b> (Opportunities and the Top 10): the 65/20/15 mix above.</li>
+        <li><b>Auto-buy score</b>: technicals plus a volatility part, used by the scanner to rank candidates against your Minimum score and Max Score cap.</li>
+        <li><b>Score Lab score</b>: a 0-100 daily short-term score (signal 25, moving averages 15, indicators 10, RSI 10, MACD and trend 10, 20-day momentum 10, volume 10, closeness to support 10) that is back-tested. The Extended warning uses this one.</li></ul></div>
+      <div class="tutitem"><h4>"Extended (&gt;80)": the late-entry warning</h4><p>Many stocks do worse after a very high score, because the move has already happened. When a stock's Score Lab score today is over 80 and <b>its own</b> 80-100 band lost money on average in the back-test, an amber pill reads <i>Extended (&gt;80) - Best Edge: 70-80</i>. The band named is the stock's own best band (needs at least 5 trades). Auto-buy skips an Extended stock and writes the reason in its scan table, for example <i>Skipped: Score 82.2 Extended - wait for 70-80 pullback</i>; it is tried again on the next scan.</p></div>
+    </article>
+
+    <article class="panel tutsec" id="tut4"><h3>4. Investment horizons &amp; exit rules</h3>
+      <div class="tutitem"><h4>The three horizons</h4><table class="tuttbl"><tr><th class="l">Horizon</th><th class="l">Holding time</th><th>Target</th><th>Stop</th><th class="l">Buy trigger</th></tr>
+        <tr><td class="l"><b>Short-Term</b></td><td class="l">2-10 days (swing)</td><td>+6%</td><td>-2.5% (a stop sized from the 20-day range, kept between 2.5% and 4%)</td><td class="l">Breakout on high volume, RSI bounce from under 40, pullback in an uptrend, or a fresh MACD cross.</td></tr>
+        <tr><td class="l"><b>Medium-Term</b></td><td class="l">2-8 weeks (positional)</td><td>+15%</td><td>-5% trailing</td><td class="l">Price above the 50-day average, RSI between 50 and 70, and institutions buying the sector or a 20-day gain over 5%.</td></tr>
+        <tr><td class="l"><b>Long-Term</b></td><td class="l">3+ months (core)</td><td>+25%</td><td>-8% trailing</td><td class="l">A quality reason (KSE-30 member, dividend yield of 6% or more, or P/E of 10 or less) and the price above its 200-day average.</td></tr></table>
+        <p>A trailing stop follows the highest price since the purchase, so it only moves up. Each profile can change these numbers in Settings. A stock that fits several horizons takes the longest one as its primary horizon and lists the others as "also".</p></div>
+      <div class="tutitem"><h4>Watchlist (Value / Trend / Swing): no green tag before a BUY</h4><p>A horizon tag is only <b>active</b> (green, blue or purple) while the verdict is BUY or STRONG BUY. A stock that meets the Long-Term fundamentals but is NEUTRAL or SELL shows a muted gray <b>Watchlist (Value)</b> pill (Trend for Medium, Swing for Short). It keeps its plan and levels so you know what it would be, but you wait for the BUY trigger before buying.</p></div>
+      <div class="tutitem"><h4>How a position is exited</h4><p>Every purchase is saved with its target and stop. The auto-trader sells when the price reaches the target or falls to the stop (or the trailing stop), using quotes under 20 minutes old. The position row also says <i>Hold - Trend Intact</i> or <i>Hold - Trend Weak</i> (short horizon: above or below the 20-day average; medium and long: the 50-day average); that label informs you but does not sell. Positions bought by hand are only managed if you switch that on.</p></div>
+    </article>
+
+    <article class="panel tutsec" id="tut5"><h3>5. Score Lab &amp; the Asad (PyBroker) agent</h3>
+      <div class="tutitem"><h4>How the Score Lab tests a stock</h4><p>It replays the stock's stored history day by day, using only what was known at each close, makes the trade the rules would have made (buy the next open, ATR-based stop, 1.5x target, out by day 3, PSX charges and slippage paid) and records the result. The stock needs <b>120 stored days</b>; the tested stretch is split <b>65% tuning / 35% unseen test</b>, and the newest 35% is never used to tune anything.</p></div>
+      <div class="tutitem"><h4>Fit, No fit, Not enough evidence</h4><ul>
+        <li><b>Fit</b>: on both parts the win rate is at least 55%, the average net is at least 0.5% a trade, the profit factor is at least 1.3, and no single trade makes more than 30% of the profit.</li>
+        <li><b>No fit</b>: enough trades, but at least one rule failed on a part.</li>
+        <li><b>Not enough evidence</b>: too few trades to judge. With 120 to 260 stored days it needs 5 tuning and 2 test trades; with more history it needs 15 and 6. Such results are marked "thin": a first look, not proof.</li>
+        <li><b>Not enough history</b>: under 120 stored days.</li></ul></div>
+      <div class="tutitem"><h4>Best zone and the 5-trade rule</h4><p>The score is split into bands (40-50, 50-60, 60-70, 70-80, 80-100). A band can only be a stock's <b>Best zone</b> when it has at least <b>5 historical trades</b> and a positive average net return; among those, the highest profit factor wins. So a 70-80 band with 6 trades beats a 50-60 band with 3 trades, even if the small band looks better.</p></div>
+      <div class="tutitem"><h4>Reading the drill-down</h4><p>Click a stock row. You see two charts (win rate and average net by score band, and the cumulative simulated return with the tuning and test trades in different colors) and a two-sentence verdict. Press <b>More Detail</b> for today's point breakdown, the full band table and the trade-by-trade log.</p></div>
+      <div class="tutitem"><h4>Score Lab in Auto-buy</h4><p>In <i>Settings &gt; Autopilot Settings</i>, <b>Only buy stocks that pass Score Lab (Fit) or have positive Test-part edge</b> makes the scanner skip every other stock; a Long-Term KSE-30 / dividend / low-P/E value setup may pass without a Fit when its own tick box is on. <b>Skip stocks flagged Extended</b> is separate and on by default.</p></div>
+      <div class="tutitem"><h4>Asad, the PyBroker agent</h4><p>Asad is a second opinion built on the PyBroker back-testing engine. For one stock he tests three simple long-only rules on its stored daily history, fees included: a 10/30-day average crossover (trend), a new 20-day high (breakout) and an RSI-below-35 dip buy. He needs 120 stored days (30 to warm up, about 50 to build the rule on, and the newest 40 days, or 30% of a longer history, kept unseen), gives a track-record score and says BUY, HOLD, SELL or WAIT. Before an Auto-buy purchase Asad must say BUY with a score above your minimum. Without the engine installed the stock is bought without this check, and the Timeline says so. Asad can also invest a budget of his own next to Auto-buy.</p></div>
+    </article>
+
+    <article class="panel tutsec" id="tut6"><h3>6. Risk management &amp; position sizing</h3>
+      <div class="tutitem"><h4>The equity-risk rule</h4><p>The order ticket sizes a trade so that, if the stop is hit, you lose a fixed share of your total equity: shares = equity x risk % / (entry - stop). The buttons are <b>0.5% Safe</b>, <b>1% Standard</b> (the default) and <b>2% Aggressive</b>. Risking more than 2% on one trade raises a warning. The result is also limited by your cash.</p></div>
+      <div class="tutitem"><h4>Rupee turnover floors</h4><ul>
+        <li>A stock that traded under <b>PKR 5 million</b> in the session is not a best set-up (Speculative list).</li>
+        <li>Under <b>PKR 10 million</b> it is rated High Risk: it can be hard to sell at a fair price. Above PKR 50 million and calm swings it can be Low Risk.</li>
+        <li>Auto-buy skips stocks whose 20-day average turnover is under its <b>Minimum turnover</b> setting (default PKR 10 million; 0 switches it off).</li></ul></div>
+      <div class="tutitem"><h4>Portfolio caps</h4><ul>
+        <li><b>High-Risk cap 20%</b>: at most 20% of the robots' budget in High Risk stocks together.</li>
+        <li><b>Sector cap 25%</b>: at most 25% in any one sector. Also a limit on the number of stocks per sector and per day.</li>
+        <li><b>Max Score cap</b> (default 85) and <b>do-not-chase</b> limits (RSI, 20-day gain, rise today) keep Auto-buy out of exhausted peaks.</li></ul></div>
+      <div class="tutitem"><h4>Fees and taxes (PSX Schedule of Charges)</h4><p>Every simulated trade pays itemised charges: the PSX trading fee (Rs 3.50 per Rs 100,000 traded), the SECP levy (Rs 0.65 per Rs 100,000), the broker's commission (default 0.15%, at least 3 paisa a share), and sales tax (default 15%) on the exchange fees and the broker commission; CVT and advance tax are 0% on the schedule used. The PSX regulatory fee was discontinued from 29 August 2025. Capital gains tax is not included. Open the Ledger to see each charge.</p></div>
+    </article>
+
+    <article class="panel tutsec" id="tut7"><h3>7. Automation &amp; alerts</h3>
+      <div class="tutitem"><h4>The unified pipeline</h4><p>Auto-buy only buys a stock with a fresh <b>STRONG BUY</b> verdict. One autopilot cycle runs in this order: <b>exits</b> (sell what hit its target or stop) &rarr; <b>scanner</b> (rank stocks after the turnover floor, risk limits, chase limits and Score Lab guardrails) &rarr; <b>Asad validation</b> (the back-test must say BUY) &rarr; <b>auto-trader</b> (size inside the budget and caps, save the horizon plan, buy). The result of each scan is the table at the bottom of the Auto-buy settings, one row per stock with the reason it was bought or skipped.</p></div>
+      <div class="tutitem"><h4>All tiers: Low / Medium / High pools</h4><p>Pick <b>All tiers: Low / Medium / High pools</b> as the risk level and the robots' budget is split into three pools, <b>Cautious 60% Low / 30% Medium / 10% High</b> by default (Balanced 40 / 40 / 20 and Growth 25 / 45 / 30 are presets; the three must add up to 100). <b>Low Risk</b>: Long-Term and Medium-Term set-ups, a stop-out costs 1.0% of your equity. <b>Medium Risk</b>: Medium-Term and Short-Term set-ups, Auto-buy score of at least 72 and institutions net buying the stock's sector in the NCCPL files. <b>High Risk</b>: Short-Term only, a fresh STRONG BUY, not <b>Extended</b>, turnover of at least PKR 10 million, a hard -2.5% stop and 0.5% of equity at risk. A stock that is not rated yet is never bought in this mode, and a full pool skips its stocks.</p></div>
+      <div class="tutitem"><h4>Export and import your settings</h4><p>At the top of <b>Settings &gt; Auto-Trading &amp; Horizons</b>, <b>Export All Settings (.json)</b> saves the profile's Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs numbers in one file; <b>Import Settings (.json)</b> restores them. The file has no passwords or keys, and importing never turns Auto-buy, Auto-sell or Asad on or off.</p></div>
+      <div class="tutitem"><h4>Profiles</h4><p>A profile is a separate simulated account with its own cash, positions, watchlist, Auto-buy settings and history. Select one in the header. Resetting a profile starts a new epoch without deleting old records. Pause stops all automatic trading for that profile.</p></div>
+      <div class="tutitem"><h4>WAHA WhatsApp</h4><p>WAHA is a self-hosted WhatsApp gateway. Enter its URL, session and API key in <i>Settings &gt; Autopilot Settings</i>, add recipients (numbers or groups), then switch WhatsApp on for a profile. The app sends autopilot updates, day summaries, price-order results and Watchlist alerts.</p></div>
+      <div class="tutitem"><h4>Firebase push</h4><p>Phone notifications go through Firebase Cloud Messaging. Put the service-account key at <code>data/firebase-service-account.json</code> and let the mobile app register its token. Trades, alerts, price alerts and Watchlist alerts are pushed to the phones registered for that profile.</p></div>
+      <div class="tutitem"><h4>Alert types</h4><ul><li><b>Watchlist alert</b>: a bookmarked stock upgrades to BUY / STRONG BUY or reaches its entry zone.</li><li><b>Price alert</b>: a price level or percentage move you set from the phone.</li><li><b>Price order</b>: a limit order that fires when its price is reached.</li><li><b>Warnings</b>: a feed is failing, a scan found a problem, or a position needs attention.</li></ul></div>
+    </article>
+  </section>
+
   <section class="tab" id="t-lab">
     <div class="panel"><h3>Score Lab: daily short-term score <span class="small mut">(a test only, nothing here buys or sells)</span></h3>
       <div class="small mut">Gives each stock 0-100 points: signal (STRONG BUY 25, BUY 15, anything else cannot be bought), moving-average agreement 15, indicator agreement 10, RSI 10, MACD and trend strength 10, 20-day momentum 10, volume 10, and how close the price is to support 10.
@@ -345,9 +454,14 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
         <label class="f" style="width:130px">Minimum score<input type="number" id="labMin" min="40" max="100" value="60"></label>
         <label class="f" style="width:150px">Most traded stocks (max 600)<input type="number" id="labLimit" min="1" max="600" value="600"></label>
         <label class="f" style="min-width:240px">Or only these symbols<input type="text" id="labSyms" placeholder="OGDC, HBL, ..." spellcheck="false"></label>
-        <button class="pri" id="labRun">Run again</button></div>
+        <button class="pri" id="labRun">Run again</button>
+        <div id="labQueueBar" style="flex-basis:100%"></div></div>
       <div class="small" id="labMsg" style="margin-top:6px"></div></div>
+    <div class="panel" id="labQueuePanel" style="display:none"><h3>Research queue <span class="small mut" id="labQueueMsg"></span></h3>
+      <div class="small mut">Stocks you sent here with <b>+ Research</b> on Trade &gt; Opportunities. They are tested automatically in the background and kept apart from the full report below. Click a row for the charts.</div>
+      <div class="wrap" style="margin:8px 0 0"><table id="labQueueTable"></table></div></div>
     <div id="labOut"></div>
+    <div id="labDetail"></div>
   </section>
 
   <section class="tab" id="t-ledg">
@@ -367,6 +481,12 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
     <div class="stabs" id="autoTabs">
       <button data-s="auto" class="on">Auto-Trading &amp; Horizons</button><button data-s="agents">Asad Agent</button><button data-s="risk">Risk &amp; Costs</button><button data-s="data">Data &amp; Alerts</button>
     </div>
+    <div class="panel bkbar" id="bkBar"><b>Backup &amp; review</b>
+      <span class="small mut" style="flex:1;min-width:260px">One JSON file with this profile's Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs numbers. No keys or passwords. An import never switches Auto-buy, Auto-sell, Asad or the autopilot on or off.</span>
+      <button id="btnExport" title="Download every Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs setting of the selected profile as a .json file">Export All Settings (.json)</button>
+      <button id="btnImport" title="Restore the settings from a file made with Export All Settings">Import Settings (.json)</button>
+      <input type="file" id="fileImport" accept=".json,application/json" hidden>
+      <div class="small" id="bkMsg" style="flex-basis:100%"></div></div>
     <div class="spane on" id="s-ap">
       <div class="guidewrap"><a href="#" class="guidelink" role="button" aria-expanded="false">? Guide</a><div class="howto" hidden><div class="hcols">
         <div class="hc"><h4>What it does</h4><p>The autopilot looks at your open positions on a timer and sells by <b>your rules</b>: a maximum profit, a maximum loss, and a STRONG SELL signal. It does not buy anything here; buying is set up in <b>Auto-buy</b>.</p></div>
@@ -409,7 +529,18 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
         <div class="form" style="margin-top:8px">
           <label class="f">Spending limit (PKR)<input type="number" id="scBudget" min="0" step="1000" placeholder="e.g. 500000"></label>
           <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5"></label>
-          <label class="f">Risk allowed<select id="scRisk"><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
+          <label class="f">Risk allowed<select id="scRisk"><option value="tiered">All tiers: Low / Medium / High pools</option><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
+          <div class="tierbox" id="tierBox" style="grid-column:1/-1;display:none"><h4>Risk pools <span class="small mut">(Low Risk = SAFE stocks, Medium Risk = MEDIUM, High Risk = HIGH; stocks without a rating yet are not bought)</span></h4>
+            <div class="form"><label class="f" title="Cautious 60 / 30 / 10 is the default. Pick Custom by typing your own three shares.">Split<select id="tPreset"><option value="cautious">Cautious 60 / 30 / 10</option><option value="balanced">Balanced 40 / 40 / 20</option><option value="growth">Growth 25 / 45 / 30</option><option value="custom">Custom</option></select></label>
+              <label class="f">Low Risk pool %<input type="number" id="tLow" min="0" max="100" step="1"></label><label class="f">Medium Risk pool %<input type="number" id="tMid" min="0" max="100" step="1"></label><label class="f">High Risk pool %<input type="number" id="tHigh" min="0" max="100" step="1"></label><span class="small tiersum" id="tSum" style="align-self:end;padding-bottom:6px"></span>
+              <label class="f" title="Low Risk: Long-Term and Medium-Term set-ups. A stop-out loses this % of the profile.">Low Risk equity risk %<input type="number" id="tRiskLow" min="0.1" max="5" step="0.1"></label>
+              <label class="f" title="Medium Risk: Medium-Term and Short-Term set-ups.">Medium Risk equity risk %<input type="number" id="tRiskMid" min="0.1" max="5" step="0.1"></label>
+              <label class="f" title="High Risk: Short-Term set-ups only.">High Risk equity risk %<input type="number" id="tRiskHigh" min="0.1" max="5" step="0.1"></label>
+              <label class="f" title="Medium Risk stocks need at least this Auto-buy score, and institutions net buying their sector over the last 5 saved NCCPL days.">Medium Risk minimum score<input type="number" id="tMidScore" min="0" max="100" step="1"></label>
+              <label class="f" title="High Risk stocks need at least this average daily turnover (price x shares, last 20 sessions).">High Risk minimum turnover (PKR)<input type="number" id="tHiTurn" min="0" step="1000000"></label>
+              <label class="f" title="High Risk buys always get this hard stop-loss instead of the range-based one.">High Risk hard stop %<input type="number" id="tHiStop" min="0.5" max="10" step="0.5"></label></div>
+            <div class="small mut" style="margin:4px 0">Always applied: Low Risk buys Long-Term and Medium-Term set-ups; Medium Risk buys Medium-Term and Short-Term set-ups; High Risk buys Short-Term set-ups only, needs a fresh STRONG BUY, is skipped when the Score Lab flags it Extended, and needs the turnover above. The position is sized so that being stopped out loses the chosen % of the profile (never more than Max allocation per stock or what is left in the tier's pool).</div>
+            <div class="wrap" style="margin:6px 0 0"><table id="tierTable"></table></div></div>
           <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
           <label class="f" title="Do not buy a stock whose Auto-buy score is above this: a very high score usually means the move is already well under way, so the buy would chase an exhausted peak. The default 85 keeps the buys in the early-momentum range. 0 = no cap.">Max Score Cap (avoid overextended entries)<input type="number" id="scMaxScore" min="0" max="100" value="85"></label>
           <label class="f" title="Asad can be asked to agree before Auto-buy buys a stock. If he cannot answer, the stock is skipped. This is separate from Asad investing with his own budget.">Ask Asad to agree before buying<select id="scAgent"><option value="">None</option></select></label>
@@ -651,8 +782,8 @@ table.t2 td.stack{line-height:1.45}#tiers table.t2 th,#tiers table.t2 td{padding
       <div id="ncOut"></div>
     </div>
     <div class="spane" id="m-set"><div class="panel"><h3>Daily XML folder (recommended)</h3>
-      <div class="small mut">Your own scheduler saves NCCPL's investor-flow tables as an XML file. Point this at the folder that file lands in (any folder on this computer, for example <code>E:\NCCPL</code>; blank = the app's own <code>data\nccpl_inbox</code>). The app looks every minute and reads only the <b>newest</b> file (the date in the file name decides), once it has stopped changing, and reads each file only once. Your files are never moved, renamed or deleted. The day of the data is read from inside the file, not from the file name or the clock, so a file saved on a Saturday that holds Friday's data is stored as Friday. Reading the same day twice just replaces it.</div>
-      <div class="form" style="margin-top:8px"><label class="f" style="min-width:380px">Folder<input id="ncInboxDir" placeholder="blank = the app's data\nccpl_inbox folder"></label><button id="ncInboxSave">Save folder</button><button class="pri" id="ncInboxRun">Read folder now</button></div>
+      <div class="small mut">Your own scheduler saves NCCPL's investor-flow tables as an XML file. Point this at the folder that file lands in (any folder on this computer, for example <code>E:\NCCPL</code>; blank = the app's own <code>data\nccpl_inbox</code>). Files must be named like <code>NCCPL_FIPI_LIPI_20261206.xml</code>. The app scans the folder when it starts, on <b>Monday to Friday at 19:30 and 20:30</b> (Pakistan time), and when you press <b>Scan folder now</b>; every file that is new or has changed is read, oldest first, once it has stopped changing. Only the regular market (<code>REG</code>) rows of the <i>FIPI Sector Wise</i> and <i>LIPI Sector Wise</i> tables are kept; bond (<code>BNB</code>) and total rows are ignored. Your files are never moved, renamed or deleted. The trade date is read from inside the file, not from the file name or the clock, so a file saved on a Saturday that holds Friday's data is stored as Friday. Reading the same trade date again replaces it, so uploads never double up.</div>
+      <div class="form" style="margin-top:8px"><label class="f" style="min-width:380px">Folder<input id="ncInboxDir" placeholder="blank = the app's data\nccpl_inbox folder"></label><label class="f" style="min-width:150px" title="Weekdays only, Pakistan time, 24-hour HH:MM separated by commas">Scan times<input id="ncInboxTimes" placeholder="19:30,20:30"></label><button id="ncInboxSave">Save folder &amp; times</button><button class="pri" id="ncInboxRun">Scan Folder Now</button></div>
       <div class="small" id="ncInboxState" style="margin-top:6px"></div></div>
     <div class="panel"><h3>Optional: download from NCCPL directly</h3>
       <div class="small mut">Reads the <a href="https://www.nccpl.com.pk/market-information" target="_blank" rel="noopener">NCCPL Market Information</a> page (one page holds every table) and saves, for the day it shows: the VaR margin and haircut of each stock, what foreign (FIPI) and local (LIPI) investors bought and sold, the margin-financing (MFS) position of each stock, and how much of each stock's trading settled in investors' own accounts. Futures, bonds and government debt are left out of the stock tables.
@@ -769,7 +900,7 @@ function openTab(t){const btn=document.querySelector('#tabs [data-t='+t+']');if(
   showGroup(btn.closest('.grp').dataset.g);LAST_TAB[btn.closest('.grp').dataset.g]=t;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===btn));
   document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));
-  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='lab')loadLab();if(t==='mkt')loadNc();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk'&&!S.stk)loadStockLists();
+  if(t==='port')loadPortfolio();if(t==='time')loadTimeline(true);if(t==='ledg')loadLedger(true);if(t==='perf')loadPerf();if(t==='lab'){loadLab();labQueueRefresh()}if(t==='tut')tutFilter();if(t==='mkt')loadNc();if(t==='auto')loadAuto();if(t==='url'){loadUrls();loadMap();loadIe()}if(t==='mob')loadMobile();if(t==='prof')renderProfiles();if(t==='stk'&&!S.stk)loadStockLists();
   try{history.replaceState(null,'','#'+t+(t==='stk'&&S.stk?'/'+S.stk:''))}catch(e){}}
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(t)openTab(t)};
 // the top menu: pressing a group opens the page you last used in it (or its first page)
@@ -821,7 +952,7 @@ function renderProfiles(){
 window.selectProfile=id=>{$('profileSel').value=id;$('profileSel').onchange({target:{value:id}})};
 window.pauseP=async(id,p)=>{await act(()=>api(`/api/profiles/${id}/${p?'pause':'resume'}`,{}),p?'Paused':'Resumed');loadProfiles()};
 window.resetP=async id=>{if(!confirm('Reset this profile to its starting capital? Open positions are cleared (trade history is kept).'))return;await act(()=>api(`/api/profiles/${id}/reset`,{}),'Profile reset');loadProfiles()};
-window.unwatch=async s=>{await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:false}));loadProfiles()};
+window.unwatch=async s=>{await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:false}));loadProfiles().then(()=>{if(S.opp)renderOpp()})};
 $('btnCreate').onclick=async()=>{const r=await act(()=>api('/api/profiles',{name:$('npName').value,budget:+$('npBudget').value,shariah_only:$('npShariah').checked}),'Profile created');if(r){S.pid=r.id;$('npName').value='';await loadProfiles()}};
 $('btnCustom').onclick=async()=>{const r=await act(()=>api('/api/companies/custom',{symbol:$('ccSym').value,url:$('ccUrl').value,profile_id:S.pid}));
   if(r){toast(r.warning?('Linked, but: '+r.warning):('Linked. Verdict: '+(r.signal?.verdict||'n/a')),!!r.warning);loadProfiles();loadOpp()}};
@@ -838,8 +969,11 @@ function hzDrawer(c,cols){const h=c.hz;if(!h||!h.entry)return '';
     <div><h5>Next</h5><div class="small mut">The plan is saved with the position when you buy it, and the autopilot checks it every cycle.</div><div style="margin-top:8px"><button class="sm pri" onclick="openBuy('${c.symbol}')">Buy</button> <button class="sm" onclick="goStock('${c.symbol}')">3 horizon cards</button></div></div>
   </div></td></tr>`}
 window.toggleOpp=s=>{const d=document.getElementById('od-'+s);if(!d)return;d.style.display=d.style.display==='none'?'table-row':'none'};
-function hzPills(list){const n={all:list.length,short:0,medium:0,long:0,watch:0};list.forEach(c=>{if(c.hz&&c.hz.active===false)n.watch++;else if(c.hz&&c.hz.fit==='full')n[c.hz.horizon]++});
-  return `<div class="stabs" id="hzPills" style="margin:0 0 10px">${[['all','All'],['short','Short-Term'],['medium','Medium-Term'],['long','Long-Term'],['watch','Watchlist']].map(([k,l])=>`<button data-h="${k}" class="${(S.hzf||'all')===k?'on':''}" title="${k==='all'?'Every stock':k==='watch'?'Fits a horizon but the verdict is not BUY or STRONG BUY yet: wait for the trigger':'BUY or STRONG BUY stocks whose primary horizon is '+l+' with a complete set-up'}">${l} (${n[k]})</button>`).join('')}</div>`}
+const WATCH_TIP='Bookmark to Watchlist & alert via WAHA/Push when signal upgrades to BUY or hits Entry zone';
+const watchedSet=()=>{const p=(S.profiles||[]).find(x=>x.id==S.pid);return new Set(p?p.watchlist:[])};
+const inResearch=sym=>((S.opp&&S.opp.research)||[]).includes(sym);
+function hzPills(list){const n={all:list.length,short:0,medium:0,long:0,watch:0,saved:0},ws=watchedSet();list.forEach(c=>{if(ws.has(c.symbol))n.saved++;if(c.hz&&c.hz.active===false)n.watch++;else if(c.hz&&c.hz.fit==='full')n[c.hz.horizon]++});
+  return `<div class="stabs" id="hzPills" style="margin:0 0 10px">${[['all','All'],['short','Short-Term'],['medium','Medium-Term'],['long','Long-Term'],['watch','Waiting for BUY'],['saved','Watchlist']].map(([k,l])=>`<button data-h="${k}" class="${(S.hzf||'all')===k?'on':''}" title="${k==='all'?'Every stock':k==='saved'?'The stocks you bookmarked with Watch for this profile. '+WATCH_TIP:k==='watch'?'Fits a horizon but the verdict is not BUY or STRONG BUY yet: wait for the trigger':'BUY or STRONG BUY stocks whose primary horizon is '+l+' with a complete set-up'}">${l} (${n[k]})</button>`).join('')}</div>`}
 
 // ---------- opportunities ----------
 async function loadOpp(){
@@ -854,6 +988,8 @@ function zoneChip(z){if(!z)return '';
    +(z.best?`<span class="zbest" title="${esc(tip)}">Best zone <b>${z.best.label}</b> (PF ${fmt(z.best.profit_factor,1)}, ${z.best.n} trades, avg ${pl(z.best.avg_net,2)}%)${z.score!=null?' &middot; Score Lab now '+z.score:''}</span>`:'')}
 const OPP_HEAD='<tr><th class="l">Stock &amp; sector</th><th>Price &amp; change</th><th>Liquidity (PKR)</th><th>Smart money (NCCPL)</th><th class="l">Horizon &amp; setup reason</th><th class="l">Entry / sell / stop (PKR)</th><th class="l">Score &amp; verdict</th><th></th></tr>';
 const smartCell=c=>c.smart_money?smartPill(c):'<span class="mut">-</span>';
+const watchBtn=sym=>{const w=watchedSet().has(sym);return `<button class="sm${w?' on':''}" title="${esc(w?'On your Watchlist. Click to remove. '+WATCH_TIP:WATCH_TIP)}" onclick="event.stopPropagation();watchSym('${sym}')">${w?'&#9733; Watching':'Watch'}</button>`};
+const researchBtn=sym=>{const r=inResearch(sym);return `<button class="sm${r?' on':''}" title="${r?'In the Research queue: the Score Lab is testing it. Click to remove it.':'Add to the Research queue: the Score Lab tests it in the background'}" onclick="event.stopPropagation();researchSym('${sym}')">${r?'&#10003; In Research':'+ Research'}</button>`};
 function oppRow(c){
   const nm=c.investing_url?`<a href="${c.investing_url}" target="_blank" rel="noopener" title="Open on Investing.com"><b>${c.symbol}</b></a>`
     :`<b>${c.symbol}</b> <a href="#" class="small" title="No Investing.com page yet. Click to find or add it." onclick="goMap('${c.symbol}');return false">find page</a>`;
@@ -867,7 +1003,7 @@ function oppRow(c){
     <td class="l stack">${hzBadge(c.hz)}<div class="why">${esc((c.hz&&c.hz.fit==='full'&&c.hz.reason)||c.reason||'No specific trigger today')}</div>${c.reason&&c.hz&&c.hz.fit==='full'&&c.hz.reason?`<span class="sub">${esc(c.reason)}</span>`:''}</td>
     <td class="l">${hzLevels(c.hz)}</td>
     <td class="l stack">${verdict(c.verdict,c.signal_source)}${sc}${zoneChip(c.zone)}</td>
-    <td class="stack act"><button class="sm pri" onclick="event.stopPropagation();goStock('${c.symbol}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${c.symbol}')">Buy</button><br><button class="sm" onclick="event.stopPropagation();watchSym('${c.symbol}')">Watch</button> <button class="sm" title="Fetch Investing.com verdict now" onclick="event.stopPropagation();refSig('${c.symbol}',this)">&#8635;</button></td></tr>${hzDrawer(c,8)}`}
+    <td class="stack act"><button class="sm pri" onclick="event.stopPropagation();goStock('${c.symbol}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${c.symbol}')">Buy</button><br>${watchBtn(c.symbol)} ${researchBtn(c.symbol)} <button class="sm" title="Fetch Investing.com verdict now" onclick="event.stopPropagation();refSig('${c.symbol}',this)">&#8635;</button></td></tr>${hzDrawer(c,8)}`}
 function renderOpp(){
   const o=S.opp;if(!o)return;
   $('macro').innerHTML=o.macro.map(m=>`<div class="card"><div class="l">${m.label}</div><div class="v">${m.last==null?`<span class="mut" title="${esc(m.error||('Waiting for the first fetch from '+(m.investing_url?'Investing.com':'the PSX data portal')))}">-</span>`:fmt(m.last)}</div>
@@ -879,7 +1015,7 @@ function renderOpp(){
     ['HIGH','High risk (huge profit or huge loss)','High-volatility stocks capable of sharp gains - or steep losses. Size positions accordingly.']];
   if(un)defs.push(['UNRATED','Unrated','Not enough price history yet to measure volatility.']);
   let html=hzPills(o.companies);
-  const hf=S.hzf||'all',hzOk=c=>hf==='all'||(hf==='watch'?(c.hz&&c.hz.active===false):(c.hz&&c.hz.active!==false&&c.hz.fit==='full'&&c.hz.horizon===hf));
+  const hf=S.hzf||'all',ws=watchedSet(),hzOk=c=>hf==='all'||(hf==='saved'?ws.has(c.symbol):hf==='watch'?(c.hz&&c.hz.active===false):(c.hz&&c.hz.active!==false&&c.hz.fit==='full'&&c.hz.horizon===hf));
   if(!o.companies.length)html='<div class="panel">No companies yet. '+(o.status.running?'Discovery is running: '+esc(o.status.message||''):'Click "Refresh market data" (needs access to dps.psx.com.pk).')+'</div>';
   for(const [k,t,n] of defs){
     const list=o.companies.filter(c=>c.tier===k&&hzOk(c)&&(!q||c.symbol.toLowerCase().includes(q)||(c.name||'').toLowerCase().includes(q)));
@@ -894,7 +1030,11 @@ function renderOpp(){
 document.addEventListener('click',e=>{const b=e.target.closest('#hzPills button');if(b){S.hzf=b.dataset.h;renderOpp()}});
 ['islOnly','oppSearch','showUnrated'].forEach(i=>$(i).addEventListener(i==='islOnly'?'change':'input',()=>i==='islOnly'?loadOpp():renderOpp()));
 $('btnRefreshU').onclick=async()=>{const r=await act(()=>api('/api/universe/refresh',{}));if(r)toast(r.started?'Discovery started - this takes a few minutes the first time':r.message)};
-window.watchSym=async s=>{if(!S.pid)return toast('Create a profile first',true);await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:true}),s+' added to watchlist');loadProfiles()};
+window.watchSym=async s=>{if(!S.pid)return toast('Create a profile first',true);const on=!watchedSet().has(s);
+  const r=await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on}),on?s+' added to your Watchlist. You will be alerted when it upgrades to BUY or reaches its entry zone':s+' removed from your Watchlist');
+  if(r){await loadProfiles();renderOpp()}};
+window.researchSym=async s=>{const on=!inResearch(s);const r=await act(()=>api('/api/research/queue',{symbol:s,on}));if(!r)return;
+  if(S.opp)S.opp.research=r.symbols;toast(on?s+' added to Research. The Score Lab is testing it in the background':s+' removed from Research');renderOpp();labQueueRefresh()};
 window.refSig=async(s,b)=>{b.disabled=true;const r=await act(()=>api('/api/signal/refresh',{symbol:s}));b.disabled=false;
   if(r){toast(r.signal.note?r.signal.note:`${s}: ${r.signal.verdict} (${r.signal.source})`,!!r.signal.note);loadOpp()}};
 (function(){const b=$('wideBtn');let on=false;try{on=localStorage.getItem('psxWide')==='1'}catch(e){}
@@ -1337,14 +1477,42 @@ async function loadScan(){
   const r=await api('/api/scan/'+S.pid);const c=r.config;S.scan=r;
   $('scName').textContent=S.profiles.find(x=>x.id==S.pid)?.name?'- '+S.profiles.find(x=>x.id==S.pid).name:'';
   if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
-  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;$('scMin').value=c.min_score;$('scMaxScore').value=c.max_score??85;$('scLabGate').checked=!!c.score_lab_gate;$('scLabValue').checked=c.score_lab_value_fallback!==false;$('scExtended').checked=c.skip_extended!==false;$('scAgentMin').value=c.agent_min_score??50;$('scTurn').value=c.min_turnover??10000000;$('scHiRisk').value=c.max_high_risk_pct??20;$('scSecPct').value=c.max_sector_pct??25;$('scValidate').checked=c.validate!==false;hzFill(c);$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;$('scRsi').value=c.max_rsi??70;$('scG20').value=c.max_gain_20d??30;$('scGday').value=c.max_gain_today??5;$('scMinPos').value=c.min_position??20000;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
+  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;tierFill(c,r.tiers);$('scMin').value=c.min_score;$('scMaxScore').value=c.max_score??85;$('scLabGate').checked=!!c.score_lab_gate;$('scLabValue').checked=c.score_lab_value_fallback!==false;$('scExtended').checked=c.skip_extended!==false;$('scAgentMin').value=c.agent_min_score??50;$('scTurn').value=c.min_turnover??10000000;$('scHiRisk').value=c.max_high_risk_pct??20;$('scSecPct').value=c.max_sector_pct??25;$('scValidate').checked=c.validate!==false;hzFill(c);$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;$('scRsi').value=c.max_rsi??70;$('scG20').value=c.max_gain_20d??30;$('scGday').value=c.max_gain_today??5;$('scMinPos').value=c.min_position??20000;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
     (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
-  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span></td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   loadPipe();clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
-function scBody(){return{budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,max_score:+$('scMaxScore').value||0,score_lab_gate:$('scLabGate').checked,score_lab_value_fallback:$('scLabValue').checked,skip_extended:$('scExtended').checked,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_turnover:+$('scTurn').value||0,max_high_risk_pct:+$('scHiRisk').value||0,max_sector_pct:+$('scSecPct').value||0,validate:$('scValidate').checked,horizons:hzOn(),...hzBody(),max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
+const TIER_LABEL={low:'Low Risk',mid:'Medium Risk',high:'High Risk'};
+const tierBadge=t=>t?`<span class="tierbadge ${t}">${TIER_LABEL[t]}</span>`:'';
+function tierSum(){const v=['tLow','tMid','tHigh'].map(i=>+$(i).value||0),t=v[0]+v[1]+v[2];const el=$('tSum');el.textContent='Total '+fmt(t,t%1?1:0)+'%'+(Math.abs(t-100)<0.01?'':' - must be 100');el.classList.toggle('bad',Math.abs(t-100)>=0.01);return v}
+function tierShow(){$('tierBox').style.display=$('scRisk').value==='tiered'?'':'none'}
+function tierFill(c,t){
+  if(document.activeElement&&['tLow','tMid','tHigh'].includes(document.activeElement.id))return tierShow();
+  $('tLow').value=c.tier_low_pct??60;$('tMid').value=c.tier_mid_pct??30;$('tHigh').value=c.tier_high_pct??10;
+  $('tRiskLow').value=c.tier_risk_low??1;$('tRiskMid').value=c.tier_risk_mid??1;$('tRiskHigh').value=c.tier_risk_high??0.5;$('tMidScore').value=c.tier_mid_min_score??72;$('tHiTurn').value=c.tier_high_min_turnover??10000000;$('tHiStop').value=c.tier_high_stop??2.5;
+  $('tPreset').value=(t&&t.preset)||'cautious';tierSum();tierShow();
+  const pools=(t&&t.pools)||[];
+  $('tierTable').innerHTML=pools.length?'<tr><th class="l">Tier</th><th>Share</th><th>Pool (PKR)</th><th>Invested</th><th>Free</th><th class="l">Rules</th></tr>'+pools.map(x=>`<tr><td class="l"><span class="tierbadge ${x.tier}" style="margin:0">${esc(x.label)}</span></td><td>${fmt(x.pct,x.pct%1?1:0)}%</td><td>${fmt(x.pool)}</td><td>${fmt(x.used)}</td><td>${fmt(x.free)}</td><td class="l small">${esc(x.rules)}</td></tr>`).join(''):'';
+}
+function tierBody(){const [a,b,c]=tierSum();return{tier_low_pct:a,tier_mid_pct:b,tier_high_pct:c,tier_risk_low:+$('tRiskLow').value||1,tier_risk_mid:+$('tRiskMid').value||1,tier_risk_high:+$('tRiskHigh').value||0.5,tier_mid_min_score:+$('tMidScore').value||0,tier_high_min_turnover:+$('tHiTurn').value||0,tier_high_stop:+$('tHiStop').value||2.5}}
+$('scRisk').onchange=tierShow;
+$('tPreset').onchange=()=>{const p=((S.scan&&S.scan.tiers&&S.scan.tiers.presets)||{cautious:[60,30,10],balanced:[40,40,20],growth:[25,45,30]})[$('tPreset').value];if(p){$('tLow').value=p[0];$('tMid').value=p[1];$('tHigh').value=p[2]}tierSum()};
+['tLow','tMid','tHigh'].forEach(i=>$(i).oninput=()=>{const v=tierSum(),P=(S.scan&&S.scan.tiers&&S.scan.tiers.presets)||{cautious:[60,30,10],balanced:[40,40,20],growth:[25,45,30]};$('tPreset').value=Object.keys(P).find(k=>P[k].every((x,j)=>Math.abs(x-v[j])<0.01))||'custom'});
+function scBody(){return{...tierBody(),budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,max_score:+$('scMaxScore').value||0,score_lab_gate:$('scLabGate').checked,score_lab_value_fallback:$('scLabValue').checked,skip_extended:$('scExtended').checked,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_turnover:+$('scTurn').value||0,max_high_risk_pct:+$('scHiRisk').value||0,max_sector_pct:+$('scSecPct').value||0,validate:$('scValidate').checked,horizons:hzOn(),...hzBody(),max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
+$('btnExport').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const d=await act(()=>api('/api/settings/export/'+S.pid));if(!d)return;
+  const nm=(d.profile.name||'profile').replace(/[^A-Za-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'')||'profile',a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));a.download=`psx-settings-${nm}-${d.exported_at.slice(0,10)}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+  $('bkMsg').textContent='Exported '+a.download+' (profile '+d.profile.name+').';toast('Settings exported')};
+$('btnImport').onclick=()=>{if(!S.pid)return toast('Create a profile first',true);$('fileImport').value='';$('fileImport').click()};
+$('fileImport').onchange=async ev=>{const f=ev.target.files[0];if(!f)return;let d;try{d=JSON.parse(await f.text())}catch(e){return toast('That file is not valid JSON',true)}
+  if(!d||d.format!=='psx-smart-advisor-settings')return toast('That is not a settings backup made by this app',true);
+  const nm=(S.profiles.find(x=>x.id==S.pid)||{}).name||'this profile';
+  if(!confirm(`Restore the settings in "${f.name}" (made for profile "${(d.profile||{}).name||'?'}" on ${(d.exported_at||'').slice(0,10)}) into profile "${nm}"?\n\nThis replaces its Auto-Trading, Horizon, Asad and Risk & Costs numbers. Your on/off switches stay as they are.`))return;
+  const r=await act(()=>api('/api/settings/import/'+S.pid,{data:d}));if(!r)return;
+  const n=Object.values(r.applied).reduce((a,v)=>a+v.length,0),bad=Object.entries(r.errors);
+  $('bkMsg').innerHTML=`Restored <b>${n}</b> setting(s) from ${esc(f.name)}: ${Object.entries(r.applied).map(([k,v])=>esc(k.replace(/_/g,' '))+' ('+v.length+')').join(', ')||'nothing'}.`+(bad.length?` <span style="color:var(--red)">Refused: ${bad.map(([k,v])=>esc(k.replace(/_/g,' '))+' - '+esc(v)).join('; ')}</span>`:'')+(r.skipped.length?` <span class="mut">${r.skipped.length} item(s) not restored.</span>`:'');
+  toast(bad.length?'Restored with '+bad.length+' part(s) refused':'Settings restored',!!bad.length&&!n);await loadProfiles();loadAuto()};
 $('btnScSave').onclick=async()=>{const r=await act(()=>api(`/api/scan/${S.pid}/config`,scBody()),$('scOn').checked?'Saved. Auto-buy is on and autopilot is switched on':'Saved');if(r){await loadProfiles();loadScan()}};
 $('btnScHand').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const b=scBody();if(!(b.budget>0))return toast('Enter a spending limit first',true);
   if(!confirm('Hand everything over?\n\nThe autopilot will buy stocks within your limit, sell on your max profit / max loss rules and STRONG SELL signals, and also manage positions you bought by hand. (Simulated money.)'))return;
@@ -1735,7 +1903,11 @@ async function loadNc(){
   $('ncDay').textContent=!r.daily?'Daily saving is off.':d.done?`Today's data is saved (${d.day}).`:d.gave_up?'No new data appeared today, so it stopped trying (a holiday, or NCCPL did not update before 23:00).':d.next_at?`Waiting for NCCPL to publish today's data: try ${d.tries}, next try about ${String(d.next_at).slice(11,16)}.`:'Daily saving is on: it starts at 17:30 on weekdays.';
   $('ncFetch').disabled=!!r.running;
   const ib=r.inbox||{};if(document.activeElement!==$('ncInboxDir'))$('ncInboxDir').value=ib.custom?ib.dir:'';
-  $('ncInboxState').innerHTML='Folder in use: <code>'+esc(ib.dir||'')+'</code> ('+(ib.files||0)+' XML file'+(ib.files===1?'':'s')+(ib.newest?', newest: '+esc(ib.newest):'')+'). '+((ib.waiting||[]).length?'Waiting to be read: '+ib.waiting.map(esc).join(', ')+'. ':'Nothing waiting. ')
+  if(document.activeElement!==$('ncInboxTimes'))$('ncInboxTimes').value=(ib.times||[]).join(',');
+  const ls=ib.last_scan;
+  $('ncInboxState').innerHTML='Folder in use: <code>'+esc(ib.dir||'')+'</code> ('+(ib.files||0)+' matching XML file'+(ib.files===1?'':'s')+(ib.newest?', newest: '+esc(ib.newest):'')+'). '+((ib.waiting||[]).length?'Waiting to be read: '+ib.waiting.map(esc).join(', ')+'. ':'Nothing waiting. ')
+    +(ls?'Last scan '+esc(String(ls.at).slice(0,16).replace('T',' '))+' ('+esc(ls.trigger==='start'?'app start':ls.trigger==='manual'?'button':ls.trigger==='retry'?'retry':ls.trigger)+'): '+ls.read+' read, '+ls.failed+' failed'+(ls.waiting?', '+ls.waiting+' still being written':'')+'. ':'No scan yet. ')
+    +(ib.next_scan?'Next scheduled scan: '+esc(String(ib.next_scan).slice(0,16).replace('T',' '))+'. ':'')
     +((ib.done||[]).length?'Last read: '+ib.done.map(esc).join('; ')+'. ':'')+((ib.failed||[]).length?'<span style="color:var(--red)">Could not read: '+ib.failed.map(esc).join('; ')+'</span>':'');
   const s=r.summary||{};let h='';
   if(!s.var_date&&!s.flow_date&&!s.mfs_date&&!s.settle_date){$('ncOut').innerHTML='<div class="panel small mut">No NCCPL data saved yet. Open <b>Download &amp; settings</b> and press <b>Fetch now</b>.</div>';return}
@@ -1759,7 +1931,7 @@ async function loadNc(){
 }
 $('ncSave').onclick=async()=>{const r=await act(()=>api('/api/nccpl/set',{engine:$('ncEngine').value,mode:$('ncMode').value,daily:$('ncDaily').checked}),'NCCPL choice saved');if(r)loadNc()};
 $('ncFetch').onclick=async()=>{const r=await act(()=>api('/api/nccpl/fetch',{}),'Fetch started');if(r){$('ncFetch').disabled=true;ncTimer=setTimeout(loadNc,1500)}};
-$('ncInboxSave').onclick=async()=>{if(await act(()=>api('/api/nccpl/set',{inbox_dir:$('ncInboxDir').value.trim()}),'Folder saved'))loadNc()};
+$('ncInboxSave').onclick=async()=>{if(await act(()=>api('/api/nccpl/set',{inbox_dir:$('ncInboxDir').value.trim(),scan_times:$('ncInboxTimes').value.trim()}),'Folder and scan times saved'))loadNc()};
 $('ncInboxRun').onclick=async()=>{const r=await act(()=>api('/api/nccpl/inbox/run',{}));if(r){toast(r.read?r.read+' file(s) read':(r.failed?'Could not read '+r.failed+' file(s)':'Nothing to read'),!!r.failed&&!r.read);$('ncMsg').textContent=(r.messages||[]).join(' | ');loadNc()}};
 $('ncImport').onclick=async()=>{const f=$('ncFile').files[0];if(!f){toast('Choose the saved page first',true);return}
   const fd=new FormData();fd.append('file',f);$('ncImport').disabled=true;$('ncMsg').textContent='Reading the file...';
@@ -1769,7 +1941,7 @@ $('ncImport').onclick=async()=>{const f=$('ncFile').files[0];if(!f){toast('Choos
 $('ieSave').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/set',{engine:$('ieEngine').value,mode:$('ieMode').value}),'Investing.com engine saved');if(r)loadIe()};
 $('ieTest').onclick=async()=>{$('ieTest').disabled=true;$('ieMsg').textContent='Testing (this takes a few seconds)...';const r=await act(()=>api('/api/investing-engine/test',{engine:$('ieEngine').value,mode:$('ieMode').value}));$('ieTest').disabled=false;if(r)$('ieMsg').textContent=r.message;loadIe()};
 $('ieUpdate').onclick=async()=>{const r=await act(()=>api('/api/investing-engine/update',{symbols:$('ieSyms').value}),'Update started');if(r)loadIe()};
-let labTimer=null,labRep=null,labAuto=false;
+let labTimer=null,labRep=null,labAuto=false,labRequeue=false,labQKick=false,labQT=null,labQ={symbols:[],rows:[],running:false,progress:{}};
 const labNum=(x,d=1,suf='')=>x==null?'-':fmt(x,d)+suf;
 function labStatusTag(st){return `<span class="tag ${st==='fits'?'isl':st==='no fit'?'con':'unv'}">${esc(st)}</span>`}
 let labNc={};
@@ -1784,8 +1956,8 @@ async function loadLab(brief){
   const r=await act(()=>api('/api/dayscore'+(brief===true?'?brief=1':'')));if(!r)return;
   $('labRun').disabled=!!r.running;
   if(r.running){const p=r.progress||{};$('labMsg').textContent=(p.message||'Testing the stocks...');labTimer=setTimeout(()=>loadLab(true),2000);return}
-  if(brief===true)return loadLab(false);                       // the run just finished: fetch the full report (the short poll has none)
-  if(r.report){labRep=r.report;labNc=r.nccpl||{};renderLab(r.report)}
+  if(brief===true){labRequeue=true;return loadLab(false)}                       // the run just finished: fetch the full report (the short poll has none)
+  if(r.report){labRep=r.report;labNc=r.nccpl||{};renderLab(r.report);if(labRequeue){labRequeue=false;api('/api/research/queue/run',{}).then(()=>labQueueRefresh()).catch(()=>{})}}
   else if(r.cleared_old)$('labMsg').textContent='Results saved under the old rules (320 stored days) were cleared. Testing every stock with 120+ stored days now...';
   if(r.error&&(!r.report||r.error.at>r.report.generated)){$('labMsg').textContent='The last run failed: '+r.error.message+' (press Run again)';return}
   const stale=!r.report||(Date.now()-Date.parse(r.report.generated)>12*3600e3)||!r.report.rows.length||!('own' in r.report.rows[0]);
@@ -1812,13 +1984,14 @@ function renderLab(rep){
     <label class="f" style="width:170px">Signal<select id="labSig"><option value="all">Any</option><option>STRONG BUY</option><option>BUY</option><option>NEUTRAL</option><option>SELL</option><option>STRONG SELL</option><option value="none">No signal yet</option></select></label>
     <label class="f" style="width:190px">Signal from<select id="labSrc"><option value="inv">Investing.com</option><option value="own">Own (from stored prices)</option></select></label>
     <label class="f" style="width:240px">Order<select id="labSort"><option value="best">Best record first</option><option value="today">Highest score today first</option><option value="buy">Signal: STRONG BUY to STRONG SELL</option><option value="sell">Signal: STRONG SELL to STRONG BUY</option><option value="sym">Symbol</option></select></label></div>
-    <div class="small mut" id="labCount"></div><div class="wrap" style="margin:6px 0"><table id="labTable"></table></div><div class="small mut">Investing.com shows the latest verdict saved for the stock (* = older than a day). Own is worked out from the stored daily prices and is the one the score uses.</div><div id="labDetail"></div></div>
+    <div class="small mut" id="labCount"></div><div class="wrap" style="margin:6px 0"><table id="labTable"></table></div><div class="small mut">Investing.com shows the latest verdict saved for the stock (* = older than a day). Own is worked out from the stored daily prices and is the one the score uses.</div></div>
     <details class="howto"><summary>What this test assumes (read before trusting it)</summary><ul>${rep.assumptions.map(a=>'<li>'+esc(a)+'</li>').join('')}</ul>
     <div class="small mut">A stock fits when, on both parts: win rate at least ${rep.fit_rules.win_rate}%, average net at least ${rep.fit_rules.avg_net}% a trade, profit factor at least ${rep.fit_rules.profit_factor}, and no single trade more than ${rep.fit_rules.top_share}% of the profit; with at least ${rep.split.min_train} trades in the tuning part and ${rep.split.min_test} in the test part.</div></details>`;
   $('labOut').innerHTML=h;
   $('labSrc').value=rep.rows.filter(r=>r.inv).length*2<rep.rows.length?'own':'inv';           // few saved Investing.com verdicts: sort by the own one instead
   ['labFilter','labSort','labSig','labSrc'].forEach(k=>$(k).onchange=drawLabTable);drawLabTable();
 }
+const labM=x=>x&&x.n?`${x.n} / ${labNum(x.win_rate,0,'%')} / ${pl(x.avg_net,2)}%`:'0';
 const LAB_V=['STRONG BUY','BUY','NEUTRAL','SELL','STRONG SELL'];
 const labVTag=(v,old)=>v?`<span class="tag ${v.includes('BUY')?'isl':v.includes('SELL')?'con':'unv'}"${old?' title="older than a day"':''}>${v}${old?' *':''}</span>`:'<span class="mut">-</span>';
 const labAgeOld=ts=>!ts||(Date.now()-Date.parse(ts.replace(' ','T'))>24*3600e3);
@@ -1832,22 +2005,109 @@ function drawLabTable(){
   else if(o==='buy')rows=rows.slice().sort((a,b)=>vi(a)-vi(b)||num(b.today&&b.today.score)-num(a.today&&a.today.score)||(a.symbol<b.symbol?-1:1));
   else if(o==='sell')rows=rows.slice().sort((a,b)=>(vi(a)===9?9:4-vi(a))-(vi(b)===9?9:4-vi(b))||num(b.today&&b.today.score)-num(a.today&&a.today.score)||(a.symbol<b.symbol?-1:1));
   else rows=rows.slice().sort((a,b)=>a.symbol<b.symbol?-1:1);
-  const m=x=>x&&x.n?`${x.n} / ${labNum(x.win_rate,0,'%')} / ${pl(x.avg_net,2)}%`:'0';
+  const m=labM;
   $('labCount').textContent=rows.length+' of '+labRep.rows.length+' stocks shown';
   $('labTable').innerHTML='<tr><th>#</th><th class="l">Stock</th><th>Risk</th><th class="l">Investing.com</th><th class="l">Own</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l" title="The band of Score Lab scores that gave this stock its best profit factor (at least 5 trades, positive average net)">Best zone</th><th class="l" title="From NCCPL. Shown for information only; nothing buys or sells from it.">NCCPL</th><th class="l">Why</th></tr>'+
     (rows.map((r,i)=>`<tr class="clk" onclick="showLabStock('${r.symbol}')"><td>${i+1}</td><td class="l"><b>${r.symbol}</b> <span class="mut small">${esc(r.name||'')}</span></td><td>${esc(r.tier||'')}</td><td class="l">${labVTag(r.inv&&r.inv.verdict,r.inv&&labAgeOld(r.inv.ts))}</td><td class="l">${labVTag(r.own)}</td><td class="l">${labStatusTag(r.status)}${r.thin?' <span class="mut small" title="Judged on few trades (5 tuning / 2 test), so treat it as a first look">thin</span>':''}</td><td>${m(r.train)}</td><td>${m(r.test)}</td><td>${r.today&&r.today.score!=null?r.today.score+(r.today.eligible?'':' <span class="mut small">(not buyable)</span>'):'-'}</td><td class="l small">${r.zone&&r.zone.best?r.zone.best.label:'<span class="mut">-</span>'}${r.zone&&r.zone.pill?'<br><span class="ext">Extended</span>':''}</td>${ncCell(r.symbol)}<td class="l small mut">${esc((r.reason||'').slice(0,140))}</td></tr>`).join('')||'<tr><td class="l mut" colspan="12">Nothing in this group</td></tr>');
 }
+// ---- Score Lab drill-down: two small SVG charts (no library), a plain-English verdict, and the tables behind "More Detail" ----
+const LAB_MIN_BAND=5;                                  // a band with fewer trades is drawn faded: it cannot be a stock's best zone
+function svgBandChart(ch){
+  const bands=(ch&&ch.bands)||[];
+  if(!bands.length||!bands.some(b=>b.n))return '<div class="small mut">No trades in any score band yet, so there is nothing to chart.</div>';
+  const W=470,H=300,L=46,R=10,slot=(W-L-R)/bands.length,bw=Math.min(46,slot*.6),cx=i=>L+slot*(i+.5);
+  const P1={y:30,h:88},P2={y:170,h:84};
+  const vals=bands.filter(b=>b.n).map(b=>b.avg_net);let lo=Math.min(0,...vals),hi=Math.max(0,...vals);if(hi-lo<1){hi+=.5;lo-=.5}
+  const y1=v=>P1.y+P1.h*(1-v/100),y2=v=>P2.y+P2.h*(1-(v-lo)/(hi-lo));
+  let o=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Win rate and average net return for each score band"><title>Win rate and average net return for each score band</title>`;
+  o+=`<text x="${L}" y="16" font-size="12" font-weight="700" fill="#344054">Win rate %</text>`;
+  [0,50,100].forEach(v=>{o+=`<line x1="${L}" x2="${W-R}" y1="${y1(v)}" y2="${y1(v)}" stroke="${v===50?'#d0d5dd':'#eef1f6'}" ${v===50?'stroke-dasharray="4 3"':''}/><text x="${L-6}" y="${y1(v)+4}" font-size="10.5" fill="#667085" text-anchor="end">${v}%</text>`});
+  o+=`<text x="${L}" y="${P2.y-14}" font-size="12" font-weight="700" fill="#344054">Average net % per trade</text>`;
+  [hi,0,lo].forEach(v=>{o+=`<line x1="${L}" x2="${W-R}" y1="${y2(v)}" y2="${y2(v)}" stroke="${v===0?'#98a2b3':'#eef1f6'}"/><text x="${L-6}" y="${y2(v)+4}" font-size="10.5" fill="#667085" text-anchor="end">${v>0?'+':''}${fmt(v,1)}%</text>`});
+  bands.forEach((b,i)=>{const thin=b.n<LAB_MIN_BAND,best=ch.best===b.label,op=!b.n?0:thin?.4:1,x=cx(i)-bw/2;
+    if(best)o+=`<rect x="${cx(i)-slot/2+2}" y="${P1.y-6}" width="${slot-4}" height="${P2.y+P2.h-P1.y+34}" rx="6" fill="#ecfdf3" stroke="#abefc6"/>`;
+    if(b.n){
+      o+=`<rect x="${x}" y="${y1(b.win_rate)}" width="${bw}" height="${Math.max(1,y1(0)-y1(b.win_rate))}" rx="2" fill="#1f6feb" opacity="${op}"><title>${b.label}: win rate ${fmt(b.win_rate,0)}% over ${b.n} trades${thin?' (fewer than '+LAB_MIN_BAND+': too few to trust)':''}</title></rect>
+        <text x="${cx(i)}" y="${y1(b.win_rate)-4}" font-size="11" text-anchor="middle" fill="#1d2433">${fmt(b.win_rate,0)}%</text>`;
+      const up=b.avg_net>=0,yy=up?y2(b.avg_net):y2(0);
+      o+=`<rect x="${x}" y="${yy}" width="${bw}" height="${Math.max(1,Math.abs(y2(b.avg_net)-y2(0)))}" rx="2" fill="${up?'#067647':'#b42318'}" opacity="${op}"><title>${b.label}: average net ${b.avg_net>0?'+':''}${fmt(b.avg_net,2)}% over ${b.n} trades, profit factor ${b.profit_factor==null?'-':fmt(b.profit_factor,2)}</title></rect>
+        <text x="${cx(i)}" y="${up?y2(b.avg_net)-4:y2(b.avg_net)+12}" font-size="11" text-anchor="middle" fill="${up?'#05603a':'#b42318'}">${b.avg_net>0?'+':''}${fmt(b.avg_net,1)}%</text>`;
+    }else o+=`<text x="${cx(i)}" y="${y1(0)-6}" font-size="11" text-anchor="middle" fill="#98a2b3">no trades</text>`;
+    const ext=ch.extended&&b.label==='80-100';
+    o+=`<text x="${cx(i)}" y="${H-24}" font-size="12" font-weight="700" text-anchor="middle" fill="${ext?'#b42318':'#1d2433'}">${b.label}${best?' ★':''}</text><text x="${cx(i)}" y="${H-9}" font-size="10.5" text-anchor="middle" fill="${thin&&b.n?'#b54708':'#667085'}">n=${b.n}</text>`});
+  return o+'</svg>'}
+function svgCumChart(ch){
+  const pts=(ch&&ch.cum)||[];
+  if(!pts.length)return '<div class="small mut">No trades at this minimum score, so there is no return curve to draw.</div>';
+  const W=470,H=300,L=50,R=16,T=34,B=44,pw=W-L-R,ph=H-T-B,n=pts.length,split=Math.min(ch.split||0,n);
+  const ser=[{k:0,cum:0},...pts.map((p,i)=>({k:i+1,cum:p.cum,p}))];
+  let lo=Math.min(...ser.map(q=>q.cum)),hi=Math.max(...ser.map(q=>q.cum));if(hi-lo<2){hi+=1;lo-=1}const pad=(hi-lo)*.1;lo-=pad;hi+=pad;
+  const x=k=>L+pw*k/n,y=v=>T+ph*(1-(v-lo)/(hi-lo)),line=(a,b)=>ser.filter(q=>q.k>=a&&q.k<=b).map(q=>x(q.k).toFixed(1)+','+y(q.cum).toFixed(1)).join(' ');
+  const fm=v=>(v>0?'+':'')+fmt(v,1)+'%',TUN='#1f6feb',TST='#d9730d';
+  let o=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative simulated return after each trade, tuning part then unseen test part"><title>Cumulative simulated return after each trade</title>`;
+  [hi,0,lo].forEach(v=>{o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${v===0?'#98a2b3':'#eef1f6'}"/><text x="${L-6}" y="${y(v)+4}" font-size="10.5" fill="#667085" text-anchor="end">${fm(v)}</text>`});
+  if(split>0&&split<n)o+=`<line x1="${x(split)}" x2="${x(split)}" y1="${T-8}" y2="${T+ph}" stroke="#98a2b3" stroke-dasharray="4 3"/>`;
+  o+=`<text x="${L}" y="16" font-size="12" font-weight="700" fill="${TUN}">● Tuning (${split} trades)</text><text x="${L+150}" y="16" font-size="12" font-weight="700" fill="${TST}">● Unseen test (${n-split} trades)</text>`;
+  if(split>0)o+=`<polyline points="${line(0,split)}" fill="none" stroke="${TUN}" stroke-width="2.2" stroke-linejoin="round"/>`;
+  if(n>split)o+=`<polyline points="${line(split,n)}" fill="none" stroke="${TST}" stroke-width="2.2" stroke-linejoin="round"/>`;
+  ser.slice(1).forEach(q=>{const t=q.p.test;o+=`<circle cx="${x(q.k)}" cy="${y(q.cum)}" r="3.2" fill="#fff" stroke="${t?TST:TUN}" stroke-width="1.8"><title>Trade ${q.k} (${t?'test':'tuning'}), sold ${q.p.date}: ${q.p.net>0?'+':''}${fmt(q.p.net,2)}% net, running total ${fm(q.cum)}</title></circle>`});
+  const last=ser[ser.length-1];o+=`<text x="${Math.min(x(n),W-R)}" y="${y(last.cum)-8}" font-size="11.5" font-weight="700" text-anchor="end" fill="${last.cum>=0?'#05603a':'#b42318'}">${fm(last.cum)}</text>`;
+  o+=`<text x="${L}" y="${H-22}" font-size="10.5" fill="#667085">start</text><text x="${W-R}" y="${H-22}" font-size="10.5" fill="#667085" text-anchor="end">trade ${n}</text><text x="${L+pw/2}" y="${H-6}" font-size="11" fill="#667085" text-anchor="middle">trades in time order (compounded, after charges and slippage)</text>`;
+  return o+'</svg>'}
 window.showLabStock=async sym=>{
   const r=await act(()=>api('/api/dayscore/stock/'+sym+'?min_score='+(labRep?labRep.params.min_score:60)));if(!r)return;
-  const w=r.weights,t=r.row.today;
-  let h=`<h3 style="margin-top:14px">${sym} <span class="mut small">${esc(r.row.name||'')}</span></h3>`;
-  if(t&&t.score!=null){h+=`<div class="small">Score today (${esc(t.date||'')}${t.intraday?', day in progress':''}): <b>${t.score}</b> out of 100, verdict ${esc(t.verdict||'-')}, ${t.eligible?'<b>can be bought</b>':'<b>cannot be bought</b>: '+esc((t.why_not||[]).join('; '))}.</div>
+  const w=r.weights,t=r.row.today,ch=r.chart||{},st=r.row.status,cls=st==='fits'?'fit':st==='no fit'?'nofit':'';
+  let d='';
+  if(t&&t.score!=null){d+=`<div class="small">Score today (${esc(t.date||'')}${t.intraday?', day in progress':''}): <b>${t.score}</b> out of 100, verdict ${esc(t.verdict||'-')}, ${t.eligible?'<b>can be bought</b>':'<b>cannot be bought</b>: '+esc((t.why_not||[]).join('; '))}.</div>
     <div class="wrap" style="margin:6px 0"><table><tr><th class="l">Part</th><th>Points</th><th>Out of</th></tr>`+Object.keys(w).map(k=>`<tr><td class="l">${({verdict:'Signal',ma:'Moving averages agree (MA buy/sell)',ind:'Indicators agree',rsi:'RSI',trend:'MACD and trend strength',momentum:'20-day momentum',volume:'Volume',location:'Near support'})[k]}${k==='ma'?` <span class="mut small">${t.ma_buy} buy / ${t.ma_sell} sell</span>`:''}</td><td>${(t.parts||{})[k]??'-'}</td><td>${w[k]}</td></tr>`).join('')+'</table></div>'}
-  if(r.row.zone&&r.row.zone.bands){h+=`<div class="small" style="margin-top:8px">Which scores paid for ${sym}? ${r.row.zone.best?'Best band: <b>'+r.row.zone.best.label+'</b>.':'No band was profitable with at least 5 trades.'}</div><div class="wrap" style="margin:6px 0"><table><tr><th class="l">Score band</th><th>Signals</th><th>Win rate</th><th>Average net</th><th>Profit factor</th></tr>`+r.row.zone.bands.map(b=>`<tr><td class="l">${b.label}</td><td>${b.n}</td><td>${b.n?labNum(b.win_rate,0,'%'):'-'}</td><td>${b.n?pl(b.avg_net,2)+'%':'-'}</td><td>${b.profit_factor==null?'-':fmt(b.profit_factor,2)}</td></tr>`).join('')+'</table></div>'+zoneChip(r.row.zone)}
-  h+=`<div class="small">Investing.com signal: ${labVTag(r.row.inv&&r.row.inv.verdict,r.row.inv&&labAgeOld(r.row.inv.ts))} &nbsp; Own signal: ${labVTag(r.row.own)}</div><div class="small mut">${esc(r.row.reason||'')}</div>`;
-  h+=r.trades.length?`<div class="wrap" style="margin:6px 0"><table><tr><th class="l">Signal</th><th class="l">Bought</th><th class="l">Sold</th><th>Buy</th><th>Sell</th><th>Net</th><th class="l">Exit</th><th>Days</th><th>Score</th><th class="l">Part</th></tr>`+r.trades.map(x=>`<tr><td class="l">${x.signal_date}</td><td class="l">${x.entry_date}</td><td class="l">${x.exit_date}</td><td>${fmt(x.entry)}</td><td>${fmt(x.exit)}</td><td>${pl(x.net_pct,2)}%</td><td class="l">${esc(x.reason)}${x.guessed?' <span class="mut small" title="no stored high/low or open, judged on closes">~</span>':''}</td><td>${x.days}</td><td>${x.score}</td><td class="l">${x.test?'test':'tuning'}</td></tr>`).join('')+'</table></div>':'<div class="small mut">No trades at this minimum score.</div>';
-  $('labDetail').innerHTML=h;$('labDetail').scrollIntoView({behavior:'smooth',block:'nearest'});
+  if(r.row.zone&&r.row.zone.bands){d+=`<div class="small" style="margin-top:8px">Which scores paid for ${sym}? ${r.row.zone.best?'Best band: <b>'+r.row.zone.best.label+'</b>.':'No band was profitable with at least 5 trades.'}</div><div class="wrap" style="margin:6px 0"><table><tr><th class="l">Score band</th><th>Signals</th><th>Win rate</th><th>Average net</th><th>Profit factor</th></tr>`+r.row.zone.bands.map(b=>`<tr><td class="l">${b.label}</td><td>${b.n}</td><td>${b.n?labNum(b.win_rate,0,'%'):'-'}</td><td>${b.n?pl(b.avg_net,2)+'%':'-'}</td><td>${b.profit_factor==null?'-':fmt(b.profit_factor,2)}</td></tr>`).join('')+'</table></div>'}
+  d+=`<div class="small">Investing.com signal: ${labVTag(r.row.inv&&r.row.inv.verdict,r.row.inv&&labAgeOld(r.row.inv.ts))} &nbsp; Own signal: ${labVTag(r.row.own)}</div><div class="small mut">${esc(r.row.reason||'')}</div>`;
+  d+=r.trades.length?`<div class="small" style="margin-top:8px"><b>Trade-by-trade log</b> (latest ${r.trades.length})</div><div class="wrap" style="margin:6px 0"><table><tr><th class="l">Signal</th><th class="l">Bought</th><th class="l">Sold</th><th>Buy</th><th>Sell</th><th>Net</th><th class="l">Exit</th><th>Days</th><th>Score</th><th class="l">Part</th></tr>`+r.trades.map(x=>`<tr><td class="l">${x.signal_date}</td><td class="l">${x.entry_date}</td><td class="l">${x.exit_date}</td><td>${fmt(x.entry)}</td><td>${fmt(x.exit)}</td><td>${pl(x.net_pct,2)}%</td><td class="l">${esc(x.reason)}${x.guessed?' <span class="mut small" title="no stored high/low or open, judged on closes">~</span>':''}</td><td>${x.days}</td><td>${x.score}</td><td class="l">${x.test?'test':'tuning'}</td></tr>`).join('')+'</table></div>':'<div class="small mut">No trades at this minimum score.</div>';
+  const inQ=(labQ.symbols||[]).includes(sym);
+  const tot=(a,n)=>n?`${a>0?'+':''}${fmt(a,1)}%`:'-';
+  $('labDetail').innerHTML=`<div class="panel"><h3 style="margin-top:0">${sym} <span class="mut small">${esc(r.row.name||'')}</span> ${labStatusTag(st)}${r.row.thin?' <span class="tag unv" title="Judged on few trades (5 tuning / 2 test), so treat it as a first look">thin</span>':''}
+      <span style="float:right"><button class="sm${inQ?' on':''}" onclick="researchSym('${sym}')">${inQ?'&#10003; In Research':'+ Research'}</button></span></h3>
+    ${t&&t.score!=null?`<div class="small">Score Lab score today <b>${t.score}</b> / 100 &middot; ${t.eligible?'can be bought today':'cannot be bought today'} ${zoneChip(r.row.zone)}</div>`:''}
+    <div class="callout ${cls}"><b>Verdict &amp; fit summary</b>${esc(r.summary||r.row.reason||'')}</div>
+    <div class="chartgrid">
+      <div class="chartcard"><h4>Score band performance</h4>${svgBandChart(ch)}<div class="small mut">Blue = win rate, green / red = average net return per trade. Faded bars have under ${LAB_MIN_BAND} trades. &#9733; = best zone.</div></div>
+      <div class="chartcard"><h4>Cumulative simulated return</h4>${svgCumChart(ch)}<div class="small mut">Tuning part ${tot(ch.train_total,ch.train_total!=null)}, unseen test part ${tot(ch.test_total,ch.test_total!=null)} (each compounded from its own first trade).</div></div></div>
+    <button class="sm" id="labMore" aria-expanded="false" aria-controls="labMoreBox">More Detail</button>
+    <div id="labMoreBox" style="display:none;margin-top:8px">${d}</div></div>`;
+  $('labMore').onclick=()=>{const b=$('labMoreBox'),open=b.style.display==='none';b.style.display=open?'block':'none';$('labMore').textContent=open?'Hide Detail':'More Detail';$('labMore').setAttribute('aria-expanded',open)};
+  $('labDetail').scrollIntoView({behavior:'smooth',block:'nearest'});
 };
+// ---- the research queue ("+ Research" on Opportunities): removable tags in the filter bar and a small table of results ----
+async function labQueueRefresh(){
+  let q;try{q=await api('/api/research/queue')}catch(e){return}
+  labQ=q;drawLabQueue();clearTimeout(labQT);
+  const missing=q.symbols.some(x=>!q.rows.find(r=>r.symbol===x));
+  if(q.running)labQT=setTimeout(labQueueRefresh,2000);
+  else if(missing&&!labQKick){labQKick=true;try{await api('/api/research/queue/run',{})}catch(e){}labQT=setTimeout(labQueueRefresh,1500)}
+  else if(!missing)labQKick=false}
+function drawLabQueue(){
+  const q=labQ.symbols||[],by={};(labQ.rows||[]).forEach(r=>by[r.symbol]=r);
+  $('labQueueBar').innerHTML=q.length?'<span class="small mut">Research queue (tested automatically):</span> '+q.map(s=>`<span class="qpill">${s} <a href="#" title="Remove ${s} from Research" aria-label="Remove ${s} from Research" onclick="researchDrop('${s}');return false">&times;</a></span>`).join('')+' <button class="sm" onclick="researchClear()">Clear All</button>':'';
+  $('labQueuePanel').style.display=q.length?'':'none';
+  $('labQueueMsg').textContent=labQ.running?'(testing: '+(((labQ.progress||{}).message)||'...')+')':'('+q.length+' stock'+(q.length===1?'':'s')+')';
+  $('labQueueTable').innerHTML=q.length?'<tr><th class="l">Stock</th><th class="l">Status</th><th>Tuning part: trades / win / avg net</th><th>Test part: trades / win / avg net</th><th>Score today</th><th class="l">Best zone</th><th class="l">In plain words</th><th></th></tr>'+q.map(s=>{
+    const r=by[s],rm=`<td><button class="sm" onclick="researchDrop('${s}')">Remove</button></td>`;
+    if(!r)return `<tr><td class="l"><b>${s}</b></td><td class="l mut" colspan="6">${labQ.running?'Testing...':'Waiting to be tested'}</td>${rm}</tr>`;
+    return `<tr class="clk" onclick="if(!event.target.closest('button'))showLabStock('${s}')"><td class="l"><b>${s}</b> <span class="mut small">${esc(r.name||'')}</span></td><td class="l">${labStatusTag(r.status)}${r.thin?' <span class="mut small">thin</span>':''}</td><td>${labM(r.train)}</td><td>${labM(r.test)}</td><td>${r.today&&r.today.score!=null?fmt(r.today.score,1):'-'}</td><td class="l">${zoneChip(r.zone)||'<span class="mut">-</span>'}</td><td class="l small" style="white-space:normal;min-width:260px">${esc(r.summary||r.reason||'')}</td>${rm}</tr>`}).join(''):'';
+}
+async function researchSet(body,msg){const r=await act(()=>api('/api/research/queue',body),msg);if(!r)return;labQ=r;if(S.opp)S.opp.research=r.symbols;drawLabQueue();renderOpp();labQueueRefresh()}
+window.researchDrop=s=>researchSet({symbol:s,on:false},s+' removed from Research');
+window.researchClear=()=>researchSet({clear:true},'Research queue cleared');
+// ---- the Tutorial tab: a search box that hides the topics that do not match ----
+function tutFilter(){
+  const q=$('tutQ').value.trim().toLowerCase();let hits=0,total=0;
+  document.querySelectorAll('#t-tut .tutsec').forEach(sec=>{let any=false;const title=(sec.querySelector('h3').textContent||'').toLowerCase();
+    sec.querySelectorAll('.tutitem').forEach(it=>{total++;const hit=!q||title.includes(q)||it.textContent.toLowerCase().includes(q);it.classList.toggle('hide',!hit);if(hit){any=true;hits++}});
+    sec.classList.toggle('hide',!any)});
+  $('tutCount').textContent=q?(hits?hits+' matching topic'+(hits===1?'':'s'):'Nothing matches "'+$('tutQ').value.trim()+'". Try a shorter word.'):total+' topics in 7 sections';
+  document.querySelectorAll('#tutToc button').forEach(b=>b.classList.toggle('hide',!!q&&document.getElementById(b.dataset.s).classList.contains('hide')))}
+$('tutQ').oninput=tutFilter;$('tutClear').onclick=()=>{$('tutQ').value='';tutFilter();$('tutQ').focus()};
+$('tutToc').onclick=e=>{const id=e.target.dataset.s;if(!id)return;$('tutQ').value='';tutFilter();document.getElementById(id).scrollIntoView({behavior:'smooth',block:'start'})};
 $('labRun').onclick=()=>labStart(false);
 $('btnTestAll').onclick=async()=>{const ids=(await api('/api/urls')).urls.map(u=>u.id);$('btnTestAll').disabled=true;
   for(let i=0;i<ids.length;i++){$('testAllMsg').textContent=`Testing ${i+1}/${ids.length}... (Investing.com requests are spaced out on purpose)`;try{await api('/api/urls/test',{id:ids[i]})}catch(e){}}

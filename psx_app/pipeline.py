@@ -50,12 +50,14 @@ def cap_base(pid, own_budget):
 def exposure(pid):
     """Cost (PKR) of the positions the robots manage: in High Risk stocks and per sector. Hand-bought positions are not counted."""
     own = trading.owners(pid)
-    out = {"high": 0.0, "sectors": {}, "total": 0.0}
+    out = {"high": 0.0, "sectors": {}, "total": 0.0, "tiers": {"SAFE": 0.0, "MEDIUM": 0.0, "HIGH": 0.0}}
     for h in db.rows("SELECT h.symbol, h.cost_p, c.tier, c.sector FROM holdings h LEFT JOIN companies c ON c.symbol=h.symbol WHERE h.profile_id=?", (pid,)):
         if own.get(h["symbol"], "auto") == "manual":
             continue
         cost = pkr(h["cost_p"])
         out["total"] += cost
+        if h["tier"] in out["tiers"]:
+            out["tiers"][h["tier"]] += cost
         if h["tier"] == "HIGH":
             out["high"] += cost
         if h["sector"]:
@@ -85,6 +87,8 @@ def fit_spend(pid, comp, spend, budget, cfg, exp=None):
 def bought(exp, comp, cost):
     """Add a finished buy to an exposure() result so the next pick of the same pass sees it."""
     exp["total"] += cost
+    if comp.get("tier") in exp.get("tiers", {}):
+        exp["tiers"][comp["tier"]] += cost
     if comp.get("tier") == "HIGH":
         exp["high"] += cost
     if comp.get("sector"):
