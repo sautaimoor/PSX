@@ -104,6 +104,7 @@ def _run_cycle(pid, force=False, notify=True):
     keep, trail = bool(p["keep_if_strong"]), p["trail_pct"]
     opened = {r["symbol"]: r["opened"] for r in db.rows("SELECT symbol, opened FROM holdings WHERE profile_id=?", (pid,))}
     _drop_stale_peaks(pid, opened)
+    pipeline.drop_stale_pos_meta(pid, opened)
     planned = {r["symbol"] for r in db.rows("SELECT symbol FROM holdings WHERE profile_id=? AND horizon IS NOT NULL", (pid,))}
     for h in pf["holdings"]:
         sym, why = h["symbol"], None
@@ -151,15 +152,26 @@ def _run_cycle(pid, force=False, notify=True):
             notes.append(f"{h['symbol']}: guardrail sell blocked ({e})")
             kids.append({"t": f"{h['symbol']}: guardrail sell blocked ({e})", "k": "warn"})
 
-    # 1b) horizon exits: the target, stop-loss or trailing stop saved with the position when it was bought
+    # 1b) horizon exits: Two-Stage Asymmetric Exit (Stage 1 locks 50% at target + breakeven stop; Stage 2 trails remainder)
     try:
         horizon.track_peaks()
-        if pipeline.exits(pid, p, auto_sell, sold, lambda t, k: kids.append({"t": t, "k": k})):
+        if pipeline.exits(pid, p, auto_sell, sold, lambda t, k: kids.append({"t": t, "k": k}), cfg=cfg):
             pass
     except Exception as e:
         log.exception("horizon exits")
         notes.append(f"horizon exits failed: {e}")
         kids.append({"t": f"Horizon exits failed: {e}", "k": "warn"})
+
+    # 1c) pyramiding add-ons: scale into winners (+2.5% gain with intact BUY/STRONG BUY -> add 50% tranche, stop -> breakeven)
+    try:
+        pyr = pipeline.pyramid_addons(pid, p, cfg, lambda t, k: kids.append({"t": t, "k": k}))
+        if pyr and pyr.get("trade_ids"):
+            trade_ids += pyr["trade_ids"]
+            actions += pyr["actions"]
+    except Exception as e:
+        log.exception("pyramid addons")
+        notes.append(f"pyramid add-ons failed: {e}")
+        kids.append({"t": f"Pyramid add-ons failed: {e}", "k": "warn"})
 
     # 2) technical exits (STRONG SELL) + a status line for every holding
     pf = trading.portfolio(pid)

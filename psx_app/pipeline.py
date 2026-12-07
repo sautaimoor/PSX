@@ -11,12 +11,66 @@ Auto-buy and Asad's own budget both buy through `buy()`, and the autopilot cycle
 sequence: exits -> scan -> validate -> buy. Simulated money; none of this is investment advice.
 """
 import logging
-from . import agents, charges, db, horizon, signals, trading
-from .util import pkr, to_p, age_minutes
+from . import agents, charges, db, horizon, nccpl, signals, trading
+from .util import pkr, to_p, age_minutes, iso
 
 log = logging.getLogger("psx.pipeline")
 STALE_QUOTE_MIN = 20
 DEFAULT_HIGH_RISK_PCT, DEFAULT_SECTOR_PCT = 20.0, 25.0
+SHARP_NEG_FLOW_PKR = -100_000_000.0         # PKR -100M 5-day institutional net outflow triggers Stage 2 exit
+SHARP_NEG_FLOW_MIN_PKR = -10_000_000.0      # or PKR -10M+ when sector flow score drops to <= 20/100
+
+
+# ---------------------------------------------------------------- per-position metadata (schema-compatible via kv)
+def _pmk(pid, sym):
+    return f"pos_meta:{pid}:{sym.upper()}"
+
+
+def get_pos_meta(pid, sym, opened=None):
+    v = db.get_kv(_pmk(pid, sym))
+    if not isinstance(v, dict):
+        return None
+    if opened is not None and v.get("opened") != opened:
+        return None
+    return v
+
+
+def set_pos_meta(pid, sym, meta):
+    db.set_kv(_pmk(pid, sym), meta)
+
+
+def clear_pos_meta(pid, sym):
+    with db.tx() as c:
+        c.execute("DELETE FROM kv WHERE key=?", (_pmk(pid, sym),))
+
+
+def drop_stale_pos_meta(pid, held_opened):
+    prefix = f"pos_meta:{pid}:"
+    with db.tx() as c:
+        for r in c.execute("SELECT key FROM kv WHERE key LIKE ?", (prefix + "%",)).fetchall():
+            sym = r["key"][len(prefix):]
+            if sym not in held_opened:
+                c.execute("DELETE FROM kv WHERE key=?", (r["key"],))
+
+
+def is_sharp_negative_flow(raw_sector, flows_5d=None):
+    """True + plain-English reason when 5-day NCCPL institutional flow for a sector turned sharply negative."""
+    fl = flows_5d if flows_5d is not None else nccpl.sector_flows(5)
+    if not fl or not fl.get("available"):
+        return False, ""
+    code, sec_name = nccpl.sector_for(raw_sector)
+    secs = fl.get("sectors") or {}
+    sec = secs.get(code)
+    if not sec:
+        return False, ""
+    inst = float(sec.get("inst") or 0.0)
+    if inst >= 0:
+        return False, ""
+    maxabs = max((abs(float(s.get("inst") or 0.0)) for s in secs.values()), default=0.0)
+    flow_pts = (50.0 + 50.0 * inst / maxabs) if maxabs > 0 else 50.0
+    if inst <= SHARP_NEG_FLOW_PKR or (inst <= SHARP_NEG_FLOW_MIN_PKR and flow_pts <= 20.0):
+        return True, f"NCCPL 5-day institutional flow in {sec_name} turned sharply negative (-PKR {abs(inst) / 1e6:,.1f}M)"
+    return False, ""
 
 
 # ---------------------------------------------------------------- stage 2: validation
@@ -116,29 +170,127 @@ def buy(pid, sym, comp, shares, source, why, cfg=None, hz=None):
     return t, pl
 
 
-# ---------------------------------------------------------------- exits
-def exits(pid, p, auto_sell, sell, note):
-    """Sell (or, where selling is not allowed, alert about) every position whose horizon plan has been reached.
+# ---------------------------------------------------------------- pyramiding (scale into winners)
+def pyramid_addons(pid, p, cfg, note):
+    """When Pyramiding is enabled and a Stage-1 (50%) entry rises >= +2.5% with intact BUY/STRONG BUY verdict,
+    automatically add the remaining 50% tranche and raise stop-loss to entry breakeven."""
+    out = {"trade_ids": [], "actions": [], "added": []}
+    if not cfg.get("pyramiding"):
+        return out
+    fee_mult = 1 + charges.all_in_rate()
+    rows = db.rows("SELECT h.*, c.price_p px, c.quote_updated qu, c.change_pct FROM holdings h "
+                   "JOIN companies c ON c.symbol=h.symbol WHERE h.profile_id=?", (pid,))
+    for h in rows:
+        sym = h["symbol"]
+        if h.get("target_hit"):
+            continue                                        # already took Stage 1 profit; do not pyramid after target
+        if h["manual_lock"] and not p.get("manage_manual"):
+            continue
+        meta = get_pos_meta(pid, sym, h["opened"])
+        if not meta or not meta.get("pyramid_enabled") or meta.get("pyramid_stage") != 1:
+            continue
+        age = age_minutes(h["qu"])
+        if not h["px"] or age is None or age > STALE_QUOTE_MIN:
+            continue
+        init_p = int(meta.get("initial_entry_p") or (h["cost_p"] // max(h["shares"], 1)))
+        if init_p <= 0:
+            continue
+        cur_p = int(h["px"])
+        gain_pct = (cur_p - init_p) / init_p * 100.0
+        trigger = float(meta.get("trigger_pct") or cfg.get("pyramid_trigger_pct") or 2.5)
+        if gain_pct < trigger:
+            continue
+        if h["target_p"] and cur_p >= h["target_p"]:
+            continue                                        # price already reached horizon target
+        sig = signals.get_signal(sym)
+        verdict = (sig or {}).get("verdict")
+        if verdict not in ("BUY", "STRONG BUY") or not (sig or {}).get("reliable", 1):
+            note(f"{sym}: up {gain_pct:+.2f}% for pyramid add-on, but verdict is {verdict or 'unavailable'} (need BUY / STRONG BUY)", "skip")
+            continue
+        cash_p = trading.get_profile(pid)["cash_p"]
+        want_shares = int(meta.get("addon_shares") or h["shares"])
+        add_shares = min(want_shares, charges.fit_shares(want_shares, cur_p, cash_p))
+        if add_shares < 1:
+            note(f"{sym}: up {gain_pct:+.2f}% for pyramid add-on, but not enough cash for the remaining tranche", "warn")
+            continue
+        # Raise stop-loss to entry breakeven (strictly below current fill price so place_order accepts it)
+        est_add_cost = int(round(add_shares * cur_p * fee_mult))
+        blended_entry_p = int(round((h["cost_p"] + est_add_cost) / (h["shares"] + add_shares)))
+        breakeven_p = max(int(h["stop_p"] or 0), min(blended_entry_p, cur_p - 1))
+        breakeven_p = max(1, min(breakeven_p, cur_p - 1))
+        why = (f"PYRAMID ADD-ON (2/2): +{gain_pct:.2f}% from initial entry with {verdict}; "
+               f"added remaining 50% tranche ({add_shares} sh) and raised stop-loss to entry breakeven PKR {pkr(breakeven_p):,.2f}")
+        try:
+            t = trading.place_order(pid, sym, "BUY", add_shares, "AUTOPILOT", why,
+                                    stop_p=breakeven_p, target_p=h["target_p"],
+                                    horizon=h["horizon"], trail_pct=h["trail_pct"])
+            meta = dict(meta, pyramid_stage=2, addon_price_p=cur_p, addon_shares_filled=add_shares,
+                        breakeven_stop_p=breakeven_p, addon_at=iso())
+            set_pos_meta(pid, sym, meta)
+            out["trade_ids"].append(t["id"])
+            out["actions"].append(f"PYRAMID BOUGHT {t['shares']} {sym} @ {t['price']:,.2f} (+{gain_pct:.2f}%, stop -> breakeven PKR {pkr(breakeven_p):,.2f})")
+            out["added"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "gain_pct": round(gain_pct, 2),
+                                 "breakeven_stop": pkr(breakeven_p)})
+            note(f"Pyramid add-on {sym}: bought {t['shares']} sh @ PKR {t['price']:,.2f} (+{gain_pct:.2f}%, {verdict}); stop-loss raised to breakeven PKR {pkr(breakeven_p):,.2f}", "buy")
+        except trading.OrderError as e:
+            note(f"{sym}: pyramid add-on blocked ({e})", "warn")
+    return out
 
-    `sell(h, why, source)` places the sale; `note(text, kind)` records a line for the Timeline. A plan sells when the price is at or under the
-    stop (for a trailing plan: the highest price since the buy minus the trail) or at or over the target. A position you bought by hand is only
-    sold when you handed it over to the autopilot; otherwise the Timeline alert from the stop/target check is all you get. Old quotes never sell.
+
+# ---------------------------------------------------------------- exits (Two-Stage Asymmetric Exit)
+def exits(pid, p, auto_sell, sell, note, cfg=None):
+    """Two-Stage Asymmetric Exit for every horizon-planned position:
+      - Stage 1 (Lock Profit): at Horizon Target (+6% Short / +15% Medium / +25% Long), sell 50% of shares to bank
+        realized profit and move stop-loss on the remaining 50% to Entry Price (risk-free) with a dynamic trailing stop
+        (2.5% Short, 5% Medium, 8% Long). (If Partial Take-Profit is switched off for that horizon, sells 100%.)
+      - Stage 2 (Let Winners Run): trail the remaining 50% using the dynamic trailing stop below peak price, or exit
+        immediately if Verdict flips to STRONG SELL or NCCPL institutional sector flow turns sharply negative.
     Returns the number of sales."""
+    from . import scanner
+    cfg = cfg if cfg is not None else scanner.get_cfg(pid)
+    flows_5d = nccpl.sector_flows(5)
     n = 0
-    for h in db.rows("SELECT h.*, c.price_p px, c.quote_updated qu FROM holdings h JOIN companies c ON c.symbol=h.symbol "
+    for h in db.rows("SELECT h.*, c.price_p px, c.quote_updated qu, c.sector FROM holdings h JOIN companies c ON c.symbol=h.symbol "
                      "WHERE h.profile_id=? AND h.horizon IS NOT NULL", (pid,)):
         age = age_minutes(h["qu"])
         if not h["px"] or age is None or age > STALE_QUOTE_MIN:
             continue
+        hz_key = h["horizon"]
+        lab = horizon.HORIZONS[hz_key]["label"]
         price = pkr(h["px"])
         stop, target = horizon.effective_stop(h), pkr(h["target_p"]) if h["target_p"] else None
-        why = None
+        stage2 = bool(h.get("target_hit"))
+        partial_on = bool(cfg.get(f"hz_{hz_key}_partial", True))
+
+        why, sell_shares, enter_stage2 = None, h["shares"], False
         if stop and price <= stop:
-            lab = horizon.HORIZONS[h["horizon"]]["label"]
-            why = (f"{lab} stop reached: PKR {price:,.2f} is at or under the " + (f"trailing stop of PKR {stop:,.2f} ({h['trail_pct']:g}% below the high of PKR {pkr(h['peak_p']):,.2f})"
-                                                                         if h["trail_pct"] and h["peak_p"] and stop > pkr(h["stop_p"] or 0) else f"stop of PKR {stop:,.2f}"))
+            if h["trail_pct"] and h["peak_p"] and stop > pkr(h["stop_p"] or 0):
+                why = (f"{lab} stop reached: PKR {price:,.2f} is at or under the trailing stop of PKR {stop:,.2f} "
+                       f"({h['trail_pct']:g}% below the high of PKR {pkr(h['peak_p']):,.2f})"
+                       + (" (Stage 2 runner exit)" if stage2 else ""))
+            elif stage2:
+                why = f"{lab} stop reached: PKR {price:,.2f} hit risk-free breakeven stop of PKR {stop:,.2f} (Stage 2 exit)"
+            else:
+                why = f"{lab} stop reached: PKR {price:,.2f} is at or under the stop of PKR {stop:,.2f}"
+        elif stage2:
+            sig = signals.best(h["symbol"])
+            if sig and sig.get("verdict") == "STRONG SELL" and sig.get("reliable", 1):
+                why = f"{lab} Stage 2 exit: Verdict flipped to STRONG SELL ({sig.get('source')}) while trailing remaining 50%"
+            else:
+                neg_flow, neg_why = is_sharp_negative_flow(h.get("sector"), flows_5d)
+                if neg_flow:
+                    why = f"{lab} Stage 2 exit: {neg_why}"
         elif target and price >= target:
-            why = f"{horizon.HORIZONS[h['horizon']]['label']} target reached: PKR {price:,.2f} is at or over PKR {target:,.2f}"
+            if partial_on and h["shares"] >= 2:
+                sell_shares = max(1, h["shares"] // 2)
+                entry_p = max(1, int(round(h["cost_p"] / h["shares"])))
+                trail_pct = horizon.stage2_trail_pct(hz_key, cfg)
+                why = (f"{lab} target reached (Stage 1 partial take-profit: sold 50% [{sell_shares}/{h['shares']} sh], "
+                       f"stop moved to breakeven PKR {pkr(entry_p):,.2f}, Stage 2 trail {trail_pct:g}%): "
+                       f"PKR {price:,.2f} is at or over PKR {target:,.2f}")
+                enter_stage2 = True
+            else:
+                why = f"{lab} target reached: PKR {price:,.2f} is at or over PKR {target:,.2f}"
         if not why:
             continue
         if h["manual_lock"] and not p["manage_manual"]:
@@ -147,7 +299,18 @@ def exits(pid, p, auto_sell, sell, note):
             note(f"{h['symbol']}: {why}. Auto-sell is OFF so nothing was sold - your decision", "warn")
             continue
         try:
-            sell({"symbol": h["symbol"], "shares": h["shares"]}, why, "AUTOPILOT")
+            sell({"symbol": h["symbol"], "shares": sell_shares}, why, "AUTOPILOT")
+            if enter_stage2:
+                entry_p = max(1, int(round(h["cost_p"] / h["shares"])))
+                trail_pct = horizon.stage2_trail_pct(hz_key, cfg)
+                with db.tx() as c:
+                    c.execute(
+                        "UPDATE holdings SET target_hit=1, stop_p=MAX(COALESCE(stop_p,0),?), trail_pct=?, "
+                        "peak_p=MAX(COALESCE(peak_p,0),?) WHERE profile_id=? AND symbol=?",
+                        (entry_p, trail_pct, h["px"], pid, h["symbol"]),
+                    )
+            else:
+                clear_pos_meta(pid, h["symbol"])
             n += 1
         except trading.OrderError as e:
             note(f"{h['symbol']}: horizon exit blocked ({e})", "warn")

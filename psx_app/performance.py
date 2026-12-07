@@ -190,3 +190,109 @@ def series(pid, period="day"):
         "note": "Rebuilt from your trades and cash ledger using daily closing prices. Realized profit and loss are the net of all charges; "
                 "invested includes the buy charges. The last point uses today's live prices.",
     }
+
+
+def weekly_summary(pid, weeks=12):
+    """Last 8-12 weeks of trading activity for the Settings > Auto-Trading grouped bar chart and summary strip:
+    1. Weekly Capital Invested (PKR)
+    2. Current Holdings Value (PKR)
+    3. Realized Profit (+PKR)
+    4. Realized Loss (-PKR)
+    Plus Net Weekly Return %, Win Rate %, and Profit Factor over the window."""
+    try:
+        weeks = int(weeks)
+    except (TypeError, ValueError):
+        weeks = 12
+    weeks = max(8, min(12, weeks))
+    p = trading.get_profile(pid)
+    s = series(pid, "week")
+    today = _date.fromisoformat(s["as_of"])
+    cur_mon = today - timedelta(days=today.weekday())
+    week_keys = [(cur_mon - timedelta(days=7 * i)).isoformat() for i in range(weeks - 1, -1, -1)]
+    by_key = {row["key"]: row for row in s["periods"]}
+
+    rows_out = []
+    for k in week_keys:
+        if k in by_key:
+            r = by_key[k]
+            rows_out.append({
+                "key": k, "label": r["label"], "start": r["start"], "end": r["end"], "active": True,
+                "invested": r["invested"], "holdings_value": r["market_value"],
+                "realized_profit": r["realized_profit"], "realized_loss": r["realized_loss"],
+                "realized_net": r["realized_net"], "bought": r["bought"], "sold": r["sold"],
+                "fees": r["fees"], "equity": r["equity"], "capital": r["capital"],
+                "change": r["change"], "growth_pct": r["growth_pct"],
+            })
+        else:
+            d0 = _date.fromisoformat(k)
+            rows_out.append({
+                "key": k, "label": "Wk " + d0.strftime("%d %b"), "start": k, "end": (d0 + timedelta(days=6)).isoformat(),
+                "active": False, "invested": 0.0, "holdings_value": 0.0,
+                "realized_profit": 0.0, "realized_loss": 0.0, "realized_net": 0.0,
+                "bought": 0.0, "sold": 0.0, "fees": 0.0, "equity": 0.0, "capital": 0.0,
+                "change": 0.0, "growth_pct": 0.0,
+            })
+
+    # Weekly returns across active weeks in window
+    active = [r for r in rows_out if r["active"]]
+    wk_rets = []
+    prev_eq = None
+    # Check if there was a week immediately prior to the window for baseline equity
+    prior = [row for row in s["periods"] if row["key"] < week_keys[0]]
+    if prior:
+        prev_eq = prior[-1]["equity"]
+    for r in active:
+        base = prev_eq if (prev_eq and prev_eq > 0) else (r["capital"] if r["capital"] > 0 else max(r["equity"] - r["change"], 0.0))
+        ret = round(r["change"] / base * 100.0, 2) if base > 0 else 0.0
+        r["week_return_pct"] = ret
+        wk_rets.append(ret)
+        prev_eq = r["equity"]
+    for r in rows_out:
+        r.setdefault("week_return_pct", 0.0)
+
+    latest_ret = wk_rets[-1] if wk_rets else 0.0
+    avg_ret = round(sum(wk_rets) / len(wk_rets), 2) if wk_rets else 0.0
+    net_wk_ret = latest_ret if len(wk_rets) <= 1 else avg_ret
+
+    # Closed sell trades within the window for Win Rate & Profit Factor
+    start_cut = week_keys[0]
+    sells = db.rows("SELECT realized_p FROM trades WHERE profile_id=? AND epoch=? AND side='SELL' AND substr(ts,1,10)>=?",
+                    (pid, p["epoch"], start_cut))
+    wins = sum(1 for t in sells if (t["realized_p"] or 0) > 0)
+    losses = sum(1 for t in sells if (t["realized_p"] or 0) < 0)
+    closed = len(sells)
+    win_rate = round(wins / closed * 100.0, 1) if closed else 0.0
+    gross_profit = pkr(sum(t["realized_p"] for t in sells if (t["realized_p"] or 0) > 0))
+    gross_loss = pkr(sum(-t["realized_p"] for t in sells if (t["realized_p"] or 0) < 0))
+    if gross_loss > 0:
+        pf_num = round(gross_profit / gross_loss, 2)
+        pf_label = f"{pf_num:.2f}"
+    elif gross_profit > 0:
+        pf_num = None
+        pf_label = "∞"
+    else:
+        pf_num = 0.0
+        pf_label = "—"
+
+    return {
+        "profile_id": pid,
+        "profile": s["profile"],
+        "weeks": weeks,
+        "as_of": s["as_of"],
+        "series": rows_out,
+        "summary": {
+            "net_weekly_return_pct": net_wk_ret,
+            "latest_week_return_pct": latest_ret,
+            "avg_weekly_return_pct": avg_ret,
+            "active_weeks": len(active),
+            "win_rate_pct": win_rate,
+            "wins": wins,
+            "losses": losses,
+            "closed_trades": closed,
+            "gross_profit": gross_profit,
+            "gross_loss": gross_loss,
+            "net_realized": round(gross_profit - gross_loss, 2),
+            "profit_factor": pf_num,
+            "profit_factor_label": pf_label,
+        },
+    }

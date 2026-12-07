@@ -19,9 +19,9 @@ from . import config, db, indicators as ind, nccpl, xmlstore
 from .util import iso, now_pkt, parse_iso, pkr, age_minutes
 
 HORIZONS = {
-    "short": {"label": "Short-Term", "span": "2-10 days (swing)", "target": 6.0, "stop": 2.5, "trail": None},
-    "medium": {"label": "Medium-Term", "span": "2-8 weeks (positional)", "target": 15.0, "stop": 5.0, "trail": 5.0},
-    "long": {"label": "Long-Term", "span": "3+ months (core)", "target": 25.0, "stop": 8.0, "trail": 8.0},
+    "short": {"label": "Short-Term", "span": "2-10 days (swing)", "target": 6.0, "stop": 2.5, "trail": None, "stage2_trail": 2.5},
+    "medium": {"label": "Medium-Term", "span": "2-8 weeks (positional)", "target": 15.0, "stop": 5.0, "trail": 5.0, "stage2_trail": 5.0},
+    "long": {"label": "Long-Term", "span": "3+ months (core)", "target": 25.0, "stop": 8.0, "trail": 8.0, "stage2_trail": 8.0},
 }
 ORDER = ("long", "medium", "short")            # which fit becomes the primary one
 SHORT_STOP_MIN, SHORT_STOP_MAX = 2.5, 4.0
@@ -54,6 +54,19 @@ def cfg_levels(horizon, cfg=None):
     trail = num("trail", base["trail"]) if base["trail"] else None
     stop = trail if trail else num("stop", base["stop"])
     return num("target", base["target"]), stop, trail
+
+
+def stage2_trail_pct(horizon, cfg=None):
+    """Dynamic trailing stop % used in Stage 2 (after Stage 1 partial take-profit locks 50% gain): 2.5% Short, 5% Medium, 8% Long by default."""
+    base = HORIZONS[horizon]
+    cfg = cfg or {}
+    try:
+        v = cfg.get(f"hz_{horizon}_trail")
+        if v not in (None, "") and float(v) > 0:
+            return float(v)
+    except (TypeError, ValueError):
+        pass
+    return float(base.get("stage2_trail") or base.get("trail") or base["stop"])
 
 
 # ---------------------------------------------------------------- NCCPL flows by day
@@ -303,6 +316,8 @@ def _long(sym_row, fund, fl, tech=None):
     tech = tech or {}
     if sym_row.get("in_kse30"):
         why.append("member of the KSE-30")
+    if sym_row.get("in_psxdiv20"):
+        why.append("member of the PSX Div-20")
     if fund.get("high_yield") or (fund.get("strong") and (fund.get("dividend_yield") or 0) >= YIELD_HIGH):
         why.append(f"dividend yield {fund['dividend_yield']:g}%")
     if fund.get("low_pe") or (fund.get("strong") and fund.get("pe") and 0 < fund["pe"] <= PE_LOW):
@@ -449,6 +464,8 @@ def exit_status(h, price, trend_ok=True):
         return None, None
     if stop and price and price <= stop:
         return "stop", "Stop Triggered"
+    if h.get("target_hit"):
+        return ("hold", "Stage 2 · Trailing Winner") if trend_ok else ("weak", "Stage 2 · Trail Weak")
     if target and price and price >= target:
         return "target", "Target Reached"
     entry = pkr(h["cost_p"]) / h["shares"] if h["shares"] else None

@@ -9,7 +9,7 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import charges, config, db, dayscore, horizon, pipeline, tiers, trading, signals, investing, xmlstore, market, agents
+from . import charges, config, db, dayscore, horizon, nccpl, pipeline, tiers, trading, signals, investing, xmlstore, market, agents
 from .util import iso, now_pkt, age_minutes
 
 log = logging.getLogger("psx.scanner")
@@ -27,6 +27,10 @@ DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5
                "max_rsi": 70.0, "max_gain_20d": 30.0, "max_gain_today": 5.0, "min_position": 20000,
                # Score Lab guardrails: only buy a Fit (or a stock with a positive test-part edge), with a way in for Long-Term value setups; skip a stock flagged Extended
                "score_lab_gate": False, "score_lab_value_fallback": True, "skip_extended": True,
+               # Aggressiveness mode, pyramiding, market regime scaling, Stage 2 partial take-profit & trailing stops
+               "aggressiveness_mode": "custom",
+               "pyramiding": False, "pyramid_trigger_pct": 2.5, "relvol_priority": False, "regime_scaling": True,
+               "hz_short_trail": 2.5, "hz_short_partial": True, "hz_medium_partial": True, "hz_long_partial": True,
                # risk = "tiered": the budget is split into a Low / Medium / High Risk pool (Cautious 60/30/10) and each tier has its own rules (see tiers.py)
                **tiers.DEFAULTS}
 MAX_SCAN_SECONDS = 300
@@ -78,6 +82,14 @@ def get_cfg(pid):
 def set_cfg(pid, raw):
     trading.get_profile(pid)
     cfg = get_cfg(pid)
+    if "aggressiveness_mode" in raw and raw["aggressiveness_mode"] not in (None, ""):
+        mode = str(raw["aggressiveness_mode"])
+        if mode != "custom":
+            if mode not in tiers.AGGRESSIVENESS_MODES:
+                raise trading.OrderError("Aggressiveness mode must be conservative, balanced, aggressive, turbo or custom")
+            only_mode = set(raw.keys()) <= {"aggressiveness_mode", "apply_mode"}
+            if raw.get("apply_mode") or only_mode:
+                cfg.update(tiers.mode_patch(mode))
     try:
         if "budget" in raw:
             cfg["budget"] = float(raw["budget"])
@@ -107,8 +119,10 @@ def set_cfg(pid, raw):
                                      ("max_high_risk_pct", 0, 100, float, "Most in High Risk stocks (% of the budget)"),
                                      ("max_sector_pct", 0, 100, float, "Most in one sector (% of the budget)"),
                                      ("hz_short_target", 0, 100, float, "Short-term target (%)"), ("hz_short_stop", 0, 50, float, "Short-term stop-loss (%)"),
+                                     ("hz_short_trail", 0, 50, float, "Short-term trailing stop (%)"),
                                      ("hz_medium_target", 0, 200, float, "Medium-term target (%)"), ("hz_medium_trail", 0, 50, float, "Medium-term trailing stop (%)"),
                                      ("hz_long_target", 0, 500, float, "Long-term target (%)"), ("hz_long_trail", 0, 50, float, "Long-term trailing stop (%)"),
+                                     ("pyramid_trigger_pct", 0.5, 25, float, "Pyramiding add-on gain trigger (%)"),
                                      ("max_per_sector", 0, 20, int, "Max stocks per sector"),
                                      ("max_buys_per_day", 0, 50, int, "Max new buys per day"),
                                      ("stop_after_loss_pct", 0, 50, float, "Stop after a loss of"),
@@ -139,7 +153,9 @@ def set_cfg(pid, raw):
         if not isinstance(hs, (list, tuple)) or not hs or any(h not in horizon.HORIZONS for h in hs):
             raise trading.OrderError("Choose at least one horizon: short, medium or long")
         cfg["horizons"] = [h for h in horizon.HORIZONS if h in hs]
-    for flag in ("validate", "score_lab_gate", "score_lab_value_fallback", "skip_extended"):
+    for flag in ("validate", "score_lab_gate", "score_lab_value_fallback", "skip_extended",
+                 "pyramiding", "relvol_priority", "regime_scaling",
+                 "hz_short_partial", "hz_medium_partial", "hz_long_partial"):
         if flag in raw:
             cfg[flag] = bool(raw[flag])
     if raw.get("tier_preset"):
@@ -174,6 +190,7 @@ def set_cfg(pid, raw):
         from . import asad
         asad.check_split(pid, auto_budget=cfg["budget"])
     before = db.get_kv(f"scan:{pid}", None)
+    cfg["aggressiveness_mode"] = tiers.aggressiveness_of(cfg)
     db.set_kv(f"scan:{pid}", cfg)
     fields = {}
     if cfg["on"] or cfg["auto_sell"]:                # the autopilot has to be running for either to work
@@ -284,7 +301,124 @@ def _need_investing():
     return signals.signal_source_mode() == "investing"
 
 
-def _candidates(pid, cfg, p, need_investing=None, stats=None):
+def market_regime():
+    """KSE-100 market regime relative to its 20-DMA.
+    Downtrend (below 20-DMA): scale new position sizes by 0.5x and require positive NCCPL institutional sector flow.
+    Uptrend (at/above 20-DMA): deploy 1.0x full aggressiveness sizing."""
+    hist = [x for x in (db.get_kv("macro_hist:KSE-100", []) or []) if isinstance(x, dict) and x.get("c")]
+    if len(hist) >= 20:
+        closes = [float(x["c"]) for x in hist[-20:]]
+        sma20 = sum(closes) / 20.0
+        cached = db.get_kv("macro:KSE-100", None)
+        last = float(cached["last"]) if isinstance(cached, dict) and cached.get("last") else closes[-1]
+        if last < sma20:
+            return {"regime": "downtrend", "label": "Downtrend (KSE-100 below 20-DMA)", "scale": 0.5,
+                    "require_positive_flow": True, "kse100": round(last, 2), "sma20": round(sma20, 2), "source": "kse100_index"}
+        return {"regime": "uptrend", "label": "Uptrend (KSE-100 above 20-DMA)", "scale": 1.0,
+                "require_positive_flow": False, "kse100": round(last, 2), "sma20": round(sma20, 2), "source": "kse100_index"}
+    from . import topstocks
+    tr = topstocks.trend_now()
+    lbl, pct = tr.get("label"), tr.get("above_pct")
+    if lbl == "Downtrend":
+        return {"regime": "downtrend", "label": f"Downtrend ({pct}% of KSE-100 above 20-DMA)", "scale": 0.5,
+                "require_positive_flow": True, "above_pct": pct, "source": "kse100_breadth"}
+    if lbl == "Uptrend":
+        return {"regime": "uptrend", "label": f"Uptrend ({pct}% of KSE-100 above 20-DMA)", "scale": 1.0,
+                "require_positive_flow": False, "above_pct": pct, "source": "kse100_breadth"}
+    return {"regime": "neutral",
+            "label": (f"{lbl} ({pct}% of KSE-100 above 20-DMA)" if pct is not None else "Neutral (KSE-100 20-DMA pending)"),
+            "scale": 1.0, "require_positive_flow": False, "above_pct": pct, "source": "kse100_breadth"}
+
+
+def sector_inflow_ranks(flows_5d=None):
+    """Rank every NCCPL sector by 5-day institutional net inflow onto 0-100.
+    Returns (ranks_by_code, flow_pts_by_code, flows_5d)."""
+    fl = flows_5d if flows_5d is not None else nccpl.sector_flows(5)
+    secs = (fl or {}).get("sectors") or {}
+    if not fl or not fl.get("available") or not secs:
+        return {}, {}, fl or {"available": False, "sectors": {}}
+    ordered = sorted(secs.items(), key=lambda kv: kv[1].get("inst", 0.0))
+    n = len(ordered)
+    ranks = {}
+    for idx, (code, s) in enumerate(ordered):
+        if n > 1:
+            ranks[code] = round(idx / (n - 1) * 100.0, 1)
+        else:
+            inst = s.get("inst", 0.0)
+            ranks[code] = 100.0 if inst > 0 else (0.0 if inst < 0 else 50.0)
+    maxabs = max((abs(s.get("inst", 0.0)) for s in secs.values()), default=0.0)
+    flow_pts = {code: (round(50.0 + 50.0 * s.get("inst", 0.0) / maxabs, 1) if maxabs else 50.0) for code, s in secs.items()}
+    return ranks, flow_pts, fl
+
+
+def _blended_score(sc, comp, avg_turn, rvol, flow_pts):
+    """Blended 0-100 score: 65% technicals + 20% liquidity + 15% NCCPL sector flow."""
+    from . import topstocks
+    price = (comp.get("price_p") or 0) / 100.0
+    today_turn = price * (comp.get("volume") or 0)
+    turn = max(today_turn, avg_turn or 0.0)
+    tech_pts = min(100.0, max(0.0, float(sc or 0.0)))
+    liq_pts = topstocks._liquidity_points(turn, rvol)
+    return round(0.65 * tech_pts + 0.20 * liq_pts + 0.15 * float(flow_pts), 1)
+
+
+def composite_alpha_score(blended_score, inflow_rank, rvol):
+    """Composite Alpha Score = (0.50 * Blended_Score) + (0.30 * NCCPL_5d_Sector_Inflow_Rank) + (0.20 * Relative_Volume_Score).
+    Returns (alpha_score, rvol_score)."""
+    rvol_score = 50.0 if rvol is None else round(min(100.0, max(0.0, (float(rvol) - 0.5) / 1.5 * 100.0)), 1)
+    alpha = round(0.50 * float(blended_score) + 0.30 * float(inflow_rank) + 0.20 * rvol_score, 1)
+    return alpha, rvol_score
+
+
+def _select_diversified(strong, slots, taken, cap_sector, considered):
+    """Pick top candidates across DISTINCT sectors first before allowing a second stock in any sector.
+    `strong` is already sorted in descending priority order (Composite Alpha Score, with RelVol >= 2.0x boost in Turbo Alpha)."""
+    picks, used = [], set()
+    # Pass 1: strictly distinct sectors not yet held/picked
+    for item in strong:
+        if len(picks) >= slots:
+            break
+        sym, sec = item[1], item[2].get("sector") or ""
+        if sec and taken.get(sec, 0) > 0:
+            continue
+        if cap_sector and sec and taken.get(sec, 0) >= cap_sector:
+            continue
+        picks.append(item)
+        used.add(sym)
+        if sec:
+            taken[sec] = taken.get(sec, 0) + 1
+    # Pass 2+: fill remaining slots from sectors with lowest current count first, up to cap_sector
+    while len(picks) < slots:
+        eligible = []
+        for idx, item in enumerate(strong):
+            sym, sec = item[1], item[2].get("sector") or ""
+            if sym in used:
+                continue
+            cnt = taken.get(sec, 0) if sec else 0
+            if cap_sector and sec and cnt >= cap_sector:
+                continue
+            eligible.append((cnt, idx, item))
+        if not eligible:
+            break
+        eligible.sort(key=lambda x: (x[0], x[1]))
+        best = eligible[0][2]
+        picks.append(best)
+        used.add(best[1])
+        sec = best[2].get("sector") or ""
+        if sec:
+            taken[sec] = taken.get(sec, 0) + 1
+    for item in strong:
+        sym, sec = item[1], item[2].get("sector") or ""
+        if sym in used:
+            continue
+        if cap_sector and sec and taken.get(sec, 0) >= cap_sector:
+            for r in considered:
+                if r["symbol"] == sym and r.get("result") == "qualified":
+                    r["result"] = f"sector limit: {taken[sec]} of your stocks are already in sector {sec}"
+    return picks
+
+
+def _candidates(pid, cfg, p, need_investing=None, stats=None, hist_cache=None):
     if need_investing is None:
         need_investing = _need_investing()
     stats = stats if stats is not None else {}
@@ -323,6 +457,8 @@ def _candidates(pid, cfg, p, need_investing=None, stats=None):
             stats["sector_full"] = stats.get("sector_full", 0) + 1
             continue
         mom, avg_vol, avg_turn = _hist_stats(s)
+        if hist_cache is not None:
+            hist_cache[s] = (mom, avg_vol, avg_turn)
         if chase_reason(cfg, sig.get("rsi"), mom, c["change_pct"]):
             stats["chasing"] = stats.get("chasing", 0) + 1
             continue
@@ -385,8 +521,13 @@ def _scan(pid, force=False, log=True):
             if cfg["max_positions"] - n_open <= 0:
                 res["notes"].append(f"Already holding {n_open} auto-bought positions (maximum {cfg['max_positions']})")
         else:
-            skipped, cap_sector = {}, cfg.get("max_per_sector") or 0
-            all_cands = _candidates(pid, cfg, p, stats=skipped)
+            skipped, cap_sector, hist_cache = {}, cfg.get("max_per_sector") or 0, {}
+            regime = market_regime() if cfg.get("regime_scaling", True) else {"regime": "neutral", "label": "Regime scaling off", "scale": 1.0, "require_positive_flow": False}
+            res["regime"] = regime
+            if regime["regime"] == "downtrend":
+                res["notes"].append(f"Market Regime: {regime['label']} — scaling new position sizes by 0.5x and requiring positive NCCPL institutional sector flow")
+            sec_ranks, sec_flow_pts, _flows5 = sector_inflow_ranks()
+            all_cands = _candidates(pid, cfg, p, stats=skipped, hist_cache=hist_cache)
             cands = all_cands[:cfg["shortlist"]]
             res["stages"] = {"scanned": skipped.get("scanned", 0), "passed_filters": len(all_cands), "shortlist": len(cands), "validated": 0, "bought": 0}
             agent_id, agent_note = pipeline.validator(cfg)
@@ -420,7 +561,15 @@ def _scan(pid, force=False, log=True):
                     row["result"] = "no fresh Investing.com verdict" if strict_inv else "signal not fresh or reliable"
                 else:
                     sc = score(sig.get("ma_buy"), sig.get("ma_sell"), sig.get("rsi"), sig.get("macd"), mom, comp["volatility"], comp["change_pct"])
-                    row.update(score=sc, rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
+                    _, avg_vol, avg_turn = hist_cache.get(sym) or _hist_stats(sym)
+                    rvol = round((comp["volume"] or 0) / avg_vol, 2) if avg_vol and comp.get("volume") else None
+                    sec_code, _ = nccpl.sector_for(comp.get("sector"))
+                    inflow_rank = sec_ranks.get(sec_code, 50.0)
+                    flow_pts = sec_flow_pts.get(sec_code, 50.0)
+                    blended = _blended_score(sc, comp, avg_turn, rvol, flow_pts)
+                    alpha, rvol_sc = composite_alpha_score(blended, inflow_rank, rvol)
+                    row.update(score=sc, alpha=alpha, blended=blended, inflow_rank=inflow_rank, rvol=rvol,
+                               rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
                     zb = ((dayscore.zones().get(sym) or {}).get("best") or {}).get("label")
                     if zb:
                         row["best_zone"] = zb                                  # the score band that paid best for this stock in the Score Lab test
@@ -452,12 +601,18 @@ def _scan(pid, force=False, log=True):
                         elif lab_why:
                             ok, why_agent = False, lab_why
                             skipped["lab_extended" if row.get("extended") else "lab_gate"] = skipped.get("lab_extended" if row.get("extended") else "lab_gate", 0) + 1
-                        elif agent_id:                                          # stage 2: Asad's back-test (or the agent chosen in the settings) must agree
+                        elif regime.get("require_positive_flow"):
+                            fl = hz.get("flow") or horizon.flow_view(comp.get("sector"))
+                            if not fl.get("known") or (fl.get("inflow_5d") or 0) <= 0:
+                                ok = False
+                                why_agent = "Skipped (KSE-100 Downtrend): requires positive 5-day NCCPL institutional sector flow"
+                                skipped["regime_flow"] = skipped.get("regime_flow", 0) + 1
+                        if ok and agent_id:                                     # stage 2: Asad's back-test (or the agent chosen in the settings) must agree
                             ok, why_agent, ar = agents.gate(agent_id, sym, cfg["agent_min_score"])
                             row["agent"] = {"verdict": ar["verdict"], "score": ar["score"]} if ar else {"verdict": "unavailable"}
                         if ok:
                             row["result"] = "qualified"
-                            strong.append((sc, sym, comp, sig, mom, hz))
+                            strong.append((alpha, sym, comp, sig, mom, hz, sc, rvol))
                             res["stages"]["validated"] += 1
                         else:
                             row["result"] = why_agent
@@ -467,41 +622,36 @@ def _scan(pid, force=False, log=True):
                     break
             if skipped.get("tier_rule"):
                 res["notes"].append(f"{skipped['tier_rule']} stocks left out by their risk tier's rules (horizon, score or NCCPL inflow)")
+            if skipped.get("regime_flow"):
+                res["notes"].append(f"{skipped['regime_flow']} stocks left out by Downtrend regime: no positive 5-day NCCPL institutional sector inflow")
             if skipped.get("lab_extended"):
                 res["notes"].append(f"{skipped['lab_extended']} stocks deferred: flagged Extended by the Score Lab (their score is in a band that lost money for them), wait for a pullback to their best zone")
             if skipped.get("lab_gate"):
                 res["notes"].append(f"{skipped['lab_gate']} stocks left out: not a Score Lab Fit and no positive test-part edge")
             if skipped.get("extended"):
                 res["notes"].append(f"{skipped['extended']} stocks left out: their score is above the cap of {cfg['max_score']:g} (already extended; bought on the way up instead of at its start)")
-            strong.sort(key=lambda x: x[0], reverse=True)
-            picks, taken = [], sector_counts(pid)
-            for item in strong:
-                if len(picks) >= slots:
-                    break
-                sec = item[2]["sector"]
-                if cap_sector and sec and taken.get(sec, 0) >= cap_sector:
-                    for r in res["considered"]:
-                        if r["symbol"] == item[1] and r.get("result") == "qualified":
-                            r["result"] = f"sector limit: {taken[sec]} of your stocks are already in sector {sec}"
-                    continue
-                picks.append(item)
-                if sec:
-                    taken[sec] = taken.get(sec, 0) + 1
+            if cfg.get("relvol_priority"):
+                strong.sort(key=lambda x: (1 if (x[7] or 0) >= 2.0 else 0, x[0], x[6]), reverse=True)
+            else:
+                strong.sort(key=lambda x: (x[0], x[6]), reverse=True)
+            picks = _select_diversified(strong, slots, sector_counts(pid), cap_sector, res["considered"])
             if picks:
                 equity = trading.portfolio(pid)["scorecard"]["equity"]
                 fee_mult = 1 + charges.all_in_rate()
-                per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0)
+                regime_scale = float(regime.get("scale", 1.0))
+                base_per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0) * regime_scale
                 exp = pipeline.exposure(pid)
-                for sc, sym, comp, sig, mom, hz in picks:
+                for alpha, sym, comp, sig, mom, hz, sc, rvol in picks:
                     cash = trading.get_profile(pid)["cash_p"] / 100.0
                     tk, pcfg, tier_note = None, cfg, ""
+                    per = base_per
                     if tiers.is_on(cfg):
                         tk, pcfg = tiers.tier_of(comp), tiers.plan_cfg(cfg, tiers.tier_of(comp))
                         price = comp["price_p"] / 100.0
                         stop = horizon.plan(hz["horizon"], price, (hz.get("tech") or {}).get("atr"), pcfg)["stop"]
                         room = tiers.pool_room(cfg, pipeline.cap_base(pid, cfg["budget"]), tk, exp)
-                        by_risk = tiers.risk_spend(cfg, tk, equity, price, stop)
-                        per = min(by_risk, equity * p["max_alloc_pct"] / 100.0, room / fee_mult)
+                        by_risk = tiers.risk_spend(cfg, tk, equity, price, stop) * regime_scale
+                        per = min(by_risk, equity * p["max_alloc_pct"] / 100.0 * regime_scale, room / fee_mult)
                         tier_note = (f"{tiers.LABEL[tk]} pool: PKR {room:,.0f} free; sized so a stop-out loses {cfg.get('tier_risk_' + tk):g}% of the profile "
                                      f"(PKR {by_risk:,.0f} by that rule)")
                         if per < 1:
@@ -509,24 +659,42 @@ def _scan(pid, force=False, log=True):
                             continue
                     spend = min(per, cash, remaining)
                     spend, cap_note = pipeline.fit_spend(pid, comp, spend, pipeline.cap_base(pid, cfg["budget"]), cfg, exp)
-                    shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
-                    if shares < 1:
+                    full_shares = charges.fit_shares(int(spend / ((comp["price_p"] / 100.0) * fee_mult)), comp["price_p"], int(round(cash * 100)))
+                    if full_shares < 1:
                         res["notes"].append(f"{sym}: " + (cap_note or f"share price is above the amount available for it (PKR {spend:,.0f})"))
                         continue
                     floor = cfg.get("min_position") or 0
-                    if floor and shares * comp["price_p"] / 100.0 < floor:
-                        res["notes"].append(f"{sym}: only PKR {shares * comp['price_p'] / 100.0:,.0f} is available for it, under the smallest purchase of PKR {floor:,.0f}; skipped"
+                    if floor and full_shares * comp["price_p"] / 100.0 < floor:
+                        res["notes"].append(f"{sym}: only PKR {full_shares * comp['price_p'] / 100.0:,.0f} is available for it, under the smallest purchase of PKR {floor:,.0f}; skipped"
                                             + (f" ({cap_note})" if cap_note else ""))
                         continue
                     if cap_note:
                         res["notes"].append(f"{sym}: bought a smaller amount. {cap_note}")
-                    why = (f"AUTO-BUY score {sc:g}: MAs {sig.get('ma_buy')}b/{sig.get('ma_sell')}s, RSI {sig.get('rsi')}, "
+                    pyr_on = bool(cfg.get("pyramiding")) and full_shares >= 2
+                    shares = max(1, full_shares // 2) if pyr_on else full_shares
+                    addon_shares = full_shares - shares if pyr_on else 0
+                    why = (f"AUTO-BUY score {sc:g} (alpha {alpha:g}): MAs {sig.get('ma_buy')}b/{sig.get('ma_sell')}s, RSI {sig.get('rsi')}, "
                            f"20d {'-' if mom is None else f'{mom:+.1f}%'}, vol {comp['volatility'] and round(comp['volatility'], 1)}%"
-                           + (f" | {tiers.LABEL[tk]} tier" if tk else ""))
+                           + (f", RelVol {rvol:.1f}x" if rvol else "")
+                           + (f" | {tiers.LABEL[tk]} tier" if tk else "")
+                           + (" | 0.5x Downtrend scale" if regime_scale < 1.0 else "")
+                           + (" | Pyramid 1/2 (50% initial tranche)" if pyr_on else ""))
                     try:
                         t, pl = pipeline.buy(pid, sym, comp, shares, "AUTOPILOT", why, pcfg, hz)
+                        if pyr_on:
+                            hrow = db.row("SELECT opened FROM holdings WHERE profile_id=? AND symbol=?", (pid, sym))
+                            pipeline.set_pos_meta(pid, sym, {
+                                "opened": hrow["opened"] if hrow else iso(),
+                                "pyramid_enabled": True, "pyramid_stage": 1,
+                                "initial_entry_p": comp["price_p"],
+                                "target_shares": full_shares, "addon_shares": addon_shares,
+                                "target_spend": round(spend, 2),
+                                "trigger_pct": float(cfg.get("pyramid_trigger_pct") or 2.5),
+                            })
                         res["trade_ids"].append(t["id"])
-                        res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc, "horizon": hz["horizon"], "tier": tk,
+                        res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc, "alpha": alpha,
+                                              "rvol": rvol, "horizon": hz["horizon"], "tier": tk,
+                                              "pyramiding": pyr_on, "target_shares": full_shares,
                                               "target": pl["target"], "stop": pl["stop"], "trail_pct": pl["trail_pct"],
                                               "amount": round(t["shares"] * t["price"], 2), "why": why})
                         remaining -= t["shares"] * t["price"] * fee_mult
@@ -604,4 +772,10 @@ def state(pid):
            "last": db.get_kv(f"scan_last:{pid}", None)}
     out["tiers"] = {"on": tiers.is_on(cfg), "preset": tiers.preset_of(cfg), "presets": {k: list(v) for k, v in tiers.PRESETS.items()},
                     "labels": tiers.PRESET_LABEL, "pools": tiers.summary(cfg, pipeline.cap_base(pid, cfg["budget"]), pipeline.exposure(pid))}
+    out["aggressiveness"] = {
+        "mode": tiers.aggressiveness_of(cfg),
+        "order": list(tiers.AGGRESSIVENESS_ORDER),
+        "modes": tiers.AGGRESSIVENESS_MODES,
+        "regime": market_regime(),
+    }
     return out

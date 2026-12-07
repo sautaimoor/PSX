@@ -287,6 +287,7 @@ def _levels(h, price):
             "gain_at_target": pkr(h["shares"] * to_p(target) - h["cost_p"]) if target else None,
             "levels_state": state, "horizon": hz, "horizon_label": horizon.HORIZONS[hz]["label"] if hz in horizon.HORIZONS else None,
             "trail_pct": h.get("trail_pct"), "peak": pkr(h["peak_p"]) if h.get("peak_p") else None,
+            "stage2": bool(h.get("target_hit")),
             "exit_status": status, "exit_label": label, "horizon_suggested": sug,
             "horizon_suggested_label": horizon.HORIZONS[sug]["label"] if sug in horizon.HORIZONS else None}
 

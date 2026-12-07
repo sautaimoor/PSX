@@ -25,6 +25,89 @@ DEFAULTS = {"tier_low_pct": 60.0, "tier_mid_pct": 30.0, "tier_high_pct": 10.0,
             "tier_risk_low": 1.0, "tier_risk_mid": 1.0, "tier_risk_high": 0.5,            # % of the profile's equity lost if the stop is hit
             "tier_mid_min_score": 72.0, "tier_high_min_turnover": 10_000_000, "tier_high_stop": 2.5}
 
+AGGRESSIVENESS_ORDER = ("conservative", "balanced", "aggressive", "turbo")
+AGGRESSIVENESS_MODES = {
+    "conservative": {
+        "id": "conservative",
+        "label": "Conservative",
+        "badge": "60 / 30 / 10",
+        "tagline": "Capital preservation · 0.5% risk · Min 78",
+        "tier_low_pct": 60.0, "tier_mid_pct": 30.0, "tier_high_pct": 10.0,
+        "tier_risk_low": 0.5, "tier_risk_mid": 0.5, "tier_risk_high": 0.5,
+        "risk_per_trade": 0.5,
+        "min_score": 78.0, "tier_mid_min_score": 78.0,
+        "max_per_sector": 1, "max_high_risk_pct": 10.0, "max_sector_pct": 25.0,
+        "pyramiding": False, "pyramid_trigger_pct": 2.5, "relvol_priority": False,
+    },
+    "balanced": {
+        "id": "balanced",
+        "label": "Balanced",
+        "badge": "45 / 35 / 20",
+        "tagline": "Steady growth · 1.0% risk · Min 72",
+        "tier_low_pct": 45.0, "tier_mid_pct": 35.0, "tier_high_pct": 20.0,
+        "tier_risk_low": 1.0, "tier_risk_mid": 1.0, "tier_risk_high": 1.0,
+        "risk_per_trade": 1.0,
+        "min_score": 72.0, "tier_mid_min_score": 72.0,
+        "max_per_sector": 1, "max_high_risk_pct": 20.0, "max_sector_pct": 25.0,
+        "pyramiding": False, "pyramid_trigger_pct": 2.5, "relvol_priority": False,
+    },
+    "aggressive": {
+        "id": "aggressive",
+        "label": "Aggressive Growth",
+        "badge": "25 / 40 / 35",
+        "tagline": "Scale winners · 1.5% risk · Pyramiding ON",
+        "tier_low_pct": 25.0, "tier_mid_pct": 40.0, "tier_high_pct": 35.0,
+        "tier_risk_low": 1.5, "tier_risk_mid": 1.5, "tier_risk_high": 1.5,
+        "risk_per_trade": 1.5,
+        "min_score": 68.0, "tier_mid_min_score": 68.0,
+        "max_per_sector": 2, "max_high_risk_pct": 35.0, "max_sector_pct": 35.0,
+        "pyramiding": True, "pyramid_trigger_pct": 2.5, "relvol_priority": False,
+    },
+    "turbo": {
+        "id": "turbo",
+        "label": "Turbo Alpha",
+        "badge": "15 / 35 / 50",
+        "tagline": "RelVol >= 2x breakouts · 2.0% risk · Pyramiding ON",
+        "tier_low_pct": 15.0, "tier_mid_pct": 35.0, "tier_high_pct": 50.0,
+        "tier_risk_low": 2.0, "tier_risk_mid": 2.0, "tier_risk_high": 2.0,
+        "risk_per_trade": 2.0,
+        "min_score": 65.0, "tier_mid_min_score": 65.0,
+        "max_per_sector": 2, "max_high_risk_pct": 50.0, "max_sector_pct": 40.0,
+        "pyramiding": True, "pyramid_trigger_pct": 2.5, "relvol_priority": True,
+    },
+}
+
+_MODE_KEYS = ("tier_low_pct", "tier_mid_pct", "tier_high_pct", "tier_risk_low", "tier_risk_mid", "tier_risk_high",
+              "min_score", "tier_mid_min_score", "max_per_sector", "max_high_risk_pct", "max_sector_pct",
+              "pyramiding", "pyramid_trigger_pct", "relvol_priority")
+
+
+def mode_patch(mode):
+    """Scanner config values for one of the 4 aggressiveness modes."""
+    if mode not in AGGRESSIVENESS_MODES:
+        raise ValueError("Aggressiveness mode must be conservative, balanced, aggressive or turbo")
+    m = AGGRESSIVENESS_MODES[mode]
+    out = {k: m[k] for k in _MODE_KEYS}
+    out["risk"] = "tiered"
+    out["aggressiveness_mode"] = mode
+    return out
+
+
+def aggressiveness_of(cfg):
+    """'conservative' | 'balanced' | 'aggressive' | 'turbo' | 'custom' for the saved config."""
+    if not cfg or cfg.get("risk") != "tiered":
+        return "custom"
+    for name in AGGRESSIVENESS_ORDER:
+        m = AGGRESSIVENESS_MODES[name]
+        ok = True
+        for k in ("tier_low_pct", "tier_mid_pct", "tier_high_pct", "tier_risk_low", "tier_risk_mid", "tier_risk_high", "min_score"):
+            if abs(float(cfg.get(k, -1)) - float(m[k])) > 0.01:
+                ok = False
+                break
+        if ok and int(cfg.get("max_per_sector", -1)) == int(m["max_per_sector"]) and bool(cfg.get("pyramiding", False)) == bool(m["pyramiding"]) and bool(cfg.get("relvol_priority", False)) == bool(m["relvol_priority"]):
+            return name
+    return "custom"
+
 
 def split(cfg):
     """{'low': 60.0, 'mid': 30.0, 'high': 10.0}: each tier's share of the budget (%)."""

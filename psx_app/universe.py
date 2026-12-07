@@ -221,3 +221,9 @@ def refresh_macro():
                 db.set_kv("macro_err:" + label, first_err or str(e)[:120])      # the first failure is the one worth showing
         if v and v.get("last"):
             db.set_kv("macro:" + label, {"last": v["last"], "change_pct": v.get("change_pct"), "ts": iso(), "source_asof": v.get("asof")})
+            if label == "KSE-100":
+                today = now_pkt().date().isoformat()
+                hist = [x for x in (db.get_kv("macro_hist:KSE-100", []) or []) if isinstance(x, dict) and x.get("d") != today and x.get("c")]
+                hist.append({"d": today, "c": float(v["last"])})
+                hist.sort(key=lambda x: x["d"])
+                db.set_kv("macro_hist:KSE-100", hist[-60:])

@@ -350,6 +350,11 @@ def create_app():
     def performance_(pid):
         return performance.series(pid, request.args.get("period") or "day")
 
+    @app.get("/api/performance/<int:pid>/weekly")
+    @api
+    def performance_weekly(pid):
+        return performance.weekly_summary(pid, request.args.get("weeks", 12, type=int))
+
     @app.get("/api/trades/<int:pid>")
     @api
     def trades(pid):

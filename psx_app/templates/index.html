@@ -243,7 +243,48 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
 .tutsec h3{margin-top:0}.tutitem{margin:12px 0}.tutitem h4{margin:0 0 4px;font-size:14px;color:#1849a9}.tutitem p,.tutitem li{line-height:1.55}.tutitem ul,.tutitem ol{margin:4px 0 4px 20px;padding:0}
 .tuttbl{margin:6px 0;font-size:13px}.tuttbl td,.tuttbl th{white-space:normal;vertical-align:top}.tutsec code{background:#eef1f6;padding:1px 5px;border-radius:5px;font-size:12.5px}
 #t-tut .hide{display:none!important}
-</style></head><body>
+/* Auto-Trading & Horizons upgrade: Aggressiveness Selector, Weekly Performance Chart, Clean Horizon Cards */
+.agghead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.agghead h3{margin:0;font-size:15px}
+.regime-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:#eef1f6;color:#344054}
+.regime-pill i{width:8px;height:8px;border-radius:50%;background:#98a2b3;display:inline-block}
+.regime-pill.uptrend{background:#dcfae6;color:#067647}.regime-pill.uptrend i{background:#12b76a}
+.regime-pill.downtrend{background:#fef0c7;color:#b54708}.regime-pill.downtrend i{background:#f79009}
+.agggrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:8px 0 12px}
+@media(max-width:980px){.agggrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.agggrid{grid-template-columns:1fr}}
+.aggcard{text-align:left;border:1.5px solid var(--line);border-radius:12px;padding:12px 13px;background:#fbfcfe;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s;display:flex;flex-direction:column;gap:5px}
+.aggcard:hover{border-color:#98b8f5;background:#f5f9ff}
+.aggcard.on{border-color:var(--blue);background:#f0f6ff;box-shadow:0 0 0 3px rgba(31,111,235,.12)}
+.aggcard .at{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700;font-size:14px;color:var(--ink)}
+.aggcard .ac{font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;background:#eef1f6;color:#344054;white-space:nowrap}
+.aggcard.on .ac{background:var(--blue);color:#fff}
+.aggcard .am{display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;font-size:11.5px;color:#475467;margin-top:3px}
+.aggcard .am b{color:var(--ink);font-weight:600}
+.aggcard .ap{font-size:11px;color:var(--mut);margin-top:2px;line-height:1.35}
+.aggcard .ap .bon{color:#067647;font-weight:600}.aggcard .ap .boff{color:#667085}
+.aggbar{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:10px 12px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;margin:6px 0 10px}
+.adv-drawer{border:1px solid var(--line);border-radius:10px;background:#fbfcfe;margin-top:10px}
+.adv-drawer>summary{cursor:pointer;padding:9px 13px;font-weight:600;font-size:13px;color:#344054;display:flex;align-items:center;justify-content:space-between;list-style:none}
+.adv-drawer>summary::-webkit-details-marker{display:none}
+.adv-drawer>summary::after{content:"Show overrides ▾";font-size:12px;font-weight:500;color:var(--blue)}
+.adv-drawer[open]>summary{border-bottom:1px solid var(--line);background:#f4f7fb}
+.adv-drawer[open]>summary::after{content:"Hide overrides ▴"}
+.adv-drawer .adv-body{padding:12px 14px}
+.wksum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 12px}
+@media(max-width:680px){.wksum{grid-template-columns:1fr}}
+.wkstat{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px 13px}
+.wkstat .l{font-size:11.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.wkstat .v{font-size:20px;font-weight:700;margin-top:2px}
+.wkstat .s{font-size:11.5px;color:var(--mut);margin-top:2px}
+.wkchart-box{position:relative;height:270px;width:100%}
+.hzgrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:10px 0}
+@media(max-width:860px){.hzgrid3{grid-template-columns:1fr}}
+.hzcol{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:#fbfcfe;display:flex;flex-direction:column;gap:8px}
+.hzcol-h{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.hz-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.hz-partial{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:#f2f5fa;font-size:12px;color:#344054}
+</style><script src="/static/js/chart.umd.min.js"></script></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
   <span id="chipMarket" class="chip">market</span><span id="chipData" class="chip">data</span><span id="chipInv" class="chip">signals</span>
@@ -488,100 +529,186 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
       <input type="file" id="fileImport" accept=".json,application/json" hidden>
       <div class="small" id="bkMsg" style="flex-basis:100%"></div></div>
     <div class="spane on" id="s-ap">
+      <!-- 1. TOP CONTROL CARD: AGGRESSIVENESS SELECTOR + ADVANCED PARAMETERS DRAWER -->
+      <div class="panel" id="aggPanel">
+        <div class="agghead">
+          <h3>Auto-Trading Aggressiveness Mode <span class="mut small" id="scName"></span></h3>
+          <span id="aggActiveBadge" class="chip">Balanced</span>
+          <span id="regimePill" class="regime-pill" title="KSE-100 vs 20-DMA: Uptrend deploys 1.0x sizing; Downtrend scales position sizes by 0.5x and requires positive NCCPL institutional sector flow"><i></i><span>KSE-100 Regime</span></span>
+          <span class="small mut" style="margin-left:auto">Composite Alpha &middot; Distinct Sectors First &middot; Two-Stage Asymmetric Exits</span>
+        </div>
+        <div class="agggrid" id="aggGrid" role="radiogroup" aria-label="Aggressiveness Mode">
+          <button type="button" class="aggcard" data-mode="conservative">
+            <div class="at"><span>Conservative</span><span class="ac">60 / 30 / 10</span></div>
+            <div class="am"><span>Risk / trade: <b>0.5%</b></span><span>Min Score: <b>78</b></span><span>Max / sector: <b>1</b></span><span>Pyramiding: <b>OFF</b></span></div>
+            <div class="ap"><span class="boff">Capital-preservation blue-chip tilt, strict selectivity.</span></div>
+          </button>
+          <button type="button" class="aggcard" data-mode="balanced">
+            <div class="at"><span>Balanced</span><span class="ac">45 / 35 / 20</span></div>
+            <div class="am"><span>Risk / trade: <b>1.0%</b></span><span>Min Score: <b>72</b></span><span>Max / sector: <b>1</b></span><span>Pyramiding: <b>OFF</b></span></div>
+            <div class="ap"><span class="boff">Steady compounding across distinct sectors.</span></div>
+          </button>
+          <button type="button" class="aggcard" data-mode="aggressive">
+            <div class="at"><span>Aggressive Growth</span><span class="ac">25 / 40 / 35</span></div>
+            <div class="am"><span>Risk / trade: <b>1.5%</b></span><span>Min Score: <b>68</b></span><span>Max / sector: <b>2</b></span><span>Pyramiding: <b>ON</b></span></div>
+            <div class="ap"><span class="bon">+50% add-on at +2.5% gain &rarr; stop to breakeven.</span></div>
+          </button>
+          <button type="button" class="aggcard" data-mode="turbo">
+            <div class="at"><span>Turbo Alpha</span><span class="ac">15 / 35 / 50</span></div>
+            <div class="am"><span>Risk / trade: <b>2.0%</b></span><span>Min Score: <b>65</b></span><span>Max / sector: <b>2</b></span><span>Pyramiding: <b>ON</b></span></div>
+            <div class="ap"><span class="bon">Prioritizes RelVol &ge; 2.0x breakouts + Pyramiding.</span></div>
+          </button>
+        </div>
+
+        <div class="aggbar">
+          <label class="f">Spending limit (PKR)<input type="number" id="scBudget" min="0" step="1000" placeholder="e.g. 500000" style="width:155px"></label>
+          <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5" style="width:88px"></label>
+          <label class="chk" style="padding-bottom:6px"><input type="checkbox" id="scOn"> Auto-buy on</label>
+          <label class="chk" style="padding-bottom:6px"><input type="checkbox" id="scSell" checked> Auto-sell on</label>
+          <button class="pri" id="btnScSave">Save</button>
+          <button id="btnScRun">Scan &amp; buy now</button>
+          <button id="btnScHand" title="Auto-buy ON, auto-sell ON, and manage the positions you bought by hand too">Hand everything over</button>
+        </div>
+
+        <details class="adv-drawer" id="advDrawer">
+          <summary>Advanced Parameters <span class="small mut" style="font-weight:400;margin-left:6px">(manual overrides for risk pools, pyramiding, regime scaling, diversification &amp; Score Lab)</span></summary>
+          <div class="adv-body">
+            <div class="form">
+              <label class="f">Risk allowed<select id="scRisk"><option value="tiered">All tiers: Low / Medium / High pools</option><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
+              <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
+              <label class="f" title="Do not buy a stock whose Auto-buy score is above this: a very high score usually means the move is already well under way, so the buy would chase an exhausted peak. The default 85 keeps the buys in the early-momentum range. 0 = no cap.">Max Score Cap (avoid overextended entries)<input type="number" id="scMaxScore" min="0" max="100" value="85"></label>
+              <label class="f" title="Gain % above initial 50% entry that triggers adding the second 50% tranche and moving stop to breakeven.">Pyramiding add-on trigger (%)<input type="number" id="scPyrTrig" min="0.5" max="25" step="0.5" value="2.5"></label>
+              <label class="chk" title="Open initial entry at 50% of target size; when price rises >= trigger % with intact BUY/STRONG BUY verdict, add remaining 50% and move stop-loss to entry breakeven."><input type="checkbox" id="scPyr"> Pyramiding ON (scale into winners)</label>
+              <label class="chk" title="Turbo Alpha mode: rank qualified stocks with RelVol >= 2.0x breakouts ahead of standard volume setups."><input type="checkbox" id="scRelVol"> Prioritize RelVol &ge; 2.0x breakouts</label>
+              <label class="chk" title="When KSE-100 is below its 20-DMA (Downtrend), scale new position sizes by 0.5x and require positive 5-day NCCPL institutional sector flow; in Uptrend deploy 1.0x."><input type="checkbox" id="scRegime" checked> Market Regime Scaling (0.5x in Downtrend)</label>
+
+              <div class="tierbox" id="tierBox" style="grid-column:1/-1;display:none"><h4>Risk pools <span class="small mut">(Low Risk = SAFE stocks, Medium Risk = MEDIUM, High Risk = HIGH; stocks without a rating yet are not bought)</span></h4>
+                <div class="form"><label class="f" title="Cautious 60 / 30 / 10 is the default. Pick Custom by typing your own three shares.">Split<select id="tPreset"><option value="cautious">Cautious 60 / 30 / 10</option><option value="balanced">Balanced 40 / 40 / 20</option><option value="growth">Growth 25 / 45 / 30</option><option value="custom">Custom</option></select></label>
+                  <label class="f">Low Risk pool %<input type="number" id="tLow" min="0" max="100" step="1"></label><label class="f">Medium Risk pool %<input type="number" id="tMid" min="0" max="100" step="1"></label><label class="f">High Risk pool %<input type="number" id="tHigh" min="0" max="100" step="1"></label><span class="small tiersum" id="tSum" style="align-self:end;padding-bottom:6px"></span>
+                  <label class="f" title="Low Risk: Long-Term and Medium-Term set-ups. A stop-out loses this % of the profile.">Low Risk equity risk %<input type="number" id="tRiskLow" min="0.1" max="5" step="0.1"></label>
+                  <label class="f" title="Medium Risk: Medium-Term and Short-Term set-ups.">Medium Risk equity risk %<input type="number" id="tRiskMid" min="0.1" max="5" step="0.1"></label>
+                  <label class="f" title="High Risk: Short-Term set-ups only.">High Risk equity risk %<input type="number" id="tRiskHigh" min="0.1" max="5" step="0.1"></label>
+                  <label class="f" title="Medium Risk stocks need at least this Auto-buy score, and institutions net buying their sector over the last 5 saved NCCPL days.">Medium Risk minimum score<input type="number" id="tMidScore" min="0" max="100" step="1"></label>
+                  <label class="f" title="High Risk stocks need at least this average daily turnover (price x shares, last 20 sessions).">High Risk minimum turnover (PKR)<input type="number" id="tHiTurn" min="0" step="1000000"></label>
+                  <label class="f" title="High Risk buys always get this hard stop-loss instead of the range-based one.">High Risk hard stop %<input type="number" id="tHiStop" min="0.5" max="10" step="0.5"></label></div>
+                <div class="small mut" style="margin:4px 0">Always applied: Low Risk buys Long-Term and Medium-Term set-ups; Medium Risk buys Medium-Term and Short-Term set-ups; High Risk buys Short-Term set-ups only, needs a fresh STRONG BUY, is skipped when the Score Lab flags it Extended, and needs the turnover above. The position is sized so that being stopped out loses the chosen % of the profile (never more than Max allocation per stock or what is left in the tier's pool).</div>
+                <div class="wrap" style="margin:6px 0 0"><table id="tierTable"></table></div></div>
+
+              <label class="f" title="Asad can be asked to agree before Auto-buy buys a stock. If he cannot answer, the stock is skipped. This is separate from Asad investing with his own budget.">Ask Asad to agree before buying<select id="scAgent"><option value="">None</option></select></label>
+              <label class="f">Asad minimum score (0-100)<input type="number" id="scAgentMin" min="0" max="100" value="50"></label>
+              <label class="f" title="Skip stocks whose average daily turnover (price x shares traded, last 20 sessions) is under this many rupees. A penny stock can trade millions of shares and still be too thin to sell. 0 = no check.">Minimum daily turnover (PKR)<input type="number" id="scTurn" min="0" step="1000000" value="10000000"></label>
+              <label class="f" title="At most this % of the robots' budget (Auto-buy plus Asad) may sit in High Risk stocks. 0 = no limit.">Most in High Risk stocks (% of budget)<input type="number" id="scHiRisk" min="0" max="100" step="1" value="20"></label>
+              <label class="f" title="At most this % of the robots' budget may sit in one sector. 0 = no limit.">Most in one sector (% of budget)<input type="number" id="scSecPct" min="0" max="100" step="1" value="25"></label>
+              <label class="f" title="Most stocks of one sector your profile may hold at once (counts hand-bought stocks too). Distinct sectors are always filled first. 0 = no limit.">Max stocks per sector<input type="number" id="scSec" min="0" max="20" value="2"></label>
+              <label class="f" title="Most new Auto-buy purchases in one day. 0 = no limit.">Max new buys per day<input type="number" id="scDay" min="0" max="50" value="3"></label>
+              <label class="f" title="Stop buying for the rest of the day when today's sales have lost more than this % of the profile's value. 0 = off.">Stop buying after a loss of (%)<input type="number" id="scLoss" min="0" max="50" step="0.5" value="0"></label>
+              <label class="f" title="Don't buy a stock whose RSI is above this (already stretched). 0 = off.">Highest RSI to buy<input type="number" id="scRsi" min="0" max="100" step="1" value="70"></label>
+              <label class="f" title="Don't buy a stock that has risen more than this % in the last 20 days. 0 = off.">Biggest 20-day rise (%)<input type="number" id="scG20" min="0" max="500" step="1" value="30"></label>
+              <label class="f" title="Don't buy a stock that is already up this % or more today. 0 = off.">Biggest rise today (%)<input type="number" id="scGday" min="0" max="10" step="0.5" value="5"></label>
+              <label class="f" title="Skip a purchase smaller than this amount (what is left of the spending limit can be too small to be worth the charges). 0 = off.">Smallest purchase (PKR)<input type="number" id="scMinPos" min="0" step="1000" value="20000"></label>
+              <label class="chk" title="Asad's back-test must say BUY before a stock is bought. Without the engine installed, stocks are bought without this check and the Timeline says so."><input type="checkbox" id="scValidate" checked> Asad must validate each buy</label>
+              <label class="chk" title="Auto-buy only buys a stock that is a Score Lab Fit (passes on the tuning part and the unseen part) or shows a positive average return on the unseen test part. A stock with under 120 stored days or too few Score Lab trades is skipped."><input type="checkbox" id="scLabGate"> Only buy stocks that pass Score Lab (Fit) or have positive Test-part edge</label>
+              <label class="chk" title="Let a Long-Term value setup (KSE-30 member, PSX Div-20, dividend yield of 6% or more, or P/E up to 10, above its 200-day average) through even when it is not a Score Lab Fit. Only matters when the switch on the left is on."><input type="checkbox" id="scLabValue" checked> ...except Long-Term KSE-30 / dividend value setups</label>
+              <label class="chk" title="Skip a stock the Score Lab flags as Extended: its Score Lab score today is over 80 and the 80-100 band lost money on average for that stock. It is tried again next scan, once it has pulled back toward its best zone."><input type="checkbox" id="scExtended" checked> Skip stocks flagged Extended (wait for a pullback)</label>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- 2. WEEKLY PERFORMANCE BAR CHART (DIRECTLY BELOW AGGRESSIVENESS SELECTOR) -->
+      <div class="panel" id="wkPerfPanel">
+        <div class="agghead">
+          <h3>Weekly Performance Overview <span class="mut small" id="wkProfName"></span></h3>
+          <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+            <button type="button" class="sm" id="wkBtn8" data-w="8">8 Weeks</button>
+            <button type="button" class="sm on" id="wkBtn12" data-w="12">12 Weeks</button>
+          </div>
+        </div>
+        <div class="wksum" id="wkSumStrip">
+          <div class="wkstat"><div class="l">Net Weekly Return %</div><div class="v" id="wkNetRet">-</div><div class="s" id="wkNetRetS">Across active weeks</div></div>
+          <div class="wkstat"><div class="l">Win Rate %</div><div class="v" id="wkWinRate">-</div><div class="s" id="wkWinRateS">Closed trades in window</div></div>
+          <div class="wkstat"><div class="l">Profit Factor</div><div class="v" id="wkPF">-</div><div class="s" id="wkPFS">Gross realized profit / loss</div></div>
+        </div>
+        <div class="wkchart-box"><canvas id="wkPerfCanvas"></canvas></div>
+        <div class="small mut" id="wkPerfNote" style="margin-top:6px">Weekly Capital Invested, Current Holdings Value, Realized Profit (+PKR, green), and Realized Loss (-PKR, red) after PSX charges.</div>
+      </div>
+
+      <!-- 3. CLEAN HORIZON CARDS (SHORT-TERM / MEDIUM-TERM / LONG-TERM) -->
+      <div class="panel" id="hzPanel">
+        <div class="agghead" style="margin-bottom:4px">
+          <h3>Horizons &amp; Two-Stage Asymmetric Exits <span class="small mut">(no rigid 5% profit ceiling &mdash; Stage 1 banks 50% at target &amp; moves stop to breakeven; Stage 2 trails winners)</span></h3>
+        </div>
+        <div class="hzgrid3">
+          <div class="hzcol">
+            <div class="hzcol-h"><label class="chk"><input type="checkbox" id="hzOnShort" checked> <b>Short-Term</b></label><span class="hz short">2-10d swing</span></div>
+            <div class="hz-pair">
+              <label class="f">Target % (def 6)<input type="number" id="hzTShort" min="0" step="0.5" placeholder="6"></label>
+              <label class="f">Trailing Stop % (def 2.5)<input type="number" id="hzRShort" min="0" step="0.5" placeholder="2.5"></label>
+            </div>
+            <label class="f">Initial Stop-loss % (def 2.5 or 1.5x ATR)<input type="number" id="hzSShort" min="0" step="0.5" placeholder="2.5"></label>
+            <label class="hz-partial" title="At +6% target, sell 50% to lock profit, move stop-loss to entry breakeven, and trail remaining 50% by Trailing Stop %."><span>Partial Take-Profit (50% @ target)</span><input type="checkbox" id="hzPShort" checked></label>
+          </div>
+          <div class="hzcol">
+            <div class="hzcol-h"><label class="chk"><input type="checkbox" id="hzOnMedium" checked> <b>Medium-Term</b></label><span class="hz medium">2-8w trend</span></div>
+            <div class="hz-pair">
+              <label class="f">Target % (def 15)<input type="number" id="hzTMedium" min="0" step="0.5" placeholder="15"></label>
+              <label class="f">Trailing Stop % (def 5)<input type="number" id="hzRMedium" min="0" step="0.5" placeholder="5"></label>
+            </div>
+            <div class="small mut" style="min-height:28px;display:flex;align-items:center">Stage 2 exits on trailing stop, STRONG SELL, or sharp negative NCCPL flow.</div>
+            <label class="hz-partial" title="At +15% target, sell 50% to lock profit, move stop-loss to entry breakeven, and trail remaining 50% by Trailing Stop %."><span>Partial Take-Profit (50% @ target)</span><input type="checkbox" id="hzPMedium" checked></label>
+          </div>
+          <div class="hzcol">
+            <div class="hzcol-h"><label class="chk"><input type="checkbox" id="hzOnLong" checked> <b>Long-Term</b></label><span class="hz long">3+ mo core</span></div>
+            <div class="hz-pair">
+              <label class="f">Target % (def 25)<input type="number" id="hzTLong" min="0" step="0.5" placeholder="25"></label>
+              <label class="f">Trailing Stop % (def 8)<input type="number" id="hzRLong" min="0" step="0.5" placeholder="8"></label>
+            </div>
+            <div class="small mut" style="min-height:28px;display:flex;align-items:center">Value KSE-30 / PSX Div-20 / 6%+ yield / low P/E above 200-DMA.</div>
+            <label class="hz-partial" title="At +25% target, sell 50% to lock profit, move stop-loss to entry breakeven, and trail remaining 50% by Trailing Stop %."><span>Partial Take-Profit (50% @ target)</span><input type="checkbox" id="hzPLong" checked></label>
+          </div>
+        </div>
+        <div class="row"><button class="pri" id="btnHzSave">Save horizons</button><span class="small mut">Saved with the Auto-Trading settings above.</span></div>
+        <div id="pipeInfo" class="small" style="margin-top:8px"></div>
+      </div>
+
+      <!-- 4. AUTOPILOT SCHEDULE & GUARDRAILS -->
       <div class="guidewrap"><a href="#" class="guidelink" role="button" aria-expanded="false">? Guide</a><div class="howto" hidden><div class="hcols">
-        <div class="hc"><h4>What it does</h4><p>The autopilot looks at your open positions on a timer and sells by <b>your rules</b>: a maximum profit, a maximum loss, and a STRONG SELL signal. It does not buy anything here; buying is set up in <b>Auto-buy</b>.</p></div>
-        <div class="hc"><h4>How to set it up</h4><ol><li>Pick your profile in the box at the top of the page.</li><li>Choose how often it should check.</li><li>Set <b>Max profit %</b> and <b>Max loss %</b>. These are the sell limits for every position.</li><li>Set <b>Max allocation per stock %</b>, the most of your portfolio one stock may take.</li><li>Tick <b>Autopilot on</b> and press <b>Save</b>.</li><li>Use the <b>Range guide</b> below to see a stock's day and 52-week range before you choose limits.</li><li>Press <b>Run a cycle now</b> to try it once and read the result on the Timeline.</li></ol></div>
-        <div class="hc"><h4>Good to know</h4><ul><li>The order of authority is guardrails, then autopilot signals, then manual orders.</li><li>Stocks you bought by hand are left alone unless you tick <b>Autopilot may sell my manual buys</b>.</li><li>A paused profile runs nothing automatic. Manual orders still work.</li><li>Everything here uses simulated money.</li></ul></div></div></div></div>
+        <div class="hc"><h4>What it does</h4><p>The autopilot runs on a timer to manage open positions using Two-Stage Asymmetric Horizon Exits, Pyramiding add-ons, emergency max-loss guardrails, and STRONG SELL / negative institutional flow exits.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>Pick your profile and choose an <b>Aggressiveness Mode</b> at the top.</li><li>Set your <b>Spending limit (PKR)</b> and tick <b>Auto-buy on</b> / <b>Auto-sell on</b>.</li><li>Configure your schedule and emergency <b>Max loss %</b> below.</li><li>Press <b>Run a cycle now</b> to test one full pass and inspect the Timeline.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>Horizon-planned positions use Two-Stage Asymmetric Exits rather than rigid profit ceilings.</li><li>Manual buys stay locked unless you tick <b>Autopilot may sell my manual buys</b>.</li><li>Paused profiles stop automated trading; manual orders still work.</li><li>Simulated money only.</li></ul></div></div></div></div>
       <div class="grid2">
-      <div class="panel"><h3>Autopilot &amp; guardrails <span class="mut small" id="apName"></span></h3>
+      <div class="panel"><h3>Autopilot schedule &amp; guardrails <span class="mut small" id="apName"></span></h3>
         <div class="form">
           <label class="chk"><input type="checkbox" id="apOn"> Autopilot on</label>
           <label class="f">Check every<select id="apInt"><option value="6">6 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="240">4 hours</option></select></label>
-          <label class="f">Max profit % (auto-sell)<input type="number" id="apMaxP" step="0.5" min="0.5"></label>
-          <label class="f">Max loss % (auto-sell)<input type="number" id="apMaxL" step="0.5" min="0.5" max="99"></label>
+          <label class="f" title="Applies only to manual/unplanned holdings without a horizon plan; automated horizon positions use Two-Stage Asymmetric Exits.">Max profit % (unplanned holdings)<input type="number" id="apMaxP" step="0.5" min="0.5"></label>
+          <label class="f">Max loss % (emergency guardrail)<input type="number" id="apMaxL" step="0.5" min="0.5" max="99"></label>
           <label class="f">Max allocation per stock %<input type="number" id="apAlloc" step="1" min="1" max="100"></label>
-          <label class="chk" style="grid-column:1/-1" title="When profit reaches Max profit and Investing.com still says STRONG BUY, the stock is kept. It is sold once the verdict weakens, or profit falls back by the number of points below."><input type="checkbox" id="apKeep"> At max profit, keep the stock while Investing.com still says STRONG BUY</label>
+          <label class="chk" style="grid-column:1/-1" title="When profit reaches Max profit and Investing.com still says STRONG BUY, the stock is kept. It is sold once the verdict weakens, or profit falls back by the number of points below."><input type="checkbox" id="apKeep"> At max profit, keep unplanned stocks while STRONG BUY holds</label>
           <label class="f" id="apTrailBox" style="grid-column:1/-1">Then sell if profit falls this many points below its high<input type="number" id="apTrail" step="0.5" min="0.5" max="100" value="3"></label>
           <label class="chk"><input type="checkbox" id="apHours"> PSX market hours only</label>
           <label class="chk"><input type="checkbox" id="apWA"> WhatsApp each cycle</label>
           <label class="chk"><input type="checkbox" id="apManage"> Autopilot may sell my manual buys</label>
           <button class="pri" id="btnApSave">Save</button><button id="btnApRun">Run a cycle now</button>
         </div>
-        <div class="rg"><b>Range guide</b> <span class="small mut">Day range and 52-week range from the PSX page, to help you choose the limits above</span>
+        <div class="rg"><b>Range guide</b> <span class="small mut">Day range and 52-week range from the PSX page, to help you choose limits</span>
           <div class="form" style="margin-top:8px"><label class="f">Stock<input type="text" id="rgSym" list="rgList" placeholder="e.g. EFERT" autocomplete="off" style="text-transform:uppercase"></label><datalist id="rgList"></datalist><button class="pri" id="btnRg">Show ranges</button></div>
           <div id="rgOut" class="small" style="margin-top:8px"></div></div>
         <div class="small mut" id="apInfo" style="margin-top:8px"></div>
-        <div class="small mut" style="margin-top:6px">Order of authority: guardrails &rarr; autopilot signals &rarr; manual. Paused profiles don't run automated actions; manual orders still work. Signal source (Auto, PSX Algorithm, or Investing.com strict) is configured under <b>Risk &amp; costs</b>.</div>
       </div>
       </div>
     </div>
     <div class="spane" id="s-buy">
       <div class="guidewrap"><a href="#" class="guidelink" role="button" aria-expanded="false">? Guide</a><div class="howto" hidden><div class="hcols">
-        <div class="hc"><h4>What it does</h4><p>The scanner ranks the stocks it has found and buys the best set-ups inside the spending limit you give it. It buys <b>only</b> when Investing.com shows a fresh STRONG BUY, and the ranking favours stocks whose indicators agree.</p></div>
-        <div class="hc"><h4>How to set it up</h4><ol><li>Enter a <b>Spending limit</b> in PKR: the most the scanner may have invested at once.</li><li>Set <b>Max stocks</b> and the <b>Risk allowed</b> (what Safe, Medium and High mean is explained in Risk &amp; costs).</li><li>Raise <b>Minimum score</b> if you want fewer, stronger picks.</li><li>Guards (0 switches one off): <b>Minimum daily volume</b> skips thinly traded stocks, <b>Max stocks per sector</b> stops the portfolio piling into one sector, <b>Max new buys per day</b> and <b>Stop buying after a loss</b> stop a bad day from snowballing.</li><li>Optional: choose an <b>Extra check before buying</b>. Asad must agree before the scanner buys. You can set agents up in the Agents tab.</li><li>Tick <b>Auto-buy on</b> (and <b>Auto-sell on</b> if you want the autopilot to sell) and press <b>Save</b>.</li><li>Press <b>Scan &amp; buy now</b> to run it straight away. <b>Hand everything over</b> turns on buying and selling in one click.</li></ol></div>
-        <div class="hc"><h4>Good to know</h4><ul><li>It is a rule-based ranking, not a prediction, and it cannot promise a profit.</li><li>If Investing.com is limiting requests, buying pauses by itself and an alert appears at the top of the page.</li><li>The table under the buttons shows what the last scan looked at and why each stock was or was not bought.</li></ul></div></div></div></div>
+        <div class="hc"><h4>What it does</h4><p>Qualified stocks are ranked by <b>Composite Alpha Score</b> = 50% Blended Score + 30% NCCPL 5-day Sector Inflow Rank + 20% Relative Volume Score, selecting top candidates across <b>distinct sectors first</b>.</p></div>
+        <div class="hc"><h4>How to set it up</h4><ol><li>When KSE-100 is below its 20-DMA (Downtrend), new position sizes scale by <b>0.5x</b> and require positive NCCPL institutional sector inflow.</li><li>When KSE-100 is above 20-DMA (Uptrend), full <b>1.0x</b> aggressiveness sizing deploys.</li><li>With <b>Pyramiding ON</b>, entries open at 50% size and add the second 50% tranche at +2.5% gain while moving stop-loss to entry breakeven.</li></ol></div>
+        <div class="hc"><h4>Good to know</h4><ul><li>Rule-based ranking only; simulated money, never investment advice.</li><li>Use the <b>Advanced Parameters</b> drawer in the top card to override any preset value.</li><li>The table below shows every stock checked in the last scan with its Alpha Score and outcome.</li></ul></div></div></div></div>
       <div class="panel" style="margin-bottom:14px"><h3>How this profile's money is split</h3>
         <div class="small mut">Auto-buy and Asad work at the same time. Each has its own budget and its own stocks, and the two budgets together cannot be more than the profile is worth.</div>
         <div id="splitBuy"></div></div>
-      <div class="grid2">
-      <div class="panel"><h3>Auto-buy: let the app pick stocks <span class="small mut" id="scName"></span></h3>
-        <div class="small mut">Set a spending limit. The scanner checks every discovered stock, ranks them, and buys the best set-ups within that limit. <b>Auto-sell</b> lets the autopilot sell on your max profit / max loss rules and on STRONG SELL; with it off the autopilot only alerts you and never sells. <b>Hand everything over</b> turns on both and also lets the autopilot manage positions you bought by hand. It only buys stocks with a fresh Investing.com STRONG BUY. Ranking favours broad moving-average agreement, a healthy RSI, positive MACD and momentum, and room to move. It is a rule-based ranking, not a prediction, and cannot promise profit. Simulated money only.</div>
-        <div class="form" style="margin-top:8px">
-          <label class="f">Spending limit (PKR)<input type="number" id="scBudget" min="0" step="1000" placeholder="e.g. 500000"></label>
-          <label class="f">Max stocks<input type="number" id="scMax" min="1" max="20" value="5"></label>
-          <label class="f">Risk allowed<select id="scRisk"><option value="tiered">All tiers: Low / Medium / High pools</option><option value="safe">Safe only</option><option value="balanced">Safe + Medium</option><option value="all">All (incl. High risk)</option></select></label>
-          <div class="tierbox" id="tierBox" style="grid-column:1/-1;display:none"><h4>Risk pools <span class="small mut">(Low Risk = SAFE stocks, Medium Risk = MEDIUM, High Risk = HIGH; stocks without a rating yet are not bought)</span></h4>
-            <div class="form"><label class="f" title="Cautious 60 / 30 / 10 is the default. Pick Custom by typing your own three shares.">Split<select id="tPreset"><option value="cautious">Cautious 60 / 30 / 10</option><option value="balanced">Balanced 40 / 40 / 20</option><option value="growth">Growth 25 / 45 / 30</option><option value="custom">Custom</option></select></label>
-              <label class="f">Low Risk pool %<input type="number" id="tLow" min="0" max="100" step="1"></label><label class="f">Medium Risk pool %<input type="number" id="tMid" min="0" max="100" step="1"></label><label class="f">High Risk pool %<input type="number" id="tHigh" min="0" max="100" step="1"></label><span class="small tiersum" id="tSum" style="align-self:end;padding-bottom:6px"></span>
-              <label class="f" title="Low Risk: Long-Term and Medium-Term set-ups. A stop-out loses this % of the profile.">Low Risk equity risk %<input type="number" id="tRiskLow" min="0.1" max="5" step="0.1"></label>
-              <label class="f" title="Medium Risk: Medium-Term and Short-Term set-ups.">Medium Risk equity risk %<input type="number" id="tRiskMid" min="0.1" max="5" step="0.1"></label>
-              <label class="f" title="High Risk: Short-Term set-ups only.">High Risk equity risk %<input type="number" id="tRiskHigh" min="0.1" max="5" step="0.1"></label>
-              <label class="f" title="Medium Risk stocks need at least this Auto-buy score, and institutions net buying their sector over the last 5 saved NCCPL days.">Medium Risk minimum score<input type="number" id="tMidScore" min="0" max="100" step="1"></label>
-              <label class="f" title="High Risk stocks need at least this average daily turnover (price x shares, last 20 sessions).">High Risk minimum turnover (PKR)<input type="number" id="tHiTurn" min="0" step="1000000"></label>
-              <label class="f" title="High Risk buys always get this hard stop-loss instead of the range-based one.">High Risk hard stop %<input type="number" id="tHiStop" min="0.5" max="10" step="0.5"></label></div>
-            <div class="small mut" style="margin:4px 0">Always applied: Low Risk buys Long-Term and Medium-Term set-ups; Medium Risk buys Medium-Term and Short-Term set-ups; High Risk buys Short-Term set-ups only, needs a fresh STRONG BUY, is skipped when the Score Lab flags it Extended, and needs the turnover above. The position is sized so that being stopped out loses the chosen % of the profile (never more than Max allocation per stock or what is left in the tier's pool).</div>
-            <div class="wrap" style="margin:6px 0 0"><table id="tierTable"></table></div></div>
-          <label class="f">Minimum score (0-100)<input type="number" id="scMin" min="0" max="100" value="55"></label>
-          <label class="f" title="Do not buy a stock whose Auto-buy score is above this: a very high score usually means the move is already well under way, so the buy would chase an exhausted peak. The default 85 keeps the buys in the early-momentum range. 0 = no cap.">Max Score Cap (avoid overextended entries)<input type="number" id="scMaxScore" min="0" max="100" value="85"></label>
-          <label class="f" title="Asad can be asked to agree before Auto-buy buys a stock. If he cannot answer, the stock is skipped. This is separate from Asad investing with his own budget.">Ask Asad to agree before buying<select id="scAgent"><option value="">None</option></select></label>
-          <label class="f">Asad minimum score (0-100)<input type="number" id="scAgentMin" min="0" max="100" value="50"></label>
-          <label class="f" title="Skip stocks whose average daily turnover (price x shares traded, last 20 sessions) is under this many rupees. A penny stock can trade millions of shares and still be too thin to sell. 0 = no check.">Minimum daily turnover (PKR)<input type="number" id="scTurn" min="0" step="1000000" value="10000000"></label>
-          <label class="f" title="At most this % of the robots' budget (Auto-buy plus Asad) may sit in High Risk stocks. 0 = no limit.">Most in High Risk stocks (% of budget)<input type="number" id="scHiRisk" min="0" max="100" step="1" value="20"></label>
-          <label class="f" title="At most this % of the robots' budget may sit in one sector. 0 = no limit.">Most in one sector (% of budget)<input type="number" id="scSecPct" min="0" max="100" step="1" value="25"></label>
-          <label class="f" title="Most stocks of one sector your profile may hold at once (counts hand-bought stocks too). 0 = no limit.">Max stocks per sector<input type="number" id="scSec" min="0" max="20" value="2"></label>
-          <label class="f" title="Most new Auto-buy purchases in one day. 0 = no limit.">Max new buys per day<input type="number" id="scDay" min="0" max="50" value="3"></label>
-          <label class="f" title="Stop buying for the rest of the day when today's sales have lost more than this % of the profile's value. 0 = off.">Stop buying after a loss of (%)<input type="number" id="scLoss" min="0" max="50" step="0.5" value="0"></label>
-          <label class="f" title="Don't buy a stock whose RSI is above this (already stretched). 0 = off.">Highest RSI to buy<input type="number" id="scRsi" min="0" max="100" step="1" value="70"></label>
-          <label class="f" title="Don't buy a stock that has risen more than this % in the last 20 days. 0 = off.">Biggest 20-day rise (%)<input type="number" id="scG20" min="0" max="500" step="1" value="30"></label>
-          <label class="f" title="Don't buy a stock that is already up this % or more today. 0 = off.">Biggest rise today (%)<input type="number" id="scGday" min="0" max="10" step="0.5" value="5"></label>
-          <label class="f" title="Skip a purchase smaller than this amount (what is left of the spending limit can be too small to be worth the charges). 0 = off.">Smallest purchase (PKR)<input type="number" id="scMinPos" min="0" step="1000" value="20000"></label>
-          <label class="chk" title="Asad's back-test must say BUY before a stock is bought. Without the engine installed, stocks are bought without this check and the Timeline says so."><input type="checkbox" id="scValidate" checked> Asad must validate each buy</label>
-          <label class="chk" title="Auto-buy only buys a stock that is a Score Lab Fit (passes on the tuning part and the unseen part) or shows a positive average return on the unseen test part. A stock with under 120 stored days or too few Score Lab trades is skipped."><input type="checkbox" id="scLabGate"> Only buy stocks that pass Score Lab (Fit) or have positive Test-part edge</label>
-          <label class="chk" title="Let a Long-Term value setup (KSE-30 member, dividend yield of 6% or more, or P/E up to 10, above its 200-day average) through even when it is not a Score Lab Fit. Only matters when the switch on the left is on."><input type="checkbox" id="scLabValue" checked> ...except Long-Term KSE-30 / dividend value setups</label>
-          <label class="chk" title="Skip a stock the Score Lab flags as Extended: its Score Lab score today is over 80 and the 80-100 band lost money on average for that stock. It is tried again next scan, once it has pulled back toward its best zone."><input type="checkbox" id="scExtended" checked> Skip stocks flagged Extended (wait for a pullback)</label>
-          <label class="chk"><input type="checkbox" id="scOn"> Auto-buy on</label>
-          <label class="chk"><input type="checkbox" id="scSell" checked> Auto-sell on</label>
-          <button class="pri" id="btnScSave">Save</button><button id="btnScRun">Scan &amp; buy now</button><button id="btnScHand" title="Auto-buy ON, auto-sell ON, and manage the positions you bought by hand too">Hand everything over</button>
-        </div>
-        <div class="small" id="scInfo" style="margin-top:8px"></div>
+      <div class="panel"><h3>Last auto-buy scan results</h3>
+        <div class="small" id="scInfo" style="margin-top:4px"></div>
         <div class="wrap" style="margin:8px 0 0"><table id="scTable"></table></div>
-      </div>
-      </div>
-      <div class="panel" id="hzPanel"><h3>Horizons <span class="small mut">(what the auto-trader may buy, and the exit plan saved with every buy)</span></h3>
-        <div class="small mut">Every stock gets one primary horizon. The target and stop are saved with the position, and the autopilot checks them each cycle (target: sell; stop or trailing stop: sell). Leave a box empty to use the default.</div>
-        <div class="hzgrid">
-          <div class="hzcol"><label class="chk"><input type="checkbox" id="hzOnShort" checked> <b>Short-Term</b> <span class="mut small">2-10 day swing</span></label>
-            <label class="f">Target % (default 6)<input type="number" id="hzTShort" min="0" step="0.5" placeholder="6"></label>
-            <label class="f">Stop-loss % (default 2.5, or 1.5x range)<input type="number" id="hzSShort" min="0" step="0.5" placeholder="2.5"></label></div>
-          <div class="hzcol"><label class="chk"><input type="checkbox" id="hzOnMedium" checked> <b>Medium-Term</b> <span class="mut small">2-8 week positional</span></label>
-            <label class="f">Target % (default 15)<input type="number" id="hzTMedium" min="0" step="0.5" placeholder="15"></label>
-            <label class="f">Trailing stop % (default 5)<input type="number" id="hzRMedium" min="0" step="0.5" placeholder="5"></label></div>
-          <div class="hzcol"><label class="chk"><input type="checkbox" id="hzOnLong" checked> <b>Long-Term</b> <span class="mut small">3+ month core</span></label>
-            <label class="f">Target % (default 25)<input type="number" id="hzTLong" min="0" step="0.5" placeholder="25"></label>
-            <label class="f">Trailing stop % (default 8)<input type="number" id="hzRLong" min="0" step="0.5" placeholder="8"></label></div>
-        </div>
-        <div class="row"><button class="pri" id="btnHzSave">Save horizons</button><span class="small mut">Saved with the Auto-buy settings above.</span></div>
-        <div id="pipeInfo" class="small" style="margin-top:8px"></div>
       </div>
     </div>
     <div class="spane" id="s-agents">
@@ -1216,7 +1343,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();renderHealthPane();
+  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();loadWeeklyPerf();renderHealthPane();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   const srcLabel={auto:'Auto (Investing.com if available, else PSX Algorithm)',psx:'PSX Algorithm only',investing:'Investing.com required for buys'}[se.signal_source||'auto']||'Auto';
@@ -1255,7 +1382,7 @@ $('btnApSave').onclick=async()=>{if(!S.pid)return;await act(()=>api(`/api/profil
   max_profit_pct:+$('apMaxP').value,max_loss_pct:+$('apMaxL').value,max_alloc_pct:+$('apAlloc').value,market_hours_only:$('apHours').checked?1:0,
   whatsapp_on:$('apWA').checked?1:0,manage_manual:$('apManage').checked?1:0,keep_if_strong:$('apKeep').checked?1:0,trail_pct:+$('apTrail').value||3}),'Saved');await loadProfiles();loadAuto()};
 $('btnApRun').onclick=async()=>{if(!S.pid)return;$('btnApRun').disabled=true;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));$('btnApRun').disabled=false;
-  if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle done - no trades')+(r.notes?.length?' ['+r.notes[0]+']':''));loadProfiles();loadPortfolio()}};
+  if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle done - no trades')+(r.notes?.length?' ['+r.notes[0]+']':''));loadProfiles();loadPortfolio();loadWeeklyPerf();loadScan()}};
 $('btnWSave').onclick=()=>act(()=>api('/api/settings',{waha_url:$('wUrl').value.trim(),waha_session:$('wSess').value.trim(),waha_api_key:$('wKey').value}),'WAHA settings saved').then(loadAuto);
 $('btnWTest').onclick=()=>act(()=>api('/api/whatsapp/test',{}),'Test message sent to every switched-on recipient');
 // ----- recipients (numbers and groups you can switch on/off or remove)
@@ -1448,8 +1575,13 @@ setInterval(()=>{if($('tlAuto').checked&&$('t-time').classList.contains('on')&&!
 const HZ=['short','medium','long'],HZK={short:'Short',medium:'Medium',long:'Long'};
 function hzOn(){const l=HZ.filter(h=>$('hzOn'+HZK[h]).checked);return l.length?l:HZ}
 function hzFill(c){const on=c.horizons||HZ;HZ.forEach(h=>$('hzOn'+HZK[h]).checked=on.includes(h));
-  $('hzTShort').value=c.hz_short_target||'';$('hzSShort').value=c.hz_short_stop||'';$('hzTMedium').value=c.hz_medium_target||'';$('hzRMedium').value=c.hz_medium_trail||'';$('hzTLong').value=c.hz_long_target||'';$('hzRLong').value=c.hz_long_trail||''}
-function hzBody(){const n=i=>+$(i).value||0;return{hz_short_target:n('hzTShort'),hz_short_stop:n('hzSShort'),hz_medium_target:n('hzTMedium'),hz_medium_trail:n('hzRMedium'),hz_long_target:n('hzTLong'),hz_long_trail:n('hzRLong')}}
+  $('hzTShort').value=c.hz_short_target||'';$('hzSShort').value=c.hz_short_stop||'';$('hzRShort').value=c.hz_short_trail||'';
+  $('hzTMedium').value=c.hz_medium_target||'';$('hzRMedium').value=c.hz_medium_trail||'';
+  $('hzTLong').value=c.hz_long_target||'';$('hzRLong').value=c.hz_long_trail||'';
+  $('hzPShort').checked=c.hz_short_partial!==false;$('hzPMedium').checked=c.hz_medium_partial!==false;$('hzPLong').checked=c.hz_long_partial!==false}
+function hzBody(){const n=i=>+$(i).value||0;return{hz_short_target:n('hzTShort'),hz_short_stop:n('hzSShort'),hz_short_trail:n('hzRShort'),
+  hz_medium_target:n('hzTMedium'),hz_medium_trail:n('hzRMedium'),hz_long_target:n('hzTLong'),hz_long_trail:n('hzRLong'),
+  hz_short_partial:$('hzPShort').checked,hz_medium_partial:$('hzPMedium').checked,hz_long_partial:$('hzPLong').checked}}
 async function loadPipe(){if(!S.pid)return;let r;try{r=await api('/api/pipeline/'+S.pid)}catch(e){return}
   const st=r.stages.map((x,i)=>`<span class="stp ${x.on?'on':''}" title="${esc(x.detail)}"><i></i>${i+1}. ${esc(x.label)}</span>`).join(' &rarr; ');
   const c=r.caps,l=r.last&&r.last.stages;
@@ -1471,17 +1603,108 @@ async function bfStart(all){const r=await act(()=>api('/api/history/backfill',{a
 $('btnBfShort').onclick=()=>bfStart(false);$('btnBfAll').onclick=()=>{if(confirm('Fetch the history of every stock? It takes a few minutes.'))bfStart(true)};
 $('btnBfSave').onclick=async()=>{const r=await act(()=>api('/api/settings',{backfill_bars:Math.min(780,Math.max(250,+$('bfBars').value||400)),backfill_auto:$('bfAuto').checked}),'Saved');if(r)loadBackfill()};
 
-// ---------- auto-buy scanner ----------
+// ---------- weekly performance bar chart (Chart.js, 8-12 weeks) ----------
+let wkChart=null;
+async function loadWeeklyPerf(){
+  if(!S.pid){
+    ['wkNetRet','wkWinRate','wkPF'].forEach(i=>{if($(i))$(i).textContent='-'});
+    if($('wkProfName'))$('wkProfName').textContent='';
+    if(wkChart){wkChart.destroy();wkChart=null}
+    return;
+  }
+  const weeks=S.wkWeeks||12;
+  document.querySelectorAll('#wkBtn8,#wkBtn12').forEach(b=>b.classList.toggle('on',+b.dataset.w===weeks));
+  let r;try{r=await api(`/api/performance/${S.pid}/weekly?weeks=${weeks}`)}catch(e){return}
+  S.wkPerf=r;
+  if($('wkProfName'))$('wkProfName').textContent=r.profile?'- '+r.profile:'';
+  const sm=r.summary||{};
+  const nr=sm.net_weekly_return_pct??0;
+  $('wkNetRet').innerHTML=`<span class="${nr>0?'pos':nr<0?'neg':''}">${nr>=0?'+':''}${fmt(nr,2)}%</span>`;
+  $('wkNetRetS').textContent=sm.active_weeks?`Latest wk ${sm.latest_week_return_pct>=0?'+':''}${fmt(sm.latest_week_return_pct,2)}% · ${sm.active_weeks} active wk(s)`:'No trading activity yet';
+  $('wkWinRate').textContent=sm.closed_trades?fmt(sm.win_rate_pct,1)+'%':'—';
+  $('wkWinRateS').textContent=sm.closed_trades?`${sm.wins} win(s) / ${sm.losses} loss(es) of ${sm.closed_trades} sell(s)`:'No closed sells in window';
+  $('wkPF').innerHTML=sm.profit_factor_label==='∞'?'<span class="pos">&infin;</span>':esc(sm.profit_factor_label||'—');
+  $('wkPFS').textContent=`Profit +PKR ${fmt(sm.gross_profit||0,0)} · Loss -PKR ${fmt(sm.gross_loss||0,0)}`;
+  renderWeeklyChart(r);
+}
+function renderWeeklyChart(r){
+  const cv=$('wkPerfCanvas');if(!cv||typeof Chart==='undefined')return;
+  if(wkChart){wkChart.destroy();wkChart=null}
+  const rows=r.series||[];
+  const labels=rows.map(x=>x.label);
+  const fmtCompact=v=>{const a=Math.abs(v),s=v<0?'-':'';if(a>=1e6)return s+'PKR '+(a/1e6).toFixed(1)+'M';if(a>=1e3)return s+'PKR '+(a/1e3).toFixed(0)+'K';return s+'PKR '+a.toFixed(0)};
+  wkChart=new Chart(cv.getContext('2d'),{
+    type:'bar',
+    data:{
+      labels,
+      datasets:[
+        {label:'Weekly Capital Invested (PKR)',data:rows.map(x=>x.invested),backgroundColor:'rgba(37,99,235,0.82)',borderColor:'#1d4ed8',borderWidth:1,borderRadius:4,maxBarThickness:22},
+        {label:'Current Holdings Value (PKR)',data:rows.map(x=>x.holdings_value),backgroundColor:'rgba(124,58,237,0.78)',borderColor:'#6d28d9',borderWidth:1,borderRadius:4,maxBarThickness:22},
+        {label:'Realized Profit (+PKR)',data:rows.map(x=>x.realized_profit),backgroundColor:'rgba(18,183,106,0.88)',borderColor:'#067647',borderWidth:1,borderRadius:4,maxBarThickness:22},
+        {label:'Realized Loss (-PKR)',data:rows.map(x=>-(x.realized_loss||0)),backgroundColor:'rgba(240,68,56,0.88)',borderColor:'#b42318',borderWidth:1,borderRadius:4,maxBarThickness:22},
+      ],
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{
+        legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:10,font:{size:12}}},
+        tooltip:{
+          callbacks:{
+            label:ctx=>{
+              const v=ctx.parsed.y||0;
+              if(ctx.datasetIndex===3)return `${ctx.dataset.label}: ${v===0?'PKR 0':'-PKR '+fmt(Math.abs(v),0)}`;
+              if(ctx.datasetIndex===2)return `${ctx.dataset.label}: ${v>0?'+':''}PKR ${fmt(v,0)}`;
+              return `${ctx.dataset.label}: PKR ${fmt(v,0)}`;
+            }
+          }
+        }
+      },
+      scales:{
+        x:{grid:{display:false},ticks:{font:{size:11},color:'#667085'}},
+        y:{grid:{color:'#eef1f6'},ticks:{font:{size:11},color:'#667085',callback:v=>fmtCompact(v)}}
+      }
+    }
+  });
+}
+$('wkBtn8').onclick=()=>{S.wkWeeks=8;loadWeeklyPerf()};
+$('wkBtn12').onclick=()=>{S.wkWeeks=12;loadWeeklyPerf()};
+
+// ---------- auto-buy scanner & aggressiveness modes ----------
+const AGG_LABELS={conservative:'Conservative',balanced:'Balanced',aggressive:'Aggressive Growth',turbo:'Turbo Alpha',custom:'Custom Override'};
+function renderAgg(ag){
+  const mode=(ag&&ag.mode)||'custom';
+  document.querySelectorAll('#aggGrid .aggcard').forEach(b=>{const on=b.dataset.mode===mode;b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on))});
+  const bdg=$('aggActiveBadge');
+  if(bdg){bdg.textContent=AGG_LABELS[mode]||'Custom Override';bdg.className='chip '+(mode==='custom'?'warn':'ok')}
+  const reg=(ag&&ag.regime)||null,rp=$('regimePill');
+  if(rp&&reg){
+    rp.className='regime-pill '+(reg.regime||'');
+    const scTxt=reg.scale<1?'0.5x defensive sizing + NCCPL inflow required':'1.0x full sizing';
+    rp.innerHTML=`<i></i><span>${esc(reg.label||'KSE-100 Regime')} &middot; ${scTxt}</span>`;
+  }
+}
+$('aggGrid').onclick=async e=>{
+  const btn=e.target.closest('.aggcard');if(!btn)return;
+  if(!S.pid)return toast('Create a profile first',true);
+  const mode=btn.dataset.mode;
+  const r=await act(()=>api(`/api/scan/${S.pid}/config`,{aggressiveness_mode:mode,apply_mode:true}),`${AGG_LABELS[mode]||mode} mode applied & saved`);
+  if(r){await loadProfiles();await loadScan();loadWeeklyPerf()}
+};
+
 async function loadScan(){
   if(!S.pid){$('scInfo').textContent='Create a profile first.';return}
   const r=await api('/api/scan/'+S.pid);const c=r.config;S.scan=r;
   $('scName').textContent=S.profiles.find(x=>x.id==S.pid)?.name?'- '+S.profiles.find(x=>x.id==S.pid).name:'';
   if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
-  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;tierFill(c,r.tiers);$('scMin').value=c.min_score;$('scMaxScore').value=c.max_score??85;$('scLabGate').checked=!!c.score_lab_gate;$('scLabValue').checked=c.score_lab_value_fallback!==false;$('scExtended').checked=c.skip_extended!==false;$('scAgentMin').value=c.agent_min_score??50;$('scTurn').value=c.min_turnover??10000000;$('scHiRisk').value=c.max_high_risk_pct??20;$('scSecPct').value=c.max_sector_pct??25;$('scValidate').checked=c.validate!==false;hzFill(c);$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;$('scRsi').value=c.max_rsi??70;$('scG20').value=c.max_gain_20d??30;$('scGday').value=c.max_gain_today??5;$('scMinPos').value=c.min_position??20000;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
+  $('scMax').value=c.max_positions;$('scRisk').value=c.risk;tierFill(c,r.tiers);renderAgg(r.aggressiveness);
+  $('scMin').value=c.min_score;$('scMaxScore').value=c.max_score??85;
+  $('scPyr').checked=!!c.pyramiding;$('scPyrTrig').value=c.pyramid_trigger_pct??2.5;$('scRelVol').checked=!!c.relvol_priority;$('scRegime').checked=c.regime_scaling!==false;
+  $('scLabGate').checked=!!c.score_lab_gate;$('scLabValue').checked=c.score_lab_value_fallback!==false;$('scExtended').checked=c.skip_extended!==false;$('scAgentMin').value=c.agent_min_score??50;$('scTurn').value=c.min_turnover??10000000;$('scHiRisk').value=c.max_high_risk_pct??20;$('scSecPct').value=c.max_sector_pct??25;$('scValidate').checked=c.validate!==false;hzFill(c);$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;$('scRsi').value=c.max_rsi??70;$('scG20').value=c.max_gain_20d??30;$('scGday').value=c.max_gain_today??5;$('scMinPos').value=c.min_position??20000;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
-    (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
-  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Final score</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
+    (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score}${b.alpha!=null?', alpha '+b.alpha:''}${b.pyramiding?', Pyramid 1/2':''})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Score / Alpha</th><th>RelVol</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.alpha!=null?` <span class="pill sec" title="Composite Alpha = 50% Blended + 30% NCCPL 5d Sector Rank + 20% RelVol">&alpha; ${x.alpha}</span>`:''}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td>${x.rvol!=null?(x.rvol>=2?`<b class="pos">${fmt(x.rvol,1)}x</b>`:fmt(x.rvol,1)+'x'):'-'}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   loadPipe();clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
 const TIER_LABEL={low:'Low Risk',mid:'Medium Risk',high:'High Risk'};
@@ -1500,7 +1723,7 @@ function tierBody(){const [a,b,c]=tierSum();return{tier_low_pct:a,tier_mid_pct:b
 $('scRisk').onchange=tierShow;
 $('tPreset').onchange=()=>{const p=((S.scan&&S.scan.tiers&&S.scan.tiers.presets)||{cautious:[60,30,10],balanced:[40,40,20],growth:[25,45,30]})[$('tPreset').value];if(p){$('tLow').value=p[0];$('tMid').value=p[1];$('tHigh').value=p[2]}tierSum()};
 ['tLow','tMid','tHigh'].forEach(i=>$(i).oninput=()=>{const v=tierSum(),P=(S.scan&&S.scan.tiers&&S.scan.tiers.presets)||{cautious:[60,30,10],balanced:[40,40,20],growth:[25,45,30]};$('tPreset').value=Object.keys(P).find(k=>P[k].every((x,j)=>Math.abs(x-v[j])<0.01))||'custom'});
-function scBody(){return{...tierBody(),budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,max_score:+$('scMaxScore').value||0,score_lab_gate:$('scLabGate').checked,score_lab_value_fallback:$('scLabValue').checked,skip_extended:$('scExtended').checked,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_turnover:+$('scTurn').value||0,max_high_risk_pct:+$('scHiRisk').value||0,max_sector_pct:+$('scSecPct').value||0,validate:$('scValidate').checked,horizons:hzOn(),...hzBody(),max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
+function scBody(){return{...tierBody(),budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,max_score:+$('scMaxScore').value||0,pyramiding:$('scPyr').checked,pyramid_trigger_pct:+$('scPyrTrig').value||2.5,relvol_priority:$('scRelVol').checked,regime_scaling:$('scRegime').checked,score_lab_gate:$('scLabGate').checked,score_lab_value_fallback:$('scLabValue').checked,skip_extended:$('scExtended').checked,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_turnover:+$('scTurn').value||0,max_high_risk_pct:+$('scHiRisk').value||0,max_sector_pct:+$('scSecPct').value||0,validate:$('scValidate').checked,horizons:hzOn(),...hzBody(),max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
 $('btnExport').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const d=await act(()=>api('/api/settings/export/'+S.pid));if(!d)return;
   const nm=(d.profile.name||'profile').replace(/[^A-Za-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'')||'profile',a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));a.download=`psx-settings-${nm}-${d.exported_at.slice(0,10)}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
   $('bkMsg').textContent='Exported '+a.download+' (profile '+d.profile.name+').';toast('Settings exported')};
