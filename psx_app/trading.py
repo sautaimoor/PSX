@@ -101,7 +101,7 @@ def reset_profile(pid):
 HORIZONS = ("short", "medium", "long")
 
 
-def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=None, stop_p=None, target_p=None, horizon=None, trail_pct=None):
+def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=None, stop_p=None, target_p=None, horizon=None, trail_pct=None, archetype="", regime=""):
     symbol = safe_symbol(symbol)
     side = (side or "").upper()
     try:
@@ -140,6 +140,7 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
         ch = charges.compute(side, shares, price, now_s[:10])           # itemised, from the PSX Schedule of Charges (see charges.py)
         fee = ch["total_p"]
         buy_fee, buy_est = None, 0
+        tr_arch, tr_reg, tr_hold, tr_entry, tr_hz, tr_exit = archetype or "", regime or "", 0, "", horizon or "", ""
         if side == "BUY":
             if p["shariah_only"] and comp["shariah"] != "Islamic":
                 raise OrderError(f"{symbol} is not confirmed Shariah-compliant ({comp['shariah']}); profile is Shariah-only")
@@ -154,20 +155,31 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                 raise OrderError(f"The target (PKR {int(target_p) / 100:,.2f}) must be above the buy price (PKR {price / 100:,.2f})")
             c.execute("UPDATE profiles SET cash_p=cash_p-? WHERE id=?", (total, pid))
             if h:
-                c.execute("UPDATE holdings SET shares=shares+?, cost_p=cost_p+?, fee_p=?, manual_lock=? WHERE profile_id=? AND symbol=?",
-                          (shares, total, _held_fee(h) + fee, 1 if (source == "MANUAL" or h["manual_lock"]) else 0, pid, symbol))
+                keep_arch = tr_arch or (h["archetype"] or "")
+                keep_reg = tr_reg or (h["regime"] or "")
+                tr_arch, tr_reg = keep_arch, keep_reg
+                c.execute("UPDATE holdings SET shares=shares+?, cost_p=cost_p+?, fee_p=?, manual_lock=?, archetype=?, regime=? WHERE profile_id=? AND symbol=?",
+                          (shares, total, _held_fee(h) + fee, 1 if (source == "MANUAL" or h["manual_lock"]) else 0, keep_arch, keep_reg, pid, symbol))
                 if stop_p is not None or target_p is not None:           # a new ticket replaces the levels of the position it adds to
                     c.execute("UPDATE holdings SET stop_p=?, target_p=?, stop_hit=0, target_hit=0, horizon=?, trail_pct=?, peak_p=MAX(COALESCE(peak_p,0),?) "
                               "WHERE profile_id=? AND symbol=?", (stop_p, target_p, horizon, trail_pct, price, pid, symbol))
             else:
-                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p,stop_p,target_p,horizon,trail_pct,peak_p) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee, stop_p, target_p, horizon, trail_pct, price))
+                c.execute("INSERT INTO holdings(profile_id,symbol,shares,cost_p,manual_lock,opened,fee_p,stop_p,target_p,horizon,trail_pct,peak_p,archetype,regime,be_locked) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                          (pid, symbol, shares, total, 1 if source == "MANUAL" else 0, now_s, fee, stop_p, target_p, horizon, trail_pct, price, tr_arch, tr_reg))
             realized = 0
         else:
             if not h or h["shares"] < shares:
                 raise OrderError(f"You hold {h['shares'] if h else 0} shares of {symbol}")
             if chg is not None and chg <= -CIRCUIT_PCT:
                 raise OrderError(f"{symbol} is at its lower circuit limit; sell orders can't fill")
+            from . import auto_learner
+            tr_arch = (h["archetype"] or "") if "archetype" in h.keys() else ""
+            tr_reg = (h["regime"] or "") if "regime" in h.keys() else ""
+            tr_hz = (h["horizon"] or "") if "horizon" in h.keys() else ""
+            tr_entry = h["opened"] or ""
+            tr_hold = auto_learner.trading_days_held(tr_entry, now_s[:10])
+            tr_exit = auto_learner.exit_kind_of(reason, source)
             proceeds = gross - fee
             cost_part = int(round(h["cost_p"] * shares / h["shares"]))
             held_fee, buy_est = _held_fee(h), (1 if h["fee_p"] is None else 0)
@@ -187,16 +199,23 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
                 c.execute("INSERT INTO cooldowns(profile_id,symbol,until) VALUES(?,?,?) "
                           "ON CONFLICT(profile_id,symbol) DO UPDATE SET until=excluded.until", (pid, symbol, until))
         cur = c.execute(
-            "INSERT INTO trades(profile_id,epoch,ts,symbol,side,shares,price_p,fee_p,source,reason,realized_p,charges_json,buy_fee_p,buy_fee_est) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (pid, p["epoch"], now_s, symbol, side, shares, price, fee, source, reason, realized,
-                                                  json.dumps(ch["items"]), buy_fee, buy_est))
+            "INSERT INTO trades(profile_id,epoch,ts,symbol,side,shares,price_p,fee_p,source,reason,realized_p,charges_json,buy_fee_p,buy_fee_est,"
+            "archetype,regime,hold_days,entry_ts,horizon,exit_kind) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (pid, p["epoch"], now_s, symbol, side, shares, price, fee, source, reason, realized,
+                                                                json.dumps(ch["items"]), buy_fee, buy_est, tr_arch, tr_reg, tr_hold, tr_entry, tr_hz, tr_exit))
         tid = cur.lastrowid
         ledger.add_trade(c, pid, p["epoch"], side, symbol, shares, price, gross, fee, p["cash_p"], tid, source, now_s)
+    if side == "SELL":
+        try:
+            from . import auto_learner
+            auto_learner.recalculate(pid)
+        except Exception:
+            pass
     if source == "MANUAL":                    # a buy or sell made by hand (dashboard or phone): the phone feed and push tell the profile's other devices
         db.log_event(pid, "notice", f"{'Bought' if side == 'BUY' else 'Sold'} {shares:,} {symbol} @ PKR {pkr(price):,.2f}", {"trade_ids": [tid]})
     return {"id": tid, "symbol": symbol, "side": side, "shares": shares, "price": pkr(price), "fee": pkr(fee),
             "charges": [{"label": i["label"], "amount": pkr(i["p"])} for i in ch["items"]],
-            "realized": pkr(realized), "source": source}
+            "realized": pkr(realized), "source": source, "archetype": tr_arch, "regime": tr_reg}
 
 
 def _held_fee(h):

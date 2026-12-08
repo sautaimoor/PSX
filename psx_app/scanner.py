@@ -9,8 +9,8 @@ volatility to give room to move. Nothing here can guarantee a profit.
 import logging
 import threading
 import time
-from . import charges, config, db, dayscore, horizon, nccpl, pipeline, tiers, trading, signals, investing, xmlstore, market, agents
-from .util import iso, now_pkt, age_minutes
+from . import auto_learner, charges, config, db, dayscore, horizon, nccpl, pipeline, tiers, trading, signals, investing, xmlstore, market, agents
+from .util import iso, now_pkt, age_minutes, to_p
 
 log = logging.getLogger("psx.scanner")
 RISK_TIERS = {"safe": ("SAFE",), "balanced": ("SAFE", "MEDIUM"), "all": ("SAFE", "MEDIUM", "HIGH"), "tiered": ("SAFE", "MEDIUM", "HIGH")}
@@ -27,9 +27,10 @@ DEFAULT_CFG = {"on": False, "auto_sell": True, "budget": 0.0, "max_positions": 5
                "max_rsi": 70.0, "max_gain_20d": 30.0, "max_gain_today": 5.0, "min_position": 20000,
                # Score Lab guardrails: only buy a Fit (or a stock with a positive test-part edge), with a way in for Long-Term value setups; skip a stock flagged Extended
                "score_lab_gate": False, "score_lab_value_fallback": True, "skip_extended": True,
-               # Aggressiveness mode, pyramiding, market regime scaling, Stage 2 partial take-profit & trailing stops
+               # Aggressiveness mode, pyramiding, market regime scaling, Stage 2 partial take-profit & trailing stops, self-learning engine
                "aggressiveness_mode": "custom",
                "pyramiding": False, "pyramid_trigger_pct": 2.5, "relvol_priority": False, "regime_scaling": True,
+               "fee_edge_gate": True, "min_expected_edge_pct": 2.0, "self_learning_weights": True,
                "hz_short_trail": 2.5, "hz_short_partial": True, "hz_medium_partial": True, "hz_long_partial": True,
                # risk = "tiered": the budget is split into a Low / Medium / High Risk pool (Cautious 60/30/10) and each tier has its own rules (see tiers.py)
                **tiers.DEFAULTS}
@@ -123,6 +124,7 @@ def set_cfg(pid, raw):
                                      ("hz_medium_target", 0, 200, float, "Medium-term target (%)"), ("hz_medium_trail", 0, 50, float, "Medium-term trailing stop (%)"),
                                      ("hz_long_target", 0, 500, float, "Long-term target (%)"), ("hz_long_trail", 0, 50, float, "Long-term trailing stop (%)"),
                                      ("pyramid_trigger_pct", 0.5, 25, float, "Pyramiding add-on gain trigger (%)"),
+                                     ("min_expected_edge_pct", 0, 20, float, "Minimum net expected edge after fees (%)"),
                                      ("max_per_sector", 0, 20, int, "Max stocks per sector"),
                                      ("max_buys_per_day", 0, 50, int, "Max new buys per day"),
                                      ("stop_after_loss_pct", 0, 50, float, "Stop after a loss of"),
@@ -154,7 +156,7 @@ def set_cfg(pid, raw):
             raise trading.OrderError("Choose at least one horizon: short, medium or long")
         cfg["horizons"] = [h for h in horizon.HORIZONS if h in hs]
     for flag in ("validate", "score_lab_gate", "score_lab_value_fallback", "skip_extended",
-                 "pyramiding", "relvol_priority", "regime_scaling",
+                 "pyramiding", "relvol_priority", "regime_scaling", "fee_edge_gate", "self_learning_weights",
                  "hz_short_partial", "hz_medium_partial", "hz_long_partial"):
         if flag in raw:
             cfg[flag] = bool(raw[flag])
@@ -523,7 +525,8 @@ def _scan(pid, force=False, log=True):
         else:
             skipped, cap_sector, hist_cache = {}, cfg.get("max_per_sector") or 0, {}
             regime = market_regime() if cfg.get("regime_scaling", True) else {"regime": "neutral", "label": "Regime scaling off", "scale": 1.0, "require_positive_flow": False}
-            res["regime"] = regime
+            reg_tag = auto_learner.regime_tag(regime)
+            res["regime"] = {**regime, "tag": reg_tag}
             if regime["regime"] == "downtrend":
                 res["notes"].append(f"Market Regime: {regime['label']} — scaling new position sizes by 0.5x and requiring positive NCCPL institutional sector flow")
             sec_ranks, sec_flow_pts, _flows5 = sector_inflow_ranks()
@@ -602,6 +605,8 @@ def _scan(pid, force=False, log=True):
                         if tiers.is_on(cfg):                                    # the tier's own rules choose the horizon (and can refuse the stock)
                             tier_why, hz = tiers.gate(cfg, comp, sc, hz, pipeline.allowed_horizons(cfg))
                         row["horizon"] = hz["horizon"]
+                        arch = auto_learner.classify_archetype(sym, comp=comp, hz=hz, sig=sig, rvol=rvol, flow=fsec or hz.get("flow"))
+                        row["archetype"], row["regime"] = arch, reg_tag
                         lab_why = lab_skip(tiers.lab_cfg(cfg, tk), sym, hz, row) if not tier_why and hz["horizon"] in pipeline.allowed_horizons(cfg) else None
                         if tier_why:
                             ok, why_agent = False, tier_why
@@ -617,12 +622,22 @@ def _scan(pid, force=False, log=True):
                                 ok = False
                                 why_agent = "Skipped (KSE-100 Downtrend): requires positive 5-day NCCPL institutional sector flow"
                                 skipped["regime_flow"] = skipped.get("regime_flow", 0) + 1
+                        if ok and cfg.get("fee_edge_gate", True):
+                            pcfg_chk = tiers.plan_cfg(cfg, tk) if tk else cfg
+                            pl_chk = horizon.plan(hz["horizon"], comp["price_p"] / 100.0, (hz.get("tech") or {}).get("atr"), pcfg_chk)
+                            edge_ok, edge_info = auto_learner.expected_edge_check(
+                                comp["price_p"], to_p(pl_chk["target"]), min_edge_pct=cfg.get("min_expected_edge_pct", auto_learner.MIN_EXPECTED_EDGE_PCT)
+                            )
+                            row["net_edge_pct"] = edge_info["net_edge_pct"]
+                            if not edge_ok:
+                                ok, why_agent = False, edge_info["reason"]
+                                skipped["fee_edge"] = skipped.get("fee_edge", 0) + 1
                         if ok and agent_id:                                     # stage 2: Asad's back-test (or the agent chosen in the settings) must agree
                             ok, why_agent, ar = agents.gate(agent_id, sym, cfg["agent_min_score"])
                             row["agent"] = {"verdict": ar["verdict"], "score": ar["score"]} if ar else {"verdict": "unavailable"}
                         if ok:
                             row["result"] = "qualified"
-                            strong.append((alpha, sym, comp, sig, mom, hz, sc, rvol))
+                            strong.append((alpha, sym, comp, sig, mom, hz, sc, rvol, arch))
                             res["stages"]["validated"] += 1
                         else:
                             row["result"] = why_agent
@@ -634,6 +649,8 @@ def _scan(pid, force=False, log=True):
                 res["notes"].append(f"{skipped['tier_rule']} stocks left out by their risk tier's rules (horizon, score or NCCPL inflow)")
             if skipped.get("regime_flow"):
                 res["notes"].append(f"{skipped['regime_flow']} stocks left out by Downtrend regime: no positive 5-day NCCPL institutional sector inflow")
+            if skipped.get("fee_edge"):
+                res["notes"].append(f"{skipped['fee_edge']} stocks left out by Fee-Edge Gate: net expected upside after PSX charges under {cfg.get('min_expected_edge_pct', 2.0):g}%")
             if skipped.get("lab_extended"):
                 res["notes"].append(f"{skipped['lab_extended']} stocks deferred: flagged Extended by the Score Lab (their score is in a band that lost money for them), wait for a pullback to their best zone")
             if skipped.get("lab_gate"):
@@ -651,16 +668,17 @@ def _scan(pid, force=False, log=True):
                 regime_scale = float(regime.get("scale", 1.0))
                 base_per = min(remaining / len(picks), equity * p["max_alloc_pct"] / 100.0) * regime_scale
                 exp = pipeline.exposure(pid)
-                for alpha, sym, comp, sig, mom, hz, sc, rvol in picks:
+                for alpha, sym, comp, sig, mom, hz, sc, rvol, arch in picks:
                     cash = trading.get_profile(pid)["cash_p"] / 100.0
                     tk, pcfg, tier_note = None, cfg, ""
-                    per = base_per
+                    learn_mult = auto_learner.size_multiplier(pid, arch) if cfg.get("self_learning_weights", True) else 1.0
+                    per = min(base_per * learn_mult, equity * p["max_alloc_pct"] / 100.0 * regime_scale)
                     if tiers.is_on(cfg):
                         tk, pcfg = tiers.tier_of(comp), tiers.plan_cfg(cfg, tiers.tier_of(comp))
                         price = comp["price_p"] / 100.0
                         stop = horizon.plan(hz["horizon"], price, (hz.get("tech") or {}).get("atr"), pcfg)["stop"]
                         room = tiers.pool_room(cfg, pipeline.cap_base(pid, cfg["budget"]), tk, exp)
-                        by_risk = tiers.risk_spend(cfg, tk, equity, price, stop) * regime_scale
+                        by_risk = tiers.risk_spend(cfg, tk, equity, price, stop) * regime_scale * learn_mult
                         per = min(by_risk, equity * p["max_alloc_pct"] / 100.0 * regime_scale, room / fee_mult)
                         tier_note = (f"{tiers.LABEL[tk]} pool: PKR {room:,.0f} free; sized so a stop-out loses {cfg.get('tier_risk_' + tk):g}% of the profile "
                                      f"(PKR {by_risk:,.0f} by that rule)")
@@ -687,10 +705,11 @@ def _scan(pid, force=False, log=True):
                            f"20d {'-' if mom is None else f'{mom:+.1f}%'}, vol {comp['volatility'] and round(comp['volatility'], 1)}%"
                            + (f", RelVol {rvol:.1f}x" if rvol else "")
                            + (f" | {tiers.LABEL[tk]} tier" if tk else "")
+                           + (f" | {arch} ({learn_mult:g}x)" if learn_mult != 1.0 else f" | {arch}")
                            + (" | 0.5x Downtrend scale" if regime_scale < 1.0 else "")
                            + (" | Pyramid 1/2 (50% initial tranche)" if pyr_on else ""))
                     try:
-                        t, pl = pipeline.buy(pid, sym, comp, shares, "AUTOPILOT", why, pcfg, hz)
+                        t, pl = pipeline.buy(pid, sym, comp, shares, "AUTOPILOT", why, pcfg, hz, archetype=arch, regime=reg_tag)
                         if pyr_on:
                             hrow = db.row("SELECT opened FROM holdings WHERE profile_id=? AND symbol=?", (pid, sym))
                             pipeline.set_pos_meta(pid, sym, {
@@ -703,8 +722,8 @@ def _scan(pid, force=False, log=True):
                             })
                         res["trade_ids"].append(t["id"])
                         res["bought"].append({"symbol": sym, "shares": t["shares"], "price": t["price"], "score": sc, "alpha": alpha,
-                                              "rvol": rvol, "horizon": hz["horizon"], "tier": tk,
-                                              "pyramiding": pyr_on, "target_shares": full_shares,
+                                              "rvol": rvol, "horizon": hz["horizon"], "tier": tk, "archetype": arch, "regime": reg_tag,
+                                              "learner_mult": learn_mult, "pyramiding": pyr_on, "target_shares": full_shares,
                                               "target": pl["target"], "stop": pl["stop"], "trail_pct": pl["trail_pct"],
                                               "amount": round(t["shares"] * t["price"], 2), "why": why})
                         remaining -= t["shares"] * t["price"] * fee_mult
@@ -715,6 +734,7 @@ def _scan(pid, force=False, log=True):
             elif cands:
                 res["notes"].append("No stock has a fresh Investing.com STRONG BUY with a high enough score right now" if strict_inv
                                     else "No stock has a STRONG BUY with a high enough score right now")
+    auto_learner.record_rejections(pid, res.get("considered"), res.get("ts"))
     db.set_kv(f"scan_last:{pid}", res)
     if log:
         db.log_event(pid, "scan", scan_title(res), scan_detail(res))

@@ -296,6 +296,24 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
 .fbadge.crowd{background:#fef0c7;color:#b54708;border:1px solid #fedf89}
 .fbadge.align{background:#dcfae6;color:#067647;border:1px solid #abefc6}
 .fbadge.neut{background:#eef1f6;color:#667085}
+/* Self-Learning Efficiency View */
+.effkpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 12px}
+@media(max-width:920px){.effkpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.effkpis{grid-template-columns:1fr}}
+.effkpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 14px;border-left:4px solid var(--blue)}
+.effkpi.pnl{border-left-color:#12b76a}.effkpi.pf{border-left-color:#1f6feb}.effkpi.wr{border-left-color:#7c3aed}.effkpi.hd{border-left-color:#f79009}
+.effkpi .l{font-size:11px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.effkpi .v{font-size:20px;font-weight:700;margin-top:3px;color:var(--ink)}
+.effkpi .s{font-size:11.5px;color:var(--mut);margin-top:3px;line-height:1.35}
+.stbadge{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.stbadge.boosted{background:#dcfae6;color:#067647;border:1px solid #abefc6}
+.stbadge.active{background:#e8f1ff;color:#1849a9;border:1px solid #b2ccff}
+.stbadge.throttled{background:#fee4e2;color:#b42318;border:1px solid #fecdca}
+.wtbar{display:inline-block;width:58px;height:7px;border-radius:99px;background:#eef1f6;vertical-align:middle;margin-right:6px;overflow:hidden}
+.wtbar i{display:block;height:100%;border-radius:99px;background:var(--blue)}
+.wtbar.boosted i{background:#12b76a}.wtbar.throttled i{background:#f04438}
+.lrrules{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:#475467}
+.lrrules b{color:var(--ink)}
 </style><script src="/static/js/chart.umd.min.js"></script></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -535,12 +553,21 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
       <button data-s="auto" class="on">Auto-Trading &amp; Horizons</button><button data-s="agents">Asad Agent</button><button data-s="risk">Risk &amp; Costs</button><button data-s="data">Data &amp; Alerts</button>
     </div>
     <div class="panel bkbar" id="bkBar"><b>Backup &amp; review</b>
-      <span class="small mut" style="flex:1;min-width:260px">One JSON file with this profile's Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs numbers. No keys or passwords. An import never switches Auto-buy, Auto-sell, Asad or the autopilot on or off.</span>
+      <span class="small mut" style="flex:1;min-width:260px">One JSON file with this profile's Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs numbers, or download a token-efficient AI Diagnostic Tuning Log (.md).</span>
+      <button class="pri" id="btnTuningLog" title="Download a compact Markdown diagnostic report with settings, strategy self-learning table, last 30 closed trades, and top 10 rejected candidates">Export AI Tuning Log (.md)</button>
       <button id="btnExport" title="Download every Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs setting of the selected profile as a .json file">Export All Settings (.json)</button>
       <button id="btnImport" title="Restore the settings from a file made with Export All Settings">Import Settings (.json)</button>
       <input type="file" id="fileImport" accept=".json,application/json" hidden>
       <div class="small" id="bkMsg" style="flex-basis:100%"></div></div>
     <div class="spane on" id="s-ap">
+      <!-- 0. EFFICIENCY KPI STRIP -->
+      <div class="effkpis" id="effKpiStrip">
+        <div class="effkpi pnl"><div class="l">Net P&amp;L After Fees (PKR)</div><div class="v" id="efNetPnl">-</div><div class="s" id="efNetPnlS">Closed trades net of PSX charges</div></div>
+        <div class="effkpi pf"><div class="l">Profit Factor</div><div class="v" id="efPF">-</div><div class="s" id="efPFS">Gross realized profit / loss</div></div>
+        <div class="effkpi wr"><div class="l">Win Rate %</div><div class="v" id="efWinRate">-</div><div class="s" id="efWinRateS">Closed trades in current epoch</div></div>
+        <div class="effkpi hd"><div class="l">Avg Hold Days: Winners vs Losers</div><div class="v" id="efHold">-</div><div class="s" id="efHoldS">Adaptive hold efficiency</div></div>
+      </div>
+
       <!-- 1. TOP CONTROL CARD: AGGRESSIVENESS SELECTOR + ADVANCED PARAMETERS DRAWER -->
       <div class="panel" id="aggPanel">
         <div class="agghead">
@@ -593,6 +620,8 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
               <label class="chk" title="Open initial entry at 50% of target size; when price rises >= trigger % with intact BUY/STRONG BUY verdict, add remaining 50% and move stop-loss to entry breakeven."><input type="checkbox" id="scPyr"> Pyramiding ON (scale into winners)</label>
               <label class="chk" title="Turbo Alpha mode: rank qualified stocks with RelVol >= 2.0x breakouts ahead of standard volume setups."><input type="checkbox" id="scRelVol"> Prioritize RelVol &ge; 2.0x breakouts</label>
               <label class="chk" title="When KSE-100 is below its 20-DMA (Downtrend), scale new position sizes by 0.5x and require positive 5-day NCCPL institutional sector flow; in Uptrend deploy 1.0x."><input type="checkbox" id="scRegime" checked> Market Regime Scaling (0.5x in Downtrend)</label>
+              <label class="chk" title="Require expected upside minus PSX round-trip charges (~0.4%) >= 2.0% before entering any trade."><input type="checkbox" id="scFeeEdge" checked> Fee-Aware Expected Edge Gate (&ge; 2.0% net)</label>
+              <label class="chk" title="Closed-loop rolling 20-trade sizing per archetype: PF >= 1.5 -> 1.5x Boosted, 1.1-1.49 -> 1.0x Active, < 1.1 -> 0.25x Throttled."><input type="checkbox" id="scSelfLearn" checked> Self-Learning Strategy Weights</label>
 
               <div class="tierbox" id="tierBox" style="grid-column:1/-1;display:none"><h4>Risk pools <span class="small mut">(Low Risk = SAFE stocks, Medium Risk = MEDIUM, High Risk = HIGH; stocks without a rating yet are not bought)</span></h4>
                 <div class="form"><label class="f" title="Cautious 60 / 30 / 10 is the default. Pick Custom by typing your own three shares.">Split<select id="tPreset"><option value="cautious">Cautious 60 / 30 / 10</option><option value="balanced">Balanced 40 / 40 / 20</option><option value="growth">Growth 25 / 45 / 30</option><option value="custom">Custom</option></select></label>
@@ -625,6 +654,17 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
             </div>
           </div>
         </details>
+      </div>
+
+      <!-- 1B. SELF-LEARNING STRATEGY ARCHETYPE TABLE -->
+      <div class="panel" id="learnerPanel">
+        <div class="agghead" style="margin-bottom:6px">
+          <h3>Self-Learning Strategy Weights <span class="mut small" id="lrProfName"></span></h3>
+          <span class="chip">Rolling 20 trades / archetype</span>
+          <span class="small mut" style="margin-left:auto">PF &ge; 1.5 &rarr; 1.5x Boosted &middot; 1.1&ndash;1.49 &rarr; 1.0x Active &middot; &lt; 1.1 &rarr; 0.25x Throttled</span>
+        </div>
+        <div class="wrap" style="margin:0"><table id="lrTable"></table></div>
+        <div class="lrrules" id="lrRules"></div>
       </div>
 
       <!-- 2. WEEKLY PERFORMANCE BAR CHART (DIRECTLY BELOW AGGRESSIVENESS SELECTOR) -->
@@ -1355,7 +1395,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();loadWeeklyPerf();renderHealthPane();
+  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();loadWeeklyPerf();loadLearner();renderHealthPane();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   const srcLabel={auto:'Auto (Investing.com if available, else PSX Algorithm)',psx:'PSX Algorithm only',investing:'Investing.com required for buys'}[se.signal_source||'auto']||'Auto';
@@ -1394,7 +1434,7 @@ $('btnApSave').onclick=async()=>{if(!S.pid)return;await act(()=>api(`/api/profil
   max_profit_pct:+$('apMaxP').value,max_loss_pct:+$('apMaxL').value,max_alloc_pct:+$('apAlloc').value,market_hours_only:$('apHours').checked?1:0,
   whatsapp_on:$('apWA').checked?1:0,manage_manual:$('apManage').checked?1:0,keep_if_strong:$('apKeep').checked?1:0,trail_pct:+$('apTrail').value||3}),'Saved');await loadProfiles();loadAuto()};
 $('btnApRun').onclick=async()=>{if(!S.pid)return;$('btnApRun').disabled=true;const r=await act(()=>api('/api/autopilot/run',{profile_id:S.pid}));$('btnApRun').disabled=false;
-  if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle done - no trades')+(r.notes?.length?' ['+r.notes[0]+']':''));loadProfiles();loadPortfolio();loadWeeklyPerf();loadScan()}};
+  if(r){toast(r.skipped?('Skipped: '+r.skipped):(r.actions.length?r.actions.join(' | '):'Cycle done - no trades')+(r.notes?.length?' ['+r.notes[0]+']':''));loadProfiles();loadPortfolio();loadWeeklyPerf();loadLearner();loadScan()}};
 $('btnWSave').onclick=()=>act(()=>api('/api/settings',{waha_url:$('wUrl').value.trim(),waha_session:$('wSess').value.trim(),waha_api_key:$('wKey').value}),'WAHA settings saved').then(loadAuto);
 $('btnWTest').onclick=()=>act(()=>api('/api/whatsapp/test',{}),'Test message sent to every switched-on recipient');
 // ----- recipients (numbers and groups you can switch on/off or remove)
@@ -1682,6 +1722,67 @@ function renderWeeklyChart(r){
 $('wkBtn8').onclick=()=>{S.wkWeeks=8;loadWeeklyPerf()};
 $('wkBtn12').onclick=()=>{S.wkWeeks=12;loadWeeklyPerf()};
 
+// ---------- self-learning efficiency view & AI tuning log export ----------
+async function loadLearner(){
+  if(!S.pid){
+    ['efNetPnl','efPF','efWinRate','efHold'].forEach(i=>{if($(i))$(i).textContent='-'});
+    if($('lrProfName'))$('lrProfName').textContent='';
+    if($('lrTable'))$('lrTable').innerHTML='<tr><td class="l mut">Create a profile first.</td></tr>';
+    if($('lrRules'))$('lrRules').innerHTML='';
+    return;
+  }
+  let r;try{r=await api('/api/learner/'+S.pid)}catch(e){return}
+  S.learner=r;
+  const k=r.kpis||{},ru=r.rules||{};
+  if($('lrProfName'))$('lrProfName').textContent=r.profile?'- '+r.profile:'';
+  const net=k.net_pnl_after_fees??0;
+  $('efNetPnl').innerHTML=`<span class="${net>0?'pos':net<0?'neg':''}">${net>0?'+':net<0?'-':''}PKR ${fmt(Math.abs(net),0)}</span>`;
+  $('efNetPnlS').textContent=`${k.closed_trades||0} closed trade(s) · PSX fees PKR ${fmt(k.total_fees||0,0)}`;
+  $('efPF').innerHTML=k.profit_factor_label==='∞'?'<span class="pos">&infin;</span>':esc(k.profit_factor_label||'—');
+  $('efPFS').textContent=`Gross +PKR ${fmt(k.gross_profit||0,0)} / -PKR ${fmt(k.gross_loss||0,0)}`;
+  $('efWinRate').textContent=k.closed_trades?fmt(k.win_rate_pct,1)+'%':'—';
+  $('efWinRateS').textContent=k.closed_trades?`${k.wins} win(s) · ${k.losses} loss(es)`:'No closed trades yet';
+  $('efHold').innerHTML=k.closed_trades?`<span class="pos">${fmt(k.avg_hold_winners,1)}d</span> <span class="mut" style="font-size:14px;font-weight:500">vs</span> <span class="neg">${fmt(k.avg_hold_losers,1)}d</span>`:'—';
+  $('efHoldS').textContent=k.closed_trades?'Winners avg vs Losers avg (trading days)':'Tracks holding efficiency as trades close';
+  const rows=(r.archetypes||[]).map(a=>{
+    const stCls=a.status==='Boosted'?'boosted':a.status==='Throttled'?'throttled':'active';
+    const wPct=Math.max(0,Math.min(100,a.learned_weight_pct||0));
+    return `<tr>
+      <td class="l"><b>${esc(a.label)}</b> <span class="mut small"><code>${esc(a.id)}</code></span></td>
+      <td>${a.trades}</td>
+      <td>${a.trades?fmt(a.win_rate,1)+'%':'—'}</td>
+      <td>${a.trades?pl(a.avg_net_pct,2)+'%':'—'}</td>
+      <td>${a.trades?fmt(a.optimal_hold_days,1)+'d':'—'}</td>
+      <td><span class="wtbar ${stCls}"><i style="width:${wPct}%"></i></span><b>${fmt(wPct,1)}%</b> <span class="mut small">(${fmt(a.multiplier,2)}x)</span></td>
+      <td><span class="stbadge ${stCls}" title="Profit Factor ${esc(a.profit_factor_label||'—')}">${esc(a.status)}</span></td>
+    </tr>`;
+  }).join('');
+  $('lrTable').innerHTML='<tr><th class="l">Strategy Archetype</th><th>Trades</th><th>Win Rate %</th><th>Avg Net %</th><th>Optimal Hold</th><th>Learned Weight %</th><th>Status</th></tr>'+rows;
+  const regBits=(r.regimes||[]).filter(g=>g.trades>0).map(g=>`${esc(g.id)}: ${g.trades}t, WR ${fmt(g.win_rate,0)}%, PF ${esc(g.profit_factor_label)}`).join(' · ');
+  $('lrRules').innerHTML=`<span><b>Fee-Edge Gate:</b> &ge; ${fmt(ru.min_edge_pct??2,1)}% net after ~${fmt(ru.round_trip_fee_pct??0.43,2)}% RT fees</span>`
+    +`<span><b>Dead-Money Time-Stop:</b> Short-Term &ge; ${ru.time_stop_days??4}d inside &plusmn;${fmt(ru.time_stop_band_pct??1,1)}%</span>`
+    +`<span><b>Breakeven + ATR Trail:</b> +${fmt(ru.be_trigger_pct??3,1)}% &rarr; Entry&times;1.005 + ${fmt(ru.atr_trail_mult??1.5,1)}&times;ATR(${ru.atr_period??14})</span>`
+    +(regBits?`<span><b>Regime Split:</b> ${regBits}</span>`:'');
+}
+$('btnTuningLog').onclick=async()=>{
+  if(!S.pid)return toast('Create a profile first',true);
+  try{
+    const r=await fetch(`/api/learner/${S.pid}/tuning-log.md`);
+    if(r.status===401){location='/login';return}
+    if(!r.ok){let m='HTTP '+r.status;try{const j=await r.json();if(j.error)m=j.error}catch(e){}return toast(m,true)}
+    const md=await r.text();
+    const cd=r.headers.get('Content-Disposition')||'';
+    const m=cd.match(/filename="([^"]+)"/);
+    const fname=m?m[1]:`psx-ai-tuning-log-${new Date().toISOString().slice(0,10)}.md`;
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([md],{type:'text/markdown;charset=utf-8'}));
+    a.download=fname;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+    $('bkMsg').textContent='Downloaded '+fname+' (settings, archetype performance, last 30 closed trades & top 10 rejected candidates).';
+    toast('AI Tuning Log exported');
+  }catch(e){toast(e.message||'Export failed',true)}
+};
+
 // ---------- auto-buy scanner & aggressiveness modes ----------
 const AGG_LABELS={conservative:'Conservative',balanced:'Balanced',aggressive:'Aggressive Growth',turbo:'Turbo Alpha',custom:'Custom Override'};
 function renderAgg(ag){
@@ -1701,7 +1802,7 @@ $('aggGrid').onclick=async e=>{
   if(!S.pid)return toast('Create a profile first',true);
   const mode=btn.dataset.mode;
   const r=await act(()=>api(`/api/scan/${S.pid}/config`,{aggressiveness_mode:mode,apply_mode:true}),`${AGG_LABELS[mode]||mode} mode applied & saved`);
-  if(r){await loadProfiles();await loadScan();loadWeeklyPerf()}
+  if(r){await loadProfiles();await loadScan();loadWeeklyPerf();loadLearner()}
 };
 
 async function loadScan(){
@@ -1711,12 +1812,12 @@ async function loadScan(){
   if(document.activeElement!==$('scBudget'))$('scBudget').value=c.budget||'';
   $('scMax').value=c.max_positions;$('scRisk').value=c.risk;tierFill(c,r.tiers);renderAgg(r.aggressiveness);
   $('scMin').value=c.min_score;$('scMaxScore').value=c.max_score??85;
-  $('scPyr').checked=!!c.pyramiding;$('scPyrTrig').value=c.pyramid_trigger_pct??2.5;$('scRelVol').checked=!!c.relvol_priority;$('scRegime').checked=c.regime_scaling!==false;
+  $('scPyr').checked=!!c.pyramiding;$('scPyrTrig').value=c.pyramid_trigger_pct??2.5;$('scRelVol').checked=!!c.relvol_priority;$('scRegime').checked=c.regime_scaling!==false;$('scFeeEdge').checked=c.fee_edge_gate!==false;$('scSelfLearn').checked=c.self_learning_weights!==false;
   $('scLabGate').checked=!!c.score_lab_gate;$('scLabValue').checked=c.score_lab_value_fallback!==false;$('scExtended').checked=c.skip_extended!==false;$('scAgentMin').value=c.agent_min_score??50;$('scTurn').value=c.min_turnover??10000000;$('scHiRisk').value=c.max_high_risk_pct??20;$('scSecPct').value=c.max_sector_pct??25;$('scValidate').checked=c.validate!==false;hzFill(c);$('scSec').value=c.max_per_sector??2;$('scDay').value=c.max_buys_per_day??3;$('scLoss').value=c.stop_after_loss_pct??0;$('scRsi').value=c.max_rsi??70;$('scG20').value=c.max_gain_20d??30;$('scGday').value=c.max_gain_today??5;$('scMinPos').value=c.min_position??20000;if($('scAgent').querySelector(`option[value="${c.agent||''}"]`))$('scAgent').value=c.agent||'';$('scOn').checked=!!c.on;$('scSell').checked=c.auto_sell!==false;
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
-    (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score}${b.alpha!=null?', alpha '+b.alpha:''}${b.pyramiding?', Pyramid 1/2':''})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
-  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Score / Alpha</th><th>RelVol</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.alpha!=null?` <span class="pill sec" title="Composite Alpha = 50% Blended + 30% NCCPL 5d Sector Rank + 20% RelVol">&alpha; ${x.alpha}</span>`:''}${x.fut_aligned?` <span class="fbadge align" title="${esc(x.fut_note||'REG + FUT aligned')}">REG+FUT +5</span>`:''}${x.fut_crowding?` <span class="fbadge crowd" title="${esc(x.fut_note||'Leveraged Retail Crowding')}">Retail Crowding</span>`:''}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td>${x.rvol!=null?(x.rvol>=2?`<b class="pos">${fmt(x.rvol,1)}x</b>`:fmt(x.rvol,1)+'x'):'-'}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
+    (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score}${b.alpha!=null?', alpha '+b.alpha:''}${b.archetype?', '+esc(b.archetype):''}${b.pyramiding?', Pyramid 1/2':''})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Score / Alpha</th><th>RelVol</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}${x.archetype?` <span class="tag con" title="Strategy archetype">${esc(x.archetype)}</span>`:''}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.alpha!=null?` <span class="pill sec" title="Composite Alpha = 50% Blended + 30% NCCPL 5d Sector Rank + 20% RelVol">&alpha; ${x.alpha}</span>`:''}${x.fut_aligned?` <span class="fbadge align" title="${esc(x.fut_note||'REG + FUT aligned')}">REG+FUT +5</span>`:''}${x.fut_crowding?` <span class="fbadge crowd" title="${esc(x.fut_note||'Leveraged Retail Crowding')}">Retail Crowding</span>`:''}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td>${x.rvol!=null?(x.rvol>=2?`<b class="pos">${fmt(x.rvol,1)}x</b>`:fmt(x.rvol,1)+'x'):'-'}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   loadPipe();clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
 const TIER_LABEL={low:'Low Risk',mid:'Medium Risk',high:'High Risk'};
@@ -1735,7 +1836,7 @@ function tierBody(){const [a,b,c]=tierSum();return{tier_low_pct:a,tier_mid_pct:b
 $('scRisk').onchange=tierShow;
 $('tPreset').onchange=()=>{const p=((S.scan&&S.scan.tiers&&S.scan.tiers.presets)||{cautious:[60,30,10],balanced:[40,40,20],growth:[25,45,30]})[$('tPreset').value];if(p){$('tLow').value=p[0];$('tMid').value=p[1];$('tHigh').value=p[2]}tierSum()};
 ['tLow','tMid','tHigh'].forEach(i=>$(i).oninput=()=>{const v=tierSum(),P=(S.scan&&S.scan.tiers&&S.scan.tiers.presets)||{cautious:[60,30,10],balanced:[40,40,20],growth:[25,45,30]};$('tPreset').value=Object.keys(P).find(k=>P[k].every((x,j)=>Math.abs(x-v[j])<0.01))||'custom'});
-function scBody(){return{...tierBody(),budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,max_score:+$('scMaxScore').value||0,pyramiding:$('scPyr').checked,pyramid_trigger_pct:+$('scPyrTrig').value||2.5,relvol_priority:$('scRelVol').checked,regime_scaling:$('scRegime').checked,score_lab_gate:$('scLabGate').checked,score_lab_value_fallback:$('scLabValue').checked,skip_extended:$('scExtended').checked,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_turnover:+$('scTurn').value||0,max_high_risk_pct:+$('scHiRisk').value||0,max_sector_pct:+$('scSecPct').value||0,validate:$('scValidate').checked,horizons:hzOn(),...hzBody(),max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
+function scBody(){return{...tierBody(),budget:+$('scBudget').value||0,max_positions:+$('scMax').value||5,risk:$('scRisk').value,min_score:+$('scMin').value||0,max_score:+$('scMaxScore').value||0,pyramiding:$('scPyr').checked,pyramid_trigger_pct:+$('scPyrTrig').value||2.5,relvol_priority:$('scRelVol').checked,regime_scaling:$('scRegime').checked,fee_edge_gate:$('scFeeEdge').checked,self_learning_weights:$('scSelfLearn').checked,score_lab_gate:$('scLabGate').checked,score_lab_value_fallback:$('scLabValue').checked,skip_extended:$('scExtended').checked,agent:$('scAgent').value,agent_min_score:+$('scAgentMin').value||0,min_turnover:+$('scTurn').value||0,max_high_risk_pct:+$('scHiRisk').value||0,max_sector_pct:+$('scSecPct').value||0,validate:$('scValidate').checked,horizons:hzOn(),...hzBody(),max_per_sector:+$('scSec').value||0,max_buys_per_day:+$('scDay').value||0,stop_after_loss_pct:+$('scLoss').value||0,max_rsi:+$('scRsi').value||0,max_gain_20d:+$('scG20').value||0,max_gain_today:+$('scGday').value||0,min_position:+$('scMinPos').value||0,on:$('scOn').checked,auto_sell:$('scSell').checked}}
 $('btnExport').onclick=async()=>{if(!S.pid)return toast('Create a profile first',true);const d=await act(()=>api('/api/settings/export/'+S.pid));if(!d)return;
   const nm=(d.profile.name||'profile').replace(/[^A-Za-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'')||'profile',a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));a.download=`psx-settings-${nm}-${d.exported_at.slice(0,10)}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
   $('bkMsg').textContent='Exported '+a.download+' (profile '+d.profile.name+').';toast('Settings exported')};

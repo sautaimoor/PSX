@@ -154,8 +154,9 @@ def allowed_horizons(cfg):
     return [h for h in horizon.HORIZONS if h in (got if isinstance(got, (list, tuple)) else horizon.HORIZONS)]
 
 
-def buy(pid, sym, comp, shares, source, why, cfg=None, hz=None):
-    """Place the buy with its horizon plan saved (target, stop-loss, trailing stop). Returns (trade, plan)."""
+def buy(pid, sym, comp, shares, source, why, cfg=None, hz=None, archetype="", regime=""):
+    """Place the buy with its horizon plan, strategy archetype, and market regime tag saved. Returns (trade, plan)."""
+    from . import auto_learner
     hz = hz or horizon.classify(sym, comp=comp, cfg=cfg)
     price = pkr(comp["price_p"])
     pl = horizon.plan(hz["horizon"], price, (hz.get("tech") or {}).get("atr"), cfg)
@@ -164,9 +165,13 @@ def buy(pid, sym, comp, shares, source, why, cfg=None, hz=None):
         stop_p = max(int(comp["price_p"] * 0.97), 1)
     if target_p <= comp["price_p"]:
         target_p = comp["price_p"] + 1
+    arch = archetype or auto_learner.classify_archetype(sym, comp=comp, hz=hz)
+    reg = regime or auto_learner.regime_tag()
     t = trading.place_order(pid, sym, "BUY", shares, source, why + f" | {pl['label']} plan: target {pl['target_pct']:g}%, "
-                            + (f"trailing stop {pl['trail_pct']:g}%" if pl["trail_pct"] else f"stop {pl['stop_pct']:g}%"),
-                            stop_p=stop_p, target_p=target_p, horizon=hz["horizon"], trail_pct=pl["trail_pct"])
+                            + (f"trailing stop {pl['trail_pct']:g}%" if pl["trail_pct"] else f"stop {pl['stop_pct']:g}%")
+                            + (f" | {arch}" if arch else ""),
+                            stop_p=stop_p, target_p=target_p, horizon=hz["horizon"], trail_pct=pl["trail_pct"],
+                            archetype=arch, regime=reg)
     return t, pl
 
 
@@ -246,7 +251,7 @@ def exits(pid, p, auto_sell, sell, note, cfg=None):
       - Stage 2 (Let Winners Run): trail the remaining 50% using the dynamic trailing stop below peak price, or exit
         immediately if Verdict flips to STRONG SELL or NCCPL institutional sector flow turns sharply negative.
     Returns the number of sales."""
-    from . import scanner
+    from . import auto_learner, scanner
     cfg = cfg if cfg is not None else scanner.get_cfg(pid)
     flows_5d = nccpl.sector_flows(5)
     n = 0
@@ -262,6 +267,11 @@ def exits(pid, p, auto_sell, sell, note, cfg=None):
         stage2 = bool(h.get("target_hit"))
         partial_on = bool(cfg.get(f"hz_{hz_key}_partial", True))
 
+        # Net P&L % against cost (after buy fee + estimated sell fee) for Time-Stop check
+        sell_fee_est = charges.total("SELL", h["shares"], int(h["px"]))
+        net_pl_pct = ((h["shares"] * int(h["px"]) - sell_fee_est) - int(h["cost_p"])) / int(h["cost_p"]) * 100.0 if h["cost_p"] else 0.0
+        hold_days = auto_learner.trading_days_held(h.get("opened"))
+
         why, sell_shares, enter_stage2 = None, h["shares"], False
         if stop and price <= stop:
             if h["trail_pct"] and h["peak_p"] and stop > pkr(h["stop_p"] or 0):
@@ -272,6 +282,10 @@ def exits(pid, p, auto_sell, sell, note, cfg=None):
                 why = f"{lab} stop reached: PKR {price:,.2f} hit risk-free breakeven stop of PKR {stop:,.2f} (Stage 2 exit)"
             else:
                 why = f"{lab} stop reached: PKR {price:,.2f} is at or under the stop of PKR {stop:,.2f}"
+        elif (hz_key == "short" and not stage2 and hold_days >= auto_learner.TIME_STOP_DAYS
+              and -auto_learner.TIME_STOP_BAND_PCT <= net_pl_pct <= auto_learner.TIME_STOP_BAND_PCT):
+            why = (f"Short-Term Time-Stop (Dead Money): held {hold_days} trading days with net P&L {net_pl_pct:+.2f}% "
+                   f"(within -{auto_learner.TIME_STOP_BAND_PCT:g}% to +{auto_learner.TIME_STOP_BAND_PCT:g}%) — exiting to recycle capital")
         elif stage2:
             sig = signals.best(h["symbol"])
             if sig and sig.get("verdict") == "STRONG SELL" and sig.get("reliable", 1):
@@ -292,6 +306,22 @@ def exits(pid, p, auto_sell, sell, note, cfg=None):
             else:
                 why = f"{lab} target reached: PKR {price:,.2f} is at or over PKR {target:,.2f}"
         if not why:
+            # Adaptive Breakeven + 1.5*ATR(14) Trail once unrealized gain hits +3.0%
+            if not (h["manual_lock"] and not p["manage_manual"]) and not h.get("be_locked") and h["shares"] > 0:
+                held_fee = trading._held_fee(h)
+                entry_p = max(1, int(round((int(h["cost_p"]) - held_fee) / h["shares"])))
+                gain_pct = (int(h["px"]) - entry_p) / entry_p * 100.0
+                if gain_pct >= auto_learner.BE_TRIGGER_PCT:
+                    be_stop_p = min(int(h["px"]) - 1, int(round(entry_p * auto_learner.BE_BUFFER_MULT)))
+                    atr_tr = auto_learner.atr_trail_pct(h["symbol"], fallback=h.get("trail_pct") or horizon.stage2_trail_pct(hz_key, cfg))
+                    with db.tx() as c:
+                        c.execute(
+                            "UPDATE holdings SET stop_p=MAX(COALESCE(stop_p,0),?), trail_pct=?, peak_p=MAX(COALESCE(peak_p,0),?), be_locked=1 "
+                            "WHERE profile_id=? AND symbol=?",
+                            (be_stop_p, atr_tr, int(h["px"]), pid, h["symbol"]),
+                        )
+                    note(f"{h['symbol']}: +{gain_pct:.2f}% gain reached — stop moved to fee-covered breakeven PKR {pkr(be_stop_p):,.2f} "
+                         f"(Entry x 1.005) with 1.5x ATR(14) trail ({atr_tr:g}%)", "ok")
             continue
         if h["manual_lock"] and not p["manage_manual"]:
             continue                                              # a hand-bought position: the stop/target alert tells you, you decide

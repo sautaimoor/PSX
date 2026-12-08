@@ -25,13 +25,15 @@ CREATE TABLE IF NOT EXISTS profiles(
 CREATE TABLE IF NOT EXISTS holdings(
   profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, shares INTEGER NOT NULL, cost_p INTEGER NOT NULL,
   manual_lock INTEGER DEFAULT 0, opened TEXT, fee_p INTEGER, stop_p INTEGER, target_p INTEGER, stop_hit INTEGER DEFAULT 0, target_hit INTEGER DEFAULT 0,
-  horizon TEXT, trail_pct REAL, peak_p INTEGER,
+  horizon TEXT, trail_pct REAL, peak_p INTEGER, archetype TEXT DEFAULT '', regime TEXT DEFAULT '', be_locked INTEGER DEFAULT 0,
   PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS trades(
   id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, epoch INTEGER NOT NULL,
   ts TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL, shares INTEGER NOT NULL,
   price_p INTEGER NOT NULL, fee_p INTEGER NOT NULL, source TEXT NOT NULL, reason TEXT,
-  realized_p INTEGER DEFAULT 0, charges_json TEXT, buy_fee_p INTEGER, buy_fee_est INTEGER DEFAULT 0);
+  realized_p INTEGER DEFAULT 0, charges_json TEXT, buy_fee_p INTEGER, buy_fee_est INTEGER DEFAULT 0,
+  archetype TEXT DEFAULT '', regime TEXT DEFAULT '', hold_days INTEGER DEFAULT 0, entry_ts TEXT DEFAULT '',
+  horizon TEXT DEFAULT '', exit_kind TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS watchlist(profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS cooldowns(profile_id INTEGER NOT NULL, symbol TEXT NOT NULL, until TEXT NOT NULL, PRIMARY KEY(profile_id, symbol));
 CREATE TABLE IF NOT EXISTS signals(
@@ -128,7 +130,8 @@ def init():
             c.execute("ALTER TABLE holdings ADD COLUMN fee_p INTEGER")                          # upgrade: charges inside the cost (NULL = unknown, estimated)
         have_h = [r[1] for r in c.execute("PRAGMA table_info(holdings)").fetchall()]
         for col, ddl in (("stop_p", "INTEGER"), ("target_p", "INTEGER"), ("stop_hit", "INTEGER DEFAULT 0"), ("target_hit", "INTEGER DEFAULT 0"),
-                         ("horizon", "TEXT"), ("trail_pct", "REAL"), ("peak_p", "INTEGER")):
+                         ("horizon", "TEXT"), ("trail_pct", "REAL"), ("peak_p", "INTEGER"),
+                         ("archetype", "TEXT DEFAULT ''"), ("regime", "TEXT DEFAULT ''"), ("be_locked", "INTEGER DEFAULT 0")):
             if col not in have_h:
                 c.execute(f"ALTER TABLE holdings ADD COLUMN {col} {ddl}")                       # upgrade: the stop-loss and target saved with a position
         have_t = [r[1] for r in c.execute("PRAGMA table_info(trades)").fetchall()]
@@ -138,6 +141,10 @@ def init():
             c.execute("ALTER TABLE trades ADD COLUMN buy_fee_est INTEGER DEFAULT 0")              # upgrade: 1 when the buy charges were estimated, not recorded
         if "buy_fee_p" not in have_t:
             c.execute("ALTER TABLE trades ADD COLUMN buy_fee_p INTEGER")                        # upgrade: buy-side charges inside the cost of the shares sold
+        for col, ddl in (("archetype", "TEXT DEFAULT ''"), ("regime", "TEXT DEFAULT ''"), ("hold_days", "INTEGER DEFAULT 0"),
+                         ("entry_ts", "TEXT DEFAULT ''"), ("horizon", "TEXT DEFAULT ''"), ("exit_kind", "TEXT DEFAULT ''")):
+            if col not in have_t:
+                c.execute(f"ALTER TABLE trades ADD COLUMN {col} {ddl}")
         if "scope" not in [r[1] for r in c.execute("PRAGMA table_info(api_tokens)").fetchall()]:
             c.execute("ALTER TABLE api_tokens ADD COLUMN scope TEXT DEFAULT 'read'")          # upgrade: existing tokens stay view-only
         have_nf = [r[1] for r in c.execute("PRAGMA table_info(nccpl_flows)").fetchall()]

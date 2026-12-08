@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import backup, dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
+from . import auto_learner, backup, dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
 from .util import pkr, iso, safe_symbol, age_minutes, to_p
 
 log = logging.getLogger("psx.web")
@@ -656,6 +656,27 @@ def create_app():
         if started:
             db.log_event(pid, "user", "Pressed 'Scan & buy now'")
         return {"started": started}
+
+    # ---------- self-learning auto-buy & diagnostic tuning log ----------
+    @app.get("/api/learner/<int:pid>")
+    @api
+    def learner_dashboard(pid):
+        return auto_learner.dashboard(pid)
+
+    @app.get("/api/learner/<int:pid>/tuning-log.md")
+    def learner_tuning_log(pid):
+        try:
+            p = trading.get_profile(pid)
+            md = auto_learner.tuning_log_markdown(pid)
+        except (trading.OrderError, ValueError, KeyError) as e:
+            return jsonify(error=str(e)), 400
+        safe = "".join(ch if ch.isalnum() else "-" for ch in (p.get("name") or "profile")).strip("-")[:32] or "profile"
+        day = iso()[:10]
+        return Response(
+            md,
+            mimetype="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="psx-ai-tuning-log-{safe}-{day}.md"'},
+        )
 
     @app.get("/api/whatsapp/groups")
     @api
