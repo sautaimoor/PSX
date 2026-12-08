@@ -2348,8 +2348,8 @@ class TestNccpl(Base):
     def test_sector_rows_and_summary_rows(self):
         flows = self.nc.parse_page(NC_PAGE)["flows"]
         sec = [r for r in flows if r["kind"] == "fipi_sector"]
-        self.assertEqual((sec[0]["sec_code"], sec[0]["sector"], sec[0]["market"]), ("S0026", "Commercial Banks", "NDM" if False else "REG"))
-        self.assertEqual({r["market"] for r in sec}, {"REG"})                                         # sector tables keep the regular market only: no TOTAL, BNB, NDM or FUT rows
+        self.assertTrue(any((r["sec_code"], r["sector"], r["market"]) == ("S0026", "Commercial Banks", "REG") for r in sec))
+        self.assertTrue({r["market"] for r in sec} <= set(self.nc.SECTOR_MARKETS))                    # keeps actionable markets (REG/NDM/FUT/GEM/BNB), drops TOTAL/GRAND-TOTAL
         self.assertTrue(all(r["sec_code"] for r in sec))
         sm = {(r["kind"], r["client"], r["market"]): r for r in flows if r["kind"].endswith("_sum")}
         self.assertEqual(sm[("fipi_sum", "FOREIGN CORPORATES", "EQUITY")]["net_val"], 11001805.0)
@@ -2733,8 +2733,8 @@ class TestNccplXml(Base):
     def test_the_real_file_is_read_in_full_and_dated_by_its_own_date_boxes(self):
         p = self.nc.parse_xml(self.xml)
         self.assertEqual(p["date"], "2026-12-04")                                                           # the file is named ..._20261205 but holds Friday 4 December
-        self.assertEqual(p["tables"], {"fipi": 10, "fipi_sector": 24, "lipi": 37, "lipi_sector": 68, "fipi_sum": 5, "lipi_sum": 16})   # sector tables: REG rows only; the debt total under the debt rows is left out
-        self.assertEqual(len(p["flows"]), 160)
+        self.assertEqual(p["tables"], {"fipi": 10, "fipi_sector": 37, "lipi": 37, "lipi_sector": 121, "fipi_sum": 5, "lipi_sum": 16})   # sector tables: all 5 markets (REG/FUT/NDM/GEM/BNB), TOTAL/GRAND-TOTAL skipped
+        self.assertEqual(len(p["flows"]), 226)
         self.assertEqual({r["date"] for r in p["flows"]}, {"2026-12-04"})
         self.assertEqual(p["notes"], [])
         g = {(r["kind"], r["client"], r["market"]): r for r in p["flows"]}
@@ -2745,12 +2745,12 @@ class TestNccplXml(Base):
         self.assertEqual(g[("fipi_sum", "ALL", "TOTAL")]["buy_val"], 2930856298.0)
         self.assertEqual(g[("fipi", "FOREIGN CORPORATES", "NDM")]["sell_val"], -510503350.0)
         sec = [r for r in p["flows"] if r["kind"].endswith("_sector")]
-        self.assertTrue(sec and all(r["market"] == "REG" and r["sec_code"] and r["client"] != "ALL" for r in sec))     # no BNB, FUT, NDM, GEM or total row in a sector table
+        self.assertTrue(sec and all(r["market"] in self.nc.SECTOR_MARKETS and r["sec_code"] and r["client"] != "ALL" for r in sec))     # all actionable markets kept, no TOTAL / GRAND-TOTAL
         tot = [r for r in p["flows"] if r["kind"] == "lipi" and r["market"] == "TOTAL"]
         self.assertTrue(tot and all(r["sec_code"] == "" and r["sector"] == "" and r["client"] != "ALL" for r in tot))     # empty cells in a total row stay with their client
-        self.assertEqual(self.nc.save(p), {"var": 0, "flows": 160, "mfs": 0, "settle": 0})
+        self.assertEqual(self.nc.save(p), {"var": 0, "flows": 226, "mfs": 0, "settle": 0})
         self.nc.save(p)
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 160)                            # the same day again replaces it
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows")["n"], 226)                            # the same day again replaces it
         s = self.nc.summary()
         self.assertEqual(s["flow_date"], "2026-12-04")
         self.assertEqual([r["client"] for r in s["flows"]["fipi"]][-1], "ALL")
@@ -2804,7 +2804,7 @@ class TestNccplXml(Base):
         self.assertEqual((r["read"], r["failed"], r["waiting"]), (2, 0, 0))
         self.assertIn("2026-12-03", r["messages"][0])                                                       # oldest first
         self.assertIn("2026-12-04", r["messages"][1])
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 160)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 226)
         self.assertEqual(sorted(p.name for p in self.inbox.iterdir() if p.is_file()),
                          ["NCCPL_FIPI_LIPI_20261204.xml", "NCCPL_FIPI_LIPI_20261205.xml", "README.txt", "notes.txt"])      # nothing moved or deleted
         self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 0, "messages": []})        # nothing is read twice
@@ -2813,7 +2813,7 @@ class TestNccplXml(Base):
         self.assertIn("data of 2026-12-04", " ".join(st["done"]))
         self.assertTrue(self.nc.status()["last"]["ok"] and self.nc.status()["last"]["engine"] == "xml")
         self.assertEqual(self.nc.run_inbox(quiet=0, force=True)["read"], 2)                                  # "Scan folder now" reads them again on purpose
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 160)     # ... and nothing is doubled
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 226)     # ... and nothing is doubled
         # the next day's file arrives
         self.drop("NCCPL_FIPI_LIPI_20261206.xml", self.day_xml("2026-12-05", 7), age=60)
         self.assertEqual(self.nc.status()["inbox"]["waiting"], ["NCCPL_FIPI_LIPI_20261206.xml"])
@@ -2853,14 +2853,18 @@ class TestNccplXml(Base):
         self.drop("NCCPL_FIPI_LIPI_20261205.xml", self.xml)
         self.nc.run_inbox()
         mk = {(r["kind"], r["market"]) for r in db.rows("SELECT DISTINCT kind, market FROM nccpl_flows WHERE kind LIKE '%\\_sector' ESCAPE '\\'")}
-        self.assertEqual(mk, {("fipi_sector", "REG"), ("lipi_sector", "REG")})
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE sector LIKE '%Debt%' OR sec_code='S0036'")["n"], 0)       # no bond (BNB) sector
+        self.assertEqual(mk, {("fipi_sector", "REG"), ("fipi_sector", "FUT"), ("fipi_sector", "NDM"),
+                              ("lipi_sector", "REG"), ("lipi_sector", "FUT"), ("lipi_sector", "NDM"),
+                              ("lipi_sector", "GEM"), ("lipi_sector", "BNB")})
+        # BNB / S0036 is stored for KPI tracking but strictly isolated from equity sector scores and tables
+        self.assertNotIn("S0036", self.nc.sector_flows()["sectors"])
+        self.assertNotIn("Debt Market", [x["sector"] for x in self.nc.summary()["flows"]["sectors"]])
         db.rows("SELECT 1")
         with db.tx() as c:                                                                                     # a leftover row of an earlier, longer version of the same day
             c.execute("INSERT INTO nccpl_flows(date,kind,client,sec_code,sector,market,net_val) VALUES('2026-12-04','fipi_sector','OLD','S9999','Old','REG',1)")
         self.nc.run_inbox(quiet=0, force=True)
         self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE client='OLD'")["n"], 0)              # re-reading the date replaces it as a whole
-        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 160)
+        self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 226)
 
     def test_the_folder_is_scanned_on_start_then_monday_to_friday_at_1930_and_2030(self):
         from datetime import datetime

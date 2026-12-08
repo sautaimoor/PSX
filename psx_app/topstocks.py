@@ -135,19 +135,37 @@ def _liquidity_points(turnover, rvol):
 
 
 def _flow_for(c, flows, maxabs):
-    """The NCCPL view of one stock's sector: (points 0-100, details for the screen)."""
+    """The NCCPL view of one stock's sector: (points 0-100, details for the screen).
+    Incorporates Futures (FUT) divergence: flags Leveraged Retail Crowding (-10 flow pts warning)
+    and boosts (+10 flow pts) when REG institutional inflow aligns with Broker Prop / Overseas FUT inflow."""
     code, short = nccpl.sector_for(c["sector"])
     d = {"sector": short, "nccpl_sector": nccpl.NCCPL_SECTORS.get(code), "code": code, "available": bool(flows["available"]), "days": flows["days_used"],
          "days_wanted": flows["days_wanted"], "inst": None, "retail": None, "inst_label": "No data", "retail_label": "No data", "tone": "none",
-         "inst_bar": 0, "retail_bar": 0}
+         "inst_bar": 0, "retail_bar": 0, "foreign_smart": None, "local_inst": None, "broker_prop": None,
+         "implied_buy_px": None, "fut_retail": None, "fut_smart": None,
+         "fut_signal": "neutral", "fut_crowding": False, "fut_aligned": False, "fut_note": ""}
     if not flows["available"]:
         return 50.0, d
     sec = flows["sectors"].get(code) or {"inst": 0.0, "retail": 0.0}
     inst, retail = sec["inst"], sec["retail"]
     big = max(abs(inst), abs(retail), 1.0)
-    d.update(inst=inst, retail=retail, inst_label=money(inst, True), retail_label=money(retail, True), tone="up" if inst > 0 else "down" if inst < 0 else "flat",
-             inst_bar=round(abs(inst) / big * 100), retail_bar=round(abs(retail) / big * 100))
-    return round(50 + 50 * inst / maxabs, 1) if maxabs else 50.0, d
+    crowding = bool(sec.get("fut_crowding"))
+    aligned = bool(sec.get("fut_aligned"))
+    d.update(
+        inst=inst, retail=retail, inst_label=money(inst, True), retail_label=money(retail, True),
+        tone="up" if inst > 0 else "down" if inst < 0 else "flat",
+        inst_bar=round(abs(inst) / big * 100), retail_bar=round(abs(retail) / big * 100),
+        foreign_smart=sec.get("foreign_smart"), local_inst=sec.get("local_inst"), broker_prop=sec.get("broker_prop"),
+        implied_buy_px=sec.get("implied_buy_px"),
+        fut_retail=sec.get("fut_retail"), fut_smart=sec.get("fut_smart"),
+        fut_signal=sec.get("fut_signal") or "neutral", fut_crowding=crowding, fut_aligned=aligned, fut_note=sec.get("fut_note") or "",
+    )
+    pts = (50.0 + 50.0 * inst / maxabs) if maxabs else 50.0
+    if aligned:
+        pts = _clamp(pts + 10.0)
+    elif crowding:
+        pts = _clamp(pts - 10.0)
+    return round(pts, 1), d
 
 
 def _thesis(c, sig, st, turnover, rvol, flow, tier):
@@ -166,6 +184,8 @@ def _thesis(c, sig, st, turnover, rvol, flow, tier):
         where = "stocks outside the main NCCPL sectors" if flow["code"] == nccpl.OTHER_SECTOR else f"the {flow['sector']} sector"
         three = (f"Smart money: institutions net {w} {money(abs(flow['inst']))} in {where} over {flow['days']} day{'s' if flow['days'] != 1 else ''}, "
                  f"while retail investors net {'bought' if flow['retail'] > 0 else 'sold'} {money(abs(flow['retail']))}.")
+        if flow.get("fut_note"):
+            three += " " + flow["fut_note"] + "."
     else:
         three = "Smart money: no NCCPL sector data saved yet, so this part of the score stays neutral."
     return [one, two, three]

@@ -145,8 +145,41 @@ MONTHS = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", 
 SYM_RE = re.compile(r"[A-Z0-9][A-Z0-9\-]{0,19}")
 DEBT_RE = re.compile(r"^P\d{2}[A-Z]{3}")           # government debt securities such as P01GHS020927: not stocks
 TOTALS = ("TOTAL", "GRAND-TOTAL", "GRAND TOTAL")
-EQUITY_MARKETS = ("REG", "NDM", "GEM")             # cash-market codes; FUT (futures) and BNB (bonds) are not stock flows
+EQUITY_MARKETS = ("REG", "NDM", "GEM")             # cash-market codes; FUT (futures) and BNB (bonds) are separated from cash stock flows
+SECTOR_MARKETS = ("REG", "FUT", "NDM", "GEM", "BNB")
 DEBT_SECTOR = "S0036"
+
+# Client group classification (4 actionable groups replacing crude Foreign vs Local mirror)
+FOREIGN_SMART = ("FOREIGN CORPORATES", "FOREIGN INDIVIDUAL", "OVERSEAS PAKISTANI")
+LOCAL_INSTITUTIONS = ("MUTUAL FUNDS", "BANKS / DFI", "INSURANCE COMPANIES", "NBFC", "COMPANIES", "OTHER ORGANIZATION")
+BROKER_PROP = ("BROKER PROPRIETARY TRADING",)
+RETAIL = ("INDIVIDUALS",)
+INSTITUTIONS = ("MUTUAL FUNDS", "FOREIGN CORPORATES", "BANKS / DFI", "INSURANCE COMPANIES")
+SMART_INSTITUTIONS = FOREIGN_SMART + LOCAL_INSTITUTIONS
+
+CLIENT_GROUP_MAP = {
+    **{c: "foreign_smart" for c in FOREIGN_SMART},
+    **{c: "local_inst" for c in LOCAL_INSTITUTIONS},
+    **{c: "broker_prop" for c in BROKER_PROP},
+    **{c: "retail" for c in RETAIL},
+}
+FUT_CROWDING_MIN_PKR = 1_000_000.0                 # Individuals FUT net buy threshold while institutions sell REG
+FUT_ALIGN_MIN_PKR = 1_000_000.0                    # Broker prop + Overseas FUT net buy threshold confirming REG institutional inflow
+
+
+def client_group_of(client):
+    """'foreign_smart' | 'local_inst' | 'broker_prop' | 'retail' | '' for a client type string."""
+    return CLIENT_GROUP_MAP.get((client or "").strip().upper(), "")
+
+
+def implied_price(val, vol):
+    """Implied execution price (PKR/share) = abs(value) / abs(volume), or None when volume is zero/missing."""
+    if val is None or vol is None:
+        return None
+    v = abs(float(vol))
+    if v <= 0:
+        return None
+    return round(abs(float(val)) / v, 2)
 
 # where each table lives on the page: (kind, [ids of the table or of the pane around it])
 TABLES = [
@@ -323,16 +356,23 @@ def parse_flows(kind, heads, body, date):
             continue                                       # the total under the debt rows: debt is not part of this app's equity figures
         if cell:
             client = cell                                  # a blank client cell means "same client as the row above"
-        if kind.endswith("_sector") and market != "REG":
-            continue                                       # sector tables keep the regular market only: BNB (bonds), FUT, NDM, GEM and the TOTAL / GRAND-TOTAL rows are dropped
+        if kind.endswith("_sector"):
+            if market in TOTALS or market not in SECTOR_MARKETS:
+                continue                                   # keep ALL 5 actionable market types (REG, FUT, NDM, GEM, BNB); skip TOTAL / GRAND-TOTAL summary rows
         # GRAND-TOTAL is everybody; in a summary table the TOTAL row is everybody too, while in the by-client tables it is that client's subtotal
         row_client = "ALL" if market == "GRAND-TOTAL" or (kind.endswith("_sum") and market == "TOTAL") else client
         if not row_client:
             continue
         sec = get("sec_code")
+        bv, bval = num(get("buy_vol")), num(get("buy_val"))
+        sv, sval = num(get("sell_vol")), num(get("sell_val"))
+        nv, nval, usd = num(get("net_vol")), num(get("net_val")), num(get("usd"))
         row = {"date": date, "kind": kind, "client": row_client, "sec_code": "" if sec.strip("-") == "" else sec, "sector": get("sector") if get("sector").strip("-") else "",
-               "market": market, "buy_vol": num(get("buy_vol")), "buy_val": num(get("buy_val")), "sell_vol": num(get("sell_vol")),
-               "sell_val": num(get("sell_val")), "net_vol": num(get("net_vol")), "net_val": num(get("net_val")), "usd": num(get("usd"))}
+               "market": market, "buy_vol": bv, "buy_val": bval, "sell_vol": sv, "sell_val": sval,
+               "net_vol": nv, "net_val": nval, "usd": usd,
+               "client_group": client_group_of(row_client),
+               "implied_buy_px": implied_price(bval, bv),
+               "implied_sell_px": implied_price(sval, sv)}
         if row["buy_val"] is None and row["sell_val"] is None and row["net_val"] is None:
             continue
         out.append(row)
@@ -429,7 +469,7 @@ Drop the daily NCCPL XML file here. The name must look like NCCPL_FIPI_LIPI_2026
   and when you press "Scan folder now". Every file that is new or has changed is read, oldest first.
 - A file is read once it has not changed for 10 seconds. A file that does not match the name above is ignored.
 - Your files are never moved, renamed or deleted.
-- Only the regular market (REG) rows of the FIPI and LIPI sector tables are kept; bond (BNB) and total rows are ignored.
+- All actionable market types (REG, FUT, NDM, GEM, BNB) of the FIPI and LIPI sector tables are stored; TOTAL / GRAND-TOTAL summary rows are skipped, and BNB (debt/bonds) is strictly isolated from equity sector scores.
 - The trade date is taken from inside the file, not from the file name. Reading the same trade date again replaces it, so nothing is doubled.
 """
 FILE_RE = re.compile(r"^NCCPL_FIPI_LIPI_(20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[^/\\]*\.xml$", re.I)
@@ -743,10 +783,13 @@ def save(parsed):
                       (r["date"], r["symbol"], r["var_value"], r["haircut"], r["avg26"], r["acc_qty"], r["half_hour"], r["free_float"]))
             n["var"] += 1
         for r in parsed["flows"]:
-            c.execute("INSERT OR REPLACE INTO nccpl_flows(date,kind,client,sec_code,sector,market,buy_vol,buy_val,sell_vol,sell_val,net_vol,net_val,usd,date_guess) "
-                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+            cg = r.get("client_group") if r.get("client_group") is not None else client_group_of(r.get("client"))
+            ibp = r.get("implied_buy_px") if "implied_buy_px" in r else implied_price(r.get("buy_val"), r.get("buy_vol"))
+            isp = r.get("implied_sell_px") if "implied_sell_px" in r else implied_price(r.get("sell_val"), r.get("sell_vol"))
+            c.execute("INSERT OR REPLACE INTO nccpl_flows(date,kind,client,sec_code,sector,market,buy_vol,buy_val,sell_vol,sell_val,net_vol,net_val,usd,date_guess,client_group,implied_buy_px,implied_sell_px) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)",
                       (r["date"], r["kind"], r["client"], r["sec_code"], r["sector"], r["market"], r["buy_vol"], r["buy_val"], r["sell_vol"], r["sell_val"],
-                       r["net_vol"], r["net_val"], r["usd"]))
+                       r["net_vol"], r["net_val"], r["usd"], cg, ibp, isp))
             n["flows"] += 1
         for r in parsed["mfs"]:
             c.execute("INSERT OR REPLACE INTO nccpl_mfs(date,symbol,name,open_vol,open_val,release_vol,release_val,takeup_vol,takeup_val,markup,net_vol,net_val,net_pct,"
@@ -758,6 +801,13 @@ def save(parsed):
             c.execute("INSERT OR REPLACE INTO nccpl_settle(date,symbol,name,trade_vol,trade_val,uin_vol,uin_val,pct_vol,pct_val) VALUES(?,?,?,?,?,?,?,?,?)",
                       (r["date"], r["symbol"], r["name"], r["trade_vol"], r["trade_val"], r["uin_vol"], r["uin_val"], r["pct_vol"], r["pct_val"]))
             n["settle"] += 1
+    if n["flows"]:
+        try:
+            from . import horizon, topstocks
+            horizon.clear_cache()
+            topstocks._cache.clear()
+        except Exception:
+            pass
     return n
 
 
@@ -895,8 +945,6 @@ OTHER_NAMES = {"0801": "Automobile", "0802": "Auto Parts", "0803": "Cable & Elec
                "0819": "Modarabas", "0822": "Paper & Packaging", "0823": "Pharma", "0825": "Refinery", "0826": "Sugar", "0827": "Synthetic & Rayon",
                "0830": "Textile Spinning", "0831": "Textile Weaving", "0832": "Tobacco", "0833": "Transport", "0834": "Vanaspati", "0835": "Woollen",
                "0836": "REITs", "0837": "ETFs", "0838": "Property", "0839": "Apparel"}
-INSTITUTIONS = ("MUTUAL FUNDS", "FOREIGN CORPORATES", "BANKS / DFI", "INSURANCE COMPANIES")
-RETAIL = ("INDIVIDUALS",)
 _NAME_TO_CODE = {_norm(v.replace(" and ", " & ")): k for k, v in NCCPL_SECTORS.items()}
 _NAME_TO_CODE.update({_norm(v): k for k, v in NCCPL_SECTORS.items()})
 
@@ -917,34 +965,100 @@ def sector_for(raw):
 
 
 def sector_flows(days=FLOW_DAYS):
-    """Institutions against retail, per sector, summed over the newest `days` saved trading days.
+    """Granular institutional vs retail cash (REG) flows + Futures (FUT) divergence per sector over the newest `days` saved trading days.
 
-    Only the regular market (MARKET TYPE = REG) counts: futures (FUT), the odd-lot/deliverable-future markets (NDM, GEM), the debt market (BNB, sector S0036)
-    and the TOTAL / GRAND-TOTAL rows are left out. Institutions = mutual funds + foreign corporates + banks/DFIs + insurance companies; retail = individuals.
-    Net = bought minus sold in PKR (positive: they bought more than they sold).
-    Returns {available, dates, days_used, days_wanted, sectors: {code: {code, sector, inst, retail, parts}}, top_inflow, top_outflow}.
+    STRICT ISOLATION: BNB (Debt Market, S0036) and TOTAL/GRAND-TOTAL rows are NEVER included in equity sector scores.
+    - Cash equity score (`inst`, `foreign_smart`, `local_inst`, `broker_prop`, `retail`, implied institutional prices): MARKET TYPE = 'REG'.
+    - Futures divergence (`fut_retail`, `fut_broker`, `fut_overseas`, `fut_smart`, `fut_crowding`, `fut_aligned`): MARKET TYPE = 'FUT'.
     """
     out = {"available": False, "dates": [], "days_used": 0, "days_wanted": days, "sectors": {}, "top_inflow": None, "top_outflow": None}
     dates = [r["d"] for r in db.rows("SELECT DISTINCT date d FROM nccpl_flows WHERE kind IN ('fipi_sector','lipi_sector') AND market='REG' "
-                                       "ORDER BY date DESC LIMIT ?", (days,))]
+                                       "AND sec_code<>'' AND sec_code<>? ORDER BY date DESC LIMIT ?", (DEBT_SECTOR, days))]
     if not dates:
         return out
-    clients = INSTITUTIONS + RETAIL
-    dmark, cmark = ",".join("?" * len(dates)), ",".join("?" * len(clients))
-    rows = db.rows(f"SELECT sec_code, MAX(sector) sector, client, SUM(net_val) n FROM nccpl_flows WHERE kind IN ('fipi_sector','lipi_sector') AND market='REG' "
-                   f"AND sec_code<>'' AND sec_code<>'S0036' AND date IN ({dmark}) AND client IN ({cmark}) GROUP BY sec_code, client",
-                   tuple(dates) + clients)
+    dmark = ",".join("?" * len(dates))
+    reg_rows = db.rows(
+        f"SELECT sec_code, MAX(sector) sector, client, SUM(COALESCE(buy_vol,0)) bv, SUM(COALESCE(buy_val,0)) bval, "
+        f"SUM(COALESCE(sell_vol,0)) sv, SUM(COALESCE(sell_val,0)) sval, SUM(COALESCE(net_val,0)) n "
+        f"FROM nccpl_flows WHERE kind IN ('fipi_sector','lipi_sector') AND market='REG' "
+        f"AND sec_code<>'' AND sec_code<>? AND client<>'ALL' AND date IN ({dmark}) GROUP BY sec_code, client",
+        (DEBT_SECTOR,) + tuple(dates),
+    )
     secs = {}
-    for r in rows:
-        sec = secs.setdefault(r["sec_code"], {"code": r["sec_code"], "sector": r["sector"] or NCCPL_SECTORS.get(r["sec_code"], r["sec_code"]), "inst": 0.0, "retail": 0.0, "parts": {}})
-        v = float(r["n"] or 0)
-        sec["parts"][r["client"]] = v
-        if r["client"] in INSTITUTIONS:
+    inst_px_acc = {}  # sec_code -> [buy_val, buy_vol, sell_val, sell_vol] across institutional buyers/sellers
+    for r in reg_rows:
+        code = r["sec_code"]
+        sec = secs.setdefault(code, {
+            "code": code, "sector": r["sector"] or NCCPL_SECTORS.get(code, code),
+            "inst": 0.0, "retail": 0.0, "foreign_smart": 0.0, "local_inst": 0.0, "broker_prop": 0.0,
+            "implied_buy_px": None, "implied_sell_px": None,
+            "fut_retail": 0.0, "fut_broker": 0.0, "fut_overseas": 0.0, "fut_smart": 0.0,
+            "fut_crowding": False, "fut_aligned": False, "fut_signal": "neutral", "fut_note": "",
+            "parts": {},
+        })
+        cl = (r["client"] or "").upper()
+        v = float(r["n"] or 0.0)
+        if cl in INSTITUTIONS or cl in RETAIL:
+            sec["parts"][cl] = v
+        if cl in INSTITUTIONS:
             sec["inst"] += v
-        else:
+        grp = client_group_of(cl)
+        if grp == "foreign_smart":
+            sec["foreign_smart"] += v
+        elif grp == "local_inst":
+            sec["local_inst"] += v
+        elif grp == "broker_prop":
+            sec["broker_prop"] += v
+        elif grp == "retail":
             sec["retail"] += v
-    for sec in secs.values():
-        sec["inst"], sec["retail"] = round(sec["inst"], 2), round(sec["retail"], 2)
+        if grp in ("foreign_smart", "local_inst"):
+            acc = inst_px_acc.setdefault(code, [0.0, 0.0, 0.0, 0.0])
+            acc[0] += abs(float(r["bval"] or 0.0))
+            acc[1] += abs(float(r["bv"] or 0.0))
+            acc[2] += abs(float(r["sval"] or 0.0))
+            acc[3] += abs(float(r["sv"] or 0.0))
+
+    # Futures (FUT) positioning over the same trading dates (strictly excluding S0036 / BNB)
+    fut_rows = db.rows(
+        f"SELECT sec_code, MAX(sector) sector, client, SUM(COALESCE(net_val,0)) n, SUM(COALESCE(net_vol,0)) nv "
+        f"FROM nccpl_flows WHERE kind IN ('fipi_sector','lipi_sector') AND market='FUT' "
+        f"AND sec_code<>'' AND sec_code<>? AND client<>'ALL' AND date IN ({dmark}) GROUP BY sec_code, client",
+        (DEBT_SECTOR,) + tuple(dates),
+    )
+    for r in fut_rows:
+        code = r["sec_code"]
+        if code not in secs:
+            continue
+        sec = secs[code]
+        cl = (r["client"] or "").upper()
+        v = float(r["n"] or 0.0)
+        if cl == "INDIVIDUALS":
+            sec["fut_retail"] += v
+        elif cl == "BROKER PROPRIETARY TRADING":
+            sec["fut_broker"] += v
+        elif cl == "OVERSEAS PAKISTANI":
+            sec["fut_overseas"] += v
+
+    for code, sec in secs.items():
+        for k in ("inst", "retail", "foreign_smart", "local_inst", "broker_prop", "fut_retail", "fut_broker", "fut_overseas"):
+            sec[k] = round(sec[k], 2)
+        sec["fut_smart"] = round(sec["fut_broker"] + sec["fut_overseas"], 2)
+        acc = inst_px_acc.get(code)
+        if acc:
+            sec["implied_buy_px"] = implied_price(acc[0], acc[1])
+            sec["implied_sell_px"] = implied_price(acc[2], acc[3])
+        # Futures divergence signals
+        if sec["fut_retail"] >= FUT_CROWDING_MIN_PKR and sec["inst"] < 0:
+            sec["fut_crowding"] = True
+            sec["fut_signal"] = "crowding"
+            sec["fut_note"] = (f"Leveraged Retail Crowding: Individuals net bought +PKR {sec['fut_retail'] / 1e6:,.1f}M in FUT "
+                               f"while institutions net sold -PKR {abs(sec['inst']) / 1e6:,.1f}M in REG")
+        elif sec["inst"] > 0 and sec["fut_smart"] >= FUT_ALIGN_MIN_PKR:
+            sec["fut_aligned"] = True
+            sec["fut_signal"] = "aligned"
+            sec["fut_note"] = (f"REG + FUT Aligned: Institutions bought +PKR {sec['inst'] / 1e6:,.1f}M in REG "
+                               f"and Broker Prop / Overseas added +PKR {sec['fut_smart'] / 1e6:,.1f}M in FUT")
+
     out.update(available=bool(secs), dates=sorted(dates), days_used=len(dates), sectors=secs)
     named = [x for x in secs.values() if x["code"] != OTHER_SECTOR] or list(secs.values())
     if named:
@@ -993,18 +1107,202 @@ def signals_for(symbols):
 
 
 def _flow_block(date):
-    """Market-level flows of the day, from the summary tables: each client type, equity only, and the totals."""
+    """Market-level flows of the day: FIPI/LIPI summary cards, Top KPI strip (Net Equity Flow, Debt/BNB Liquidity Shift,
+    Total Block Deals NDM), 4-group Cash REG Sector Moves with Implied Avg Buy Price, Negotiated Block Deals (NDM),
+    and Futures (FUT) Positioning by Sector. BNB is strictly isolated from equity sector metrics."""
     out = {}
     for kind in ("fipi_sum", "lipi_sum"):
         rows = db.rows("SELECT * FROM nccpl_flows WHERE date=? AND kind=? ORDER BY (client='ALL'), client, market", (date, kind))
         out[kind[:4]] = [{"client": r["client"], "segment": r["market"], "buy": r["buy_val"], "sell": r["sell_val"], "net": r["net_val"], "usd": r["usd"]}
                          for r in rows if r["market"] in ("EQUITY", "TOTAL")]
+
+    # 1) Cash REG sector moves (strictly excluding BNB / S0036)
+    reg_rows = db.rows(
+        "SELECT kind, client, sec_code, sector, buy_vol, buy_val, sell_vol, sell_val, net_vol, net_val, usd "
+        "FROM nccpl_flows WHERE date=? AND kind IN ('fipi_sector','lipi_sector') AND market='REG' "
+        "AND sec_code<>'' AND sec_code<>? AND client<>'ALL'",
+        (date, DEBT_SECTOR),
+    )
     secs = {}
-    for kind in ("fipi_sector", "lipi_sector"):
-        for r in db.rows("SELECT sec_code, sector, SUM(net_val) n FROM nccpl_flows WHERE date=? AND kind=? AND sec_code<>'' AND sec_code<>? "
-                         "AND market='REG' AND client<>'ALL' GROUP BY sec_code, sector", (date, kind, DEBT_SECTOR)):
-            secs.setdefault(r["sec_code"], {"sector": r["sector"], "fipi": 0.0, "lipi": 0.0})[kind[:4]] = r["n"] or 0.0
-    out["sectors"] = sorted(secs.values(), key=lambda x: -abs(x["fipi"]))[:10]
+    inst_buy_acc = {}   # sec_code -> [buy_val, buy_vol, sell_val, sell_vol]
+    top_buyers = {}     # sec_code -> best institutional buyer row
+    for r in reg_rows:
+        code = r["sec_code"]
+        sec = secs.setdefault(code, {
+            "sec_code": code, "sector": r["sector"] or NCCPL_SECTORS.get(code, code),
+            "fipi": 0.0, "lipi": 0.0,
+            "foreign_smart": 0.0, "local_inst": 0.0, "broker_prop": 0.0, "retail": 0.0,
+            "reg_inst_net": 0.0,
+            "implied_buy_px": None, "implied_sell_px": None, "top_buyer": None,
+            "fut_signal": "neutral", "fut_crowding": False, "fut_aligned": False, "fut_note": "",
+        })
+        nv = float(r["net_val"] or 0.0)
+        sec[r["kind"][:4]] += nv
+        cl = (r["client"] or "").upper()
+        grp = client_group_of(cl)
+        if grp in ("foreign_smart", "local_inst", "broker_prop", "retail"):
+            sec[grp] += nv
+        if cl in INSTITUTIONS:
+            sec["reg_inst_net"] += nv
+        if grp in ("foreign_smart", "local_inst"):
+            bv, bval = abs(float(r["buy_vol"] or 0.0)), abs(float(r["buy_val"] or 0.0))
+            sv, sval = abs(float(r["sell_vol"] or 0.0)), abs(float(r["sell_val"] or 0.0))
+            acc = inst_buy_acc.setdefault(code, [0.0, 0.0, 0.0, 0.0])
+            acc[0] += bval
+            acc[1] += bv
+            acc[2] += sval
+            acc[3] += sv
+            if bval > 0 and bv > 0:
+                cur_best = top_buyers.get(code)
+                # Prefer institutional net buyers with the largest buy value; fall back to largest gross buy value
+                score_key = (1 if nv > 0 else 0, max(nv, 0.0), bval)
+                if cur_best is None or score_key > cur_best[0]:
+                    top_buyers[code] = (score_key, {
+                        "client": cl, "buy_val": round(bval, 2), "buy_vol": round(bv, 2),
+                        "net_val": round(nv, 2), "implied_buy_px": implied_price(bval, bv),
+                    })
+
+    # 2) Futures (FUT) positioning by sector (strictly excluding BNB / S0036)
+    fut_rows = db.rows(
+        "SELECT client, sec_code, sector, buy_vol, buy_val, sell_vol, sell_val, net_vol, net_val, usd "
+        "FROM nccpl_flows WHERE date=? AND kind IN ('fipi_sector','lipi_sector') AND market='FUT' "
+        "AND sec_code<>'' AND sec_code<>? AND client<>'ALL'",
+        (date, DEBT_SECTOR),
+    )
+    fut_by_sec = {}
+    for r in fut_rows:
+        code = r["sec_code"]
+        fsec = fut_by_sec.setdefault(code, {
+            "sec_code": code, "sector": r["sector"] or NCCPL_SECTORS.get(code, code),
+            "individuals_net": 0.0, "individuals_vol": 0.0,
+            "broker_prop_net": 0.0, "broker_prop_vol": 0.0,
+            "overseas_net": 0.0, "overseas_vol": 0.0,
+            "other_inst_net": 0.0, "other_inst_vol": 0.0,
+            "reg_inst_net": 0.0,
+            "crowding": False, "aligned_bullish": False, "fut_signal": "neutral", "fut_note": "",
+        })
+        cl = (r["client"] or "").upper()
+        nval, nvol = float(r["net_val"] or 0.0), float(r["net_vol"] or 0.0)
+        if cl == "INDIVIDUALS":
+            fsec["individuals_net"] += nval
+            fsec["individuals_vol"] += nvol
+        elif cl == "BROKER PROPRIETARY TRADING":
+            fsec["broker_prop_net"] += nval
+            fsec["broker_prop_vol"] += nvol
+        elif cl == "OVERSEAS PAKISTANI":
+            fsec["overseas_net"] += nval
+            fsec["overseas_vol"] += nvol
+        else:
+            fsec["other_inst_net"] += nval
+            fsec["other_inst_vol"] += nvol
+
+    for code, sec in secs.items():
+        for k in ("fipi", "lipi", "foreign_smart", "local_inst", "broker_prop", "retail", "reg_inst_net"):
+            sec[k] = round(sec[k], 2)
+        tb = top_buyers.get(code)
+        acc = inst_buy_acc.get(code)
+        if tb:
+            sec["top_buyer"] = tb[1]
+            sec["implied_buy_px"] = tb[1]["implied_buy_px"]
+        elif acc:
+            sec["implied_buy_px"] = implied_price(acc[0], acc[1])
+        if acc:
+            sec["implied_sell_px"] = implied_price(acc[2], acc[3])
+        fsec = fut_by_sec.get(code)
+        if fsec:
+            fsec["reg_inst_net"] = sec["reg_inst_net"]
+            fut_smart = fsec["broker_prop_net"] + fsec["overseas_net"]
+            if fsec["individuals_net"] >= FUT_CROWDING_MIN_PKR and sec["reg_inst_net"] < 0:
+                fsec["crowding"] = True
+                fsec["fut_signal"] = "crowding"
+                fsec["fut_note"] = "Leveraged Retail Crowding (Individuals buying FUT while institutions sell REG)"
+            elif sec["reg_inst_net"] > 0 and fut_smart >= FUT_ALIGN_MIN_PKR:
+                fsec["aligned_bullish"] = True
+                fsec["fut_signal"] = "aligned"
+                fsec["fut_note"] = "REG + FUT Aligned Bullish (Institutional REG inflow + Broker/Overseas FUT inflow)"
+            sec["fut_signal"] = fsec["fut_signal"]
+            sec["fut_crowding"] = fsec["crowding"]
+            sec["fut_aligned"] = fsec["aligned_bullish"]
+            sec["fut_note"] = fsec["fut_note"]
+
+    for fsec in fut_by_sec.values():
+        for k in ("individuals_net", "individuals_vol", "broker_prop_net", "broker_prop_vol",
+                  "overseas_net", "overseas_vol", "other_inst_net", "other_inst_vol", "reg_inst_net"):
+            fsec[k] = round(fsec[k], 2)
+
+    # 3) Negotiated Block Deals (NDM) Today (all non-zero NDM rows, strictly excluding S0036 / BNB)
+    ndm_rows = db.rows(
+        "SELECT kind, client, sec_code, sector, buy_vol, buy_val, sell_vol, sell_val, net_vol, net_val, usd "
+        "FROM nccpl_flows WHERE date=? AND kind IN ('fipi_sector','lipi_sector') AND market='NDM' "
+        "AND sec_code<>? AND client<>'ALL'",
+        (date, DEBT_SECTOR),
+    )
+    ndm_deals = []
+    for r in ndm_rows:
+        bval, sval, nval = float(r["buy_val"] or 0.0), float(r["sell_val"] or 0.0), float(r["net_val"] or 0.0)
+        bvol, svol, nvol = float(r["buy_vol"] or 0.0), float(r["sell_vol"] or 0.0), float(r["net_vol"] or 0.0)
+        if abs(bval) == 0 and abs(sval) == 0 and abs(nval) == 0:
+            continue
+        ibp = implied_price(bval, bvol)
+        isp = implied_price(sval, svol)
+        deal_px = ibp if (nval > 0 and ibp) else (isp if (nval < 0 and isp) else implied_price(abs(bval) + abs(sval), abs(bvol) + abs(svol)))
+        ndm_deals.append({
+            "client": r["client"], "client_group": client_group_of(r["client"]), "side": r["kind"][:4],
+            "sec_code": r["sec_code"], "sector": r["sector"] or NCCPL_SECTORS.get(r["sec_code"], r["sec_code"]),
+            "buy_vol": round(bvol, 2), "buy_val": round(bval, 2),
+            "sell_vol": round(svol, 2), "sell_val": round(sval, 2),
+            "net_vol": round(nvol, 2), "net_val": round(nval, 2),
+            "usd": round(float(r["usd"] or 0.0), 2),
+            "implied_buy_px": ibp, "implied_sell_px": isp, "implied_deal_px": deal_px,
+        })
+    ndm_deals.sort(key=lambda x: -max(abs(x["net_val"]), abs(x["buy_val"]), abs(x["sell_val"])))
+
+    # 4) Top KPI strip: Net Equity Flow, Debt/BNB Liquidity Shift (isolated!), Total Block Deals NDM
+    fipi_tot = next((x for x in out["fipi"] if x["client"] == "ALL"), None)
+    lipi_tot = next((x for x in out["lipi"] if x["client"] == "ALL"), None)
+    foreign_eq_net = float(fipi_tot["net"]) if fipi_tot and fipi_tot.get("net") is not None else round(sum(s["fipi"] for s in secs.values()), 2)
+    local_eq_net = float(lipi_tot["net"]) if lipi_tot and lipi_tot.get("net") is not None else round(-foreign_eq_net, 2)
+    eq_gross = float((fipi_tot or {}).get("buy") or 0.0) + float((lipi_tot or {}).get("buy") or 0.0)
+
+    bnb_rows = db.rows(
+        "SELECT client, buy_vol, buy_val, sell_vol, sell_val, net_vol, net_val "
+        "FROM nccpl_flows WHERE date=? AND kind IN ('fipi_sector','lipi_sector') AND (market='BNB' OR sec_code=?) AND client<>'ALL'",
+        (date, DEBT_SECTOR),
+    )
+    bnb_shift = round(sum(max(float(r["net_val"] or 0.0), 0.0) for r in bnb_rows), 2)
+    bnb_gross_buy = round(sum(abs(float(r["buy_val"] or 0.0)) for r in bnb_rows), 2)
+    bnb_gross_sell = round(sum(abs(float(r["sell_val"] or 0.0)) for r in bnb_rows), 2)
+    if bnb_shift == 0 and bnb_gross_buy > 0:
+        bnb_shift = bnb_gross_buy
+    bnb_sorted = sorted(bnb_rows, key=lambda r: float(r["net_val"] or 0.0))
+    bnb_top_buyer = ({"client": bnb_sorted[-1]["client"], "net_val": round(float(bnb_sorted[-1]["net_val"] or 0.0), 2)}
+                     if bnb_sorted and float(bnb_sorted[-1]["net_val"] or 0.0) > 0 else None)
+    bnb_top_seller = ({"client": bnb_sorted[0]["client"], "net_val": round(float(bnb_sorted[0]["net_val"] or 0.0), 2)}
+                      if bnb_sorted and float(bnb_sorted[0]["net_val"] or 0.0) < 0 else None)
+
+    ndm_total = round(sum(abs(d["buy_val"]) for d in ndm_deals), 2)
+    if ndm_total == 0:
+        ndm_total = round(sum(abs(d["sell_val"]) for d in ndm_deals), 2)
+    ndm_net_shift = round(sum(max(d["net_val"], 0.0) for d in ndm_deals), 2)
+
+    out["kpis"] = {
+        "net_equity_flow_pkr": round(foreign_eq_net, 2),
+        "foreign_equity_net": round(foreign_eq_net, 2),
+        "local_equity_net": round(local_eq_net, 2),
+        "equity_gross_turnover": round(eq_gross, 2),
+        "bnb_liquidity_shift_pkr": bnb_shift,
+        "bnb_gross_buy": bnb_gross_buy,
+        "bnb_gross_sell": bnb_gross_sell,
+        "bnb_top_buyer": bnb_top_buyer,
+        "bnb_top_seller": bnb_top_seller,
+        "bnb_count": len(bnb_rows),
+        "ndm_total_pkr": ndm_total,
+        "ndm_net_shift_pkr": ndm_net_shift,
+        "ndm_deal_count": len(ndm_deals),
+    }
+    out["sectors"] = sorted(secs.values(), key=lambda x: -max(abs(x["foreign_smart"]), abs(x["local_inst"]), abs(x["fipi"])))[:10]
+    out["ndm_deals"] = ndm_deals
+    out["fut_positioning"] = sorted(fut_by_sec.values(), key=lambda x: -(abs(x["individuals_net"]) + abs(x["broker_prop_net"]) + abs(x["overseas_net"])))
     return out
 
 

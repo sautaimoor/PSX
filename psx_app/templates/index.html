@@ -284,6 +284,18 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
 .hzcol-h{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .hz-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .hz-partial{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:#f2f5fa;font-size:12px;color:#344054}
+/* NCCPL Market Data upgrade */
+.nckpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 12px}
+@media(max-width:780px){.nckpis{grid-template-columns:1fr}}
+.nckpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+.nckpi .l{font-size:11.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.nckpi .v{font-size:20px;font-weight:700;margin-top:3px}
+.nckpi .s{font-size:11.5px;color:var(--mut);margin-top:3px;line-height:1.35}
+.nckpi.bnb{border-left:4px solid #7c3aed}.nckpi.ndm{border-left:4px solid #1f6feb}.nckpi.eq{border-left:4px solid #12b76a}
+.fbadge{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.fbadge.crowd{background:#fef0c7;color:#b54708;border:1px solid #fedf89}
+.fbadge.align{background:#dcfae6;color:#067647;border:1px solid #abefc6}
+.fbadge.neut{background:#eef1f6;color:#667085}
 </style><script src="/static/js/chart.umd.min.js"></script></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -1704,7 +1716,7 @@ async function loadScan(){
   const l=r.last;
   $('scInfo').innerHTML=`In use: <b>PKR ${fmt(r.used)}</b> of ${c.budget?fmt(c.budget):'-'} across ${r.open_positions} auto-bought stock(s). ${r.running?'<b>Scanning now... (takes a minute or two)</b>':''}`+
     (l?`<br>Last scan ${esc((l.ts||'').slice(0,16).replace('T',' '))}: ${l.bought.length?l.bought.map(b=>`<b>bought ${b.shares} ${b.symbol}</b> @ ${fmt(b.price)} (score ${b.score}${b.alpha!=null?', alpha '+b.alpha:''}${b.pyramiding?', Pyramid 1/2':''})`).join(', '):'nothing bought'}${(l.notes||[]).length?' &middot; '+esc(l.notes.join('; ')):''}`:'');
-  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Score / Alpha</th><th>RelVol</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.alpha!=null?` <span class="pill sec" title="Composite Alpha = 50% Blended + 30% NCCPL 5d Sector Rank + 20% RelVol">&alpha; ${x.alpha}</span>`:''}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td>${x.rvol!=null?(x.rvol>=2?`<b class="pos">${fmt(x.rvol,1)}x</b>`:fmt(x.rvol,1)+'x'):'-'}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
+  $('scTable').innerHTML=l&&l.considered&&l.considered.length?'<tr><th class="l">Checked</th><th>Local score</th><th>Verdict</th><th>Score / Alpha</th><th>RelVol</th><th class="l">Result</th></tr>'+l.considered.map(x=>`<tr><td class="l"><b>${x.symbol}</b> <span class="mut small">${esc(x.name||'')}</span>${tierBadge(x.tier)}</td><td>${x.pre}</td><td>${esc(x.verdict||'-')}</td><td>${x.score??'-'}${x.alpha!=null?` <span class="pill sec" title="Composite Alpha = 50% Blended + 30% NCCPL 5d Sector Rank + 20% RelVol">&alpha; ${x.alpha}</span>`:''}${x.fut_aligned?` <span class="fbadge align" title="${esc(x.fut_note||'REG + FUT aligned')}">REG+FUT +5</span>`:''}${x.fut_crowding?` <span class="fbadge crowd" title="${esc(x.fut_note||'Leveraged Retail Crowding')}">Retail Crowding</span>`:''}${x.best_zone?`<span class="zbest">best zone ${esc(x.best_zone)}</span>`:''}</td><td>${x.rvol!=null?(x.rvol>=2?`<b class="pos">${fmt(x.rvol,1)}x</b>`:fmt(x.rvol,1)+'x'):'-'}</td><td class="l">${esc(x.result)}${x.lab_note?` <span class="mut small">${esc(x.lab_note)}</span>`:''}${x.extended?' <span class="ext">Extended</span>':''}${x.agent&&x.agent.verdict!=='unavailable'?` <span class="mut small">agent ${esc(x.agent.verdict)} ${x.agent.score}</span>`:''}</td></tr>`).join(''):'';
   loadPipe();clearTimeout(S._scT);if(r.running)S._scT=setTimeout(loadScan,4000);
 }
 const TIER_LABEL={low:'Low Risk',mid:'Medium Risk',high:'High Risk'};
@@ -1822,11 +1834,15 @@ window.goStock=window.pickStock;
 window.stkBack=()=>{S.stk=null;$('stkOut').innerHTML='';$('stkLists').style.display='';$('stkSym').value='';try{history.replaceState(null,'','#stk')}catch(e){}loadStockLists()};
 function stkBtns(s){return `<button class="sm pri" onclick="event.stopPropagation();pickStock('${s}')">Details</button> <button class="sm" onclick="event.stopPropagation();openBuy('${s}')">Buy</button>`}
 const scoreTip=c=>{const p=c.score_parts,w=p.weights;return `Score ${fmt(c.score,1)} out of 100\nTechnicals ${fmt(p.technicals,0)}/100 x ${w.technicals}% = ${fmt(p.technicals_pts,1)}\nLiquidity ${fmt(p.liquidity,0)}/100 x ${w.liquidity}% = ${fmt(p.liquidity_pts,1)}\nSector flow ${fmt(p.flow,0)}/100 x ${w.flow}% = ${fmt(p.flow_pts,1)}`+(c.smart_money.available?'':'\n(no NCCPL data yet: sector flow counts as neutral 50)')};
-const smartPill=c=>{const m=c.smart_money;return m.available?`<span class="pill ${m.tone==='up'?'up':m.tone==='down'?'down':''}" title="Institutions' net buying (+) or selling (-) in ${esc(m.sector)} over ${m.days} of ${m.days_wanted} saved days, regular market only">${esc(m.inst_label)}</span><span class="sub">${esc(m.sector)} · ${m.days}/${m.days_wanted} d</span>`:`<span class="pill" title="NCCPL data has not been saved yet. Put the daily XML in the folder under Research > Market Data.">No NCCPL data</span>`};
+const smartPill=c=>{const m=c.smart_money;if(!m.available)return `<span class="pill" title="NCCPL data has not been saved yet. Put the daily XML in the folder under Research > Market Data.">No NCCPL data</span>`;
+  const futTag=m.fut_crowding?`<span class="fbadge crowd" style="margin-top:3px" title="${esc(m.fut_note)}">Leveraged Retail Crowding</span>`:m.fut_aligned?`<span class="fbadge align" style="margin-top:3px" title="${esc(m.fut_note)}">REG+FUT Aligned</span>`:'';
+  return `<span class="pill ${m.tone==='up'?'up':m.tone==='down'?'down':''}" title="Institutions' net buying (+) or selling (-) in ${esc(m.sector)} over ${m.days} of ${m.days_wanted} saved days, regular market only">${esc(m.inst_label)}</span><span class="sub">${esc(m.sector)} · ${m.days}/${m.days_wanted} d</span>${futTag}`};
 const flowRow=(nm,v,lbl,bar)=>`<div class="frow"><span class="nm">${nm}</span><span class="bar"><i class="${v>=0?'up':'down'}" style="width:${bar}%"></i></span><span class="v ${v>0?'pos':v<0?'neg':''}">${esc(lbl)}</span></div>`;
 function drawer(c){const m=c.smart_money,st=c.stop;
-  const flow=m.available?`<h5>Institutions vs retail · ${esc(m.sector)}</h5>${flowRow('Institutions',m.inst,m.inst_label,m.inst_bar)}${flowRow('Retail',m.retail,m.retail_label,m.retail_bar)}
-    <div class="small mut">Net bought (+) or sold (-) in the regular market over ${m.days} of ${m.days_wanted} saved days${m.days<m.days_wanted?'; the 5-day view fills in as more days are saved':''}. Institutions = mutual funds, foreign corporates, banks/DFIs and insurance. Retail = individuals.</div>`
+  const fNote=m.fut_note?`<div style="margin-top:6px"><span class="fbadge ${m.fut_crowding?'crowd':'align'}">${esc(m.fut_crowding?'Leveraged Retail Crowding':'REG+FUT Aligned')}</span> <span class="small mut">${esc(m.fut_note)}</span></div>`:'';
+  const impLine=m.implied_buy_px?`<div class="small mut" style="margin-top:4px">Implied institutional avg buy price in ${esc(m.sector)}: <b>PKR ${fmt(m.implied_buy_px,2)}</b></div>`:'';
+  const flow=m.available?`<h5>Institutions vs retail · ${esc(m.sector)}</h5>${flowRow('Institutions',m.inst,m.inst_label,m.inst_bar)}${flowRow('Retail',m.retail,m.retail_label,m.retail_bar)}${impLine}${fNote}
+    <div class="small mut" style="margin-top:4px">Net bought (+) or sold (-) in the regular market over ${m.days} of ${m.days_wanted} saved days${m.days<m.days_wanted?'; the 5-day view fills in as more days are saved':''}. BNB debt flows are strictly isolated.</div>`
     :`<h5>Institutions vs retail</h5><div class="small mut">No NCCPL data saved yet. Drop the daily XML into the folder under Research > Market Data, and this bar fills in.</div>`;
   return `<tr class="tdr" id="dr-${c.symbol}" style="display:none"><td colspan="7"><div class="dr">
     <div><h5>Why buy (trade thesis)</h5><ul>${c.thesis.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>
@@ -2144,11 +2160,40 @@ async function loadNc(){
     s.mfs_top.map(x=>`<tr><td class="l"><b>${esc(x.symbol)}</b></td><td class="l">${esc(x.name||'')}</td><td>${Mn(x.net_val)}</td><td>${Pc(x.pct_financed)}</td></tr>`).join('')+'</table></div></div>';
   const f=s.flows;
   if(s.flow_date&&f){
+    const fmtPkrCompact=(v,signed)=>{if(v==null)return '-';const a=Math.abs(v),sg=signed?(v>0?'+':v<0?'-':''):(v<0?'-':'');if(a>=1e9)return sg+'PKR '+(a/1e9).toFixed(2)+'B';if(a>=1e6)return sg+'PKR '+(a/1e6).toFixed(1)+'M';if(a>=1e3)return sg+'PKR '+(a/1e3).toFixed(0)+'K';return sg+'PKR '+a.toFixed(0)};
+    const fmtVol=v=>{if(v==null||v===0)return '0';const a=Math.abs(v),s=v<0?'-':'';if(a>=1e6)return s+(a/1e6).toFixed(2)+'M';if(a>=1e3)return s+(a/1e3).toFixed(0)+'K';return s+fmt(a,0)};
+    const k=f.kpis||{};
+    const eqv=k.net_equity_flow_pkr??0;
+    const bnbSub=(k.bnb_top_buyer&&k.bnb_top_seller)?`${esc(k.bnb_top_buyer.client)} ${fmtPkrCompact(k.bnb_top_buyer.net_val,true)} &larr; ${esc(k.bnb_top_seller.client)} ${fmtPkrCompact(k.bnb_top_seller.net_val,true)} · Isolated from stock scores`:'Isolated from equity sector scores';
+    h+=`<div class="nckpis" id="ncKpiStrip">
+      <div class="nckpi eq"><div class="l">Net Equity Flow (PKR)</div><div class="v ${eqv>0?'pos':eqv<0?'neg':''}">${fmtPkrCompact(eqv,true)}</div><div class="s">Foreign ${fmtPkrCompact(k.foreign_equity_net,true)} · Local ${fmtPkrCompact(k.local_equity_net,true)} on ${esc(s.flow_date)}</div></div>
+      <div class="nckpi bnb"><div class="l">Debt / BNB Liquidity Shift (PKR)</div><div class="v">${fmtPkrCompact(k.bnb_liquidity_shift_pkr||0,false)}</div><div class="s">${bnbSub}</div></div>
+      <div class="nckpi ndm"><div class="l">Total Block Deals NDM (PKR)</div><div class="v">${fmtPkrCompact(k.ndm_total_pkr||0,false)}</div><div class="s">${k.ndm_deal_count||0} off-market block row(s) · Net shift ${fmtPkrCompact(k.ndm_net_shift_pkr||0,false)}</div></div>
+    </div>`;
     const side=(rows,title)=>`<div class="panel"><h3>${title} on ${esc(s.flow_date)} (equity, PKR million)</h3><div class="wrap"><table><tr><th class="l">Investor</th><th>Bought</th><th>Sold</th><th>Net</th></tr>`+
       (rows||[]).filter(x=>x.segment==='EQUITY'||x.client==='ALL').map(x=>`<tr><td class="l">${x.client==='ALL'?'<b>All</b>':esc(x.client)}${x.client==='ALL'?' ('+esc(x.segment.toLowerCase())+')':''}</td><td>${Mn(x.buy)}</td><td>${Mn(x.sell)}</td><td>${x.net==null?'-':pl(x.net/1e6,0)}</td></tr>`).join('')+'</table></div></div>';
     h+='<div class="grid2">'+side(f.fipi,'Foreign investors (FIPI)')+side(f.lipi,'Local investors (LIPI)')+'</div>';
-    if((f.sectors||[]).length)h+=`<div class="panel"><h3>Largest sector moves, net PKR million</h3><div class="small mut">Cash-market stocks only. A positive number means the group bought more than it sold.</div><div class="wrap"><table><tr><th class="l">Sector</th><th>Foreign net</th><th>Local net</th></tr>`+
-      f.sectors.map(x=>`<tr><td class="l">${esc(x.sector)}</td><td>${pl(x.fipi/1e6,0)}</td><td>${pl(x.lipi/1e6,0)}</td></tr>`).join('')+'</table></div></div>';
+    if((f.sectors||[]).length)h+=`<div class="panel" id="ncSecPanel"><h3>Largest sector moves (Cash REG, net PKR million)</h3><div class="small mut">4-group institutional vs retail breakdown on cash equities only (BNB debt isolated). Implied Avg Buy Price = institutional Buy Value / Buy Volume.</div><div class="wrap"><table><tr><th class="l">Sector</th><th>Foreign Net</th><th>Local Institutions Net (Funds/Banks/Ins)</th><th>Broker Prop Net</th><th>Retail (Individuals) Net</th><th>Implied Avg Buy Price (PKR)</th></tr>`+
+      f.sectors.map(x=>{
+        const tb=x.top_buyer;
+        const pxCell=x.implied_buy_px!=null?`<b>${fmt(x.implied_buy_px,2)}</b>`+(tb?`<span class="sub">${esc(tb.client)}</span>`:''):'<span class="mut">-</span>';
+        const sigTag=x.fut_crowding?' <span class="fbadge crowd" title="'+esc(x.fut_note)+'">Retail Crowding</span>':x.fut_aligned?' <span class="fbadge align" title="'+esc(x.fut_note)+'">REG+FUT Aligned</span>':'';
+        return `<tr><td class="l"><b>${esc(x.sector)}</b>${sigTag}</td><td>${pl((x.foreign_smart??x.fipi)/1e6,1)}</td><td>${pl((x.local_inst??0)/1e6,1)}</td><td>${pl((x.broker_prop??0)/1e6,1)}</td><td>${pl((x.retail??0)/1e6,1)}</td><td>${pxCell}</td></tr>`;
+      }).join('')+'</table></div></div>';
+    const ndm=f.ndm_deals||[];
+    h+=`<div class="panel" id="ncNdmPanel"><h3>Negotiated Block Deals (NDM) Today <span class="small mut">(${ndm.length} non-zero off-market row${ndm.length===1?'':'s'} on ${esc(s.flow_date)})</span></h3>`+
+      (ndm.length?`<div class="small mut">Large off-market negotiated deals in equities (BNB excluded). Implied Deal Price reveals the exact negotiated price level.</div><div class="wrap"><table><tr><th class="l">Client Type</th><th class="l">Sector</th><th>Buy Vol</th><th>Sell Vol</th><th>Net PKR (M)</th><th>Implied Deal Price (PKR)</th></tr>`+
+      ndm.map(x=>`<tr><td class="l"><b>${esc(x.client)}</b> <span class="tag ${x.side==='fipi'?'A':'M'}">${x.side.toUpperCase()}</span></td><td class="l">${esc(x.sector)}</td><td>${fmtVol(x.buy_vol)}</td><td>${fmtVol(x.sell_vol)}</td><td>${pl(x.net_val/1e6,1)}</td><td>${x.implied_deal_px!=null?'<b>PKR '+fmt(x.implied_deal_px,2)+'</b>':'-'}</td></tr>`).join('')+'</table></div>'
+      :'<div class="small mut">No non-zero negotiated block deals (NDM) recorded on this date.</div>')+'</div>';
+    const fut=f.fut_positioning||[];
+    h+=`<div class="panel" id="ncFutPanel"><h3>Futures (FUT) Positioning by Sector <span class="small mut">(leveraged net PKR million &amp; share volume on ${esc(s.flow_date)})</span></h3>`+
+      (fut.length?`<div class="small mut">Spot speculative heat: <b>Leveraged Retail Crowding</b> fires when Individuals net buy FUT while institutions sell Cash REG; <b>REG+FUT Aligned</b> confirms institutional cash accumulation with Broker Prop / Overseas FUT inflows.</div><div class="wrap"><table><tr><th class="l">Sector</th><th>Individuals (FUT Net &amp; Vol)</th><th>Broker Prop (FUT Net &amp; Vol)</th><th>Overseas Pak (FUT Net &amp; Vol)</th><th class="l">Divergence Signal</th></tr>`+
+      fut.map(x=>{
+        const cell=(nv,vol)=>`${pl(nv/1e6,1)}M<span class="sub">${fmtVol(vol)} sh</span>`;
+        const bdg=x.crowding?`<span class="fbadge crowd" title="${esc(x.fut_note)}">Leveraged Retail Crowding</span>`:x.aligned_bullish?`<span class="fbadge align" title="${esc(x.fut_note)}">REG+FUT Aligned</span>`:'<span class="fbadge neut">Neutral</span>';
+        return `<tr><td class="l"><b>${esc(x.sector)}</b></td><td>${cell(x.individuals_net,x.individuals_vol)}</td><td>${cell(x.broker_prop_net,x.broker_prop_vol)}</td><td>${cell(x.overseas_net,x.overseas_vol)}</td><td class="l">${bdg}</td></tr>`;
+      }).join('')+'</table></div>'
+      :'<div class="small mut">No futures (FUT) sector positioning recorded on this date.</div>')+'</div>';
   }
   $('ncOut').innerHTML=h;
 }

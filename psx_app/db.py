@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS nccpl_var(
 CREATE TABLE IF NOT EXISTS nccpl_flows(
   date TEXT NOT NULL, kind TEXT NOT NULL, client TEXT NOT NULL, sec_code TEXT NOT NULL DEFAULT '', sector TEXT DEFAULT '', market TEXT NOT NULL DEFAULT '',
   buy_vol REAL, buy_val REAL, sell_vol REAL, sell_val REAL, net_vol REAL, net_val REAL, usd REAL, date_guess INTEGER DEFAULT 0,
+  client_group TEXT DEFAULT '', implied_buy_px REAL, implied_sell_px REAL,
   PRIMARY KEY(date, kind, client, sec_code, market));
 CREATE TABLE IF NOT EXISTS nccpl_settle(
   date TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT DEFAULT '', trade_vol REAL, trade_val REAL, uin_vol REAL, uin_val REAL, pct_vol REAL, pct_val REAL,
@@ -139,6 +140,11 @@ def init():
             c.execute("ALTER TABLE trades ADD COLUMN buy_fee_p INTEGER")                        # upgrade: buy-side charges inside the cost of the shares sold
         if "scope" not in [r[1] for r in c.execute("PRAGMA table_info(api_tokens)").fetchall()]:
             c.execute("ALTER TABLE api_tokens ADD COLUMN scope TEXT DEFAULT 'read'")          # upgrade: existing tokens stay view-only
+        have_nf = [r[1] for r in c.execute("PRAGMA table_info(nccpl_flows)").fetchall()]
+        for col, ddl in (("client_group", "TEXT DEFAULT ''"), ("implied_buy_px", "REAL"), ("implied_sell_px", "REAL")):
+            if col not in have_nf:
+                c.execute(f"ALTER TABLE nccpl_flows ADD COLUMN {col} {ddl}")
+        c.execute("CREATE INDEX IF NOT EXISTS ix_nccpl_flows_dm ON nccpl_flows(date, market, kind)")
         c.execute("CREATE INDEX IF NOT EXISTS ix_events_p ON events(profile_id, ts)")
         from . import ledger
         ledger.backfill(c)                                              # first start after upgrading: rebuild from trade history

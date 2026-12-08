@@ -566,9 +566,19 @@ def _scan(pid, force=False, log=True):
                     sec_code, _ = nccpl.sector_for(comp.get("sector"))
                     inflow_rank = sec_ranks.get(sec_code, 50.0)
                     flow_pts = sec_flow_pts.get(sec_code, 50.0)
+                    fsec = ((_flows5 or {}).get("sectors") or {}).get(sec_code) or {}
+                    fut_aligned = bool(fsec.get("fut_aligned"))
+                    fut_crowding = bool(fsec.get("fut_crowding"))
+                    fut_note = fsec.get("fut_note") or ""
                     blended = _blended_score(sc, comp, avg_turn, rvol, flow_pts)
                     alpha, rvol_sc = composite_alpha_score(blended, inflow_rank, rvol)
+                    if fut_aligned:
+                        alpha = round(min(100.0, alpha + 5.0), 1)
+                    elif fut_crowding:
+                        alpha = round(max(0.0, alpha - 5.0), 1)
                     row.update(score=sc, alpha=alpha, blended=blended, inflow_rank=inflow_rank, rvol=rvol,
+                               fut_signal=fsec.get("fut_signal") or "neutral", fut_crowding=fut_crowding,
+                               fut_aligned=fut_aligned, fut_note=fut_note,
                                rsi=sig.get("rsi"), mom=None if mom is None else round(mom, 1))
                     zb = ((dayscore.zones().get(sym) or {}).get("best") or {}).get("label")
                     if zb:
