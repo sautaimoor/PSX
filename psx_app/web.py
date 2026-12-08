@@ -728,6 +728,8 @@ def create_app():
             nccpl.set_inbox_dir(str(b["inbox_dir"] or ""))
         if "scan_times" in b:
             nccpl.set_scan_times(str(b["scan_times"] or ""))
+        if "latest_only" in b:
+            db.set_setting("nccpl_latest_only", bool(b["latest_only"]))
         if "engine" in b or "mode" in b:
             e, m = nccpl.settings()
             nccpl.set_engine(b.get("engine", e), b.get("mode", m))

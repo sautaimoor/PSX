@@ -187,8 +187,62 @@ class TestNccplFullUpgrade(Base):
             "Futures (FUT) Positioning by Sector",
             "Leveraged Retail Crowding",
             "REG+FUT Aligned",
+            'id="ncLatestOnly"',
+            "08:45",
         ):
             self.assertIn(needle, html, needle)
+
+    def test_daily_0845_scheduler_picks_latest_file_only_and_retries_if_busy(self):
+        import os
+        import time
+        from datetime import datetime
+        from psx_app import config
+
+        inbox = config.DATA_DIR / "nccpl_inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        T = lambda d, h, m: datetime(2026, 12, d, h, m, tzinfo=config.TZ)
+
+        def drop(name, day, net, age=60):
+            body = (
+                f"<NCCPL><Tab name='FIPI Normal'><Filters fipiNormalDateFilter='{day}'/>"
+                "<Headers><Header>CLIENT TYPE</Header><Header>MARKET TYPE</Header><Header>BUY VOLUME</Header>"
+                "<Header>BUY VALUE - PKR</Header><Header>SELL VOLUME</Header><Header>SELL VALUE - PKR</Header>"
+                "<Header>NET VOLUME</Header><Header>NET VALUE - PKR</Header><Header>USD</Header></Headers>"
+                f"<Rows><Row><Cell>X</Cell><Cell>GRAND-TOTAL</Cell><Cell>1</Cell><Cell>2</Cell>"
+                f"<Cell>(3)</Cell><Cell>(4)</Cell><Cell>1</Cell><Cell>{net}</Cell><Cell>1</Cell></Row></Rows></Tab></NCCPL>"
+            )
+            f = inbox / name
+            f.write_text(body, encoding="utf-8")
+            ts = time.time() - age
+            os.utime(f, (ts, ts))
+            return f
+
+        self.assertEqual(nccpl.scan_times(), [(8, 45)])
+        self.assertTrue(nccpl.inbox_status()["latest_only"])
+
+        # Put 3 XML files in the inbox; scheduled 08:45 run MUST pick ONLY the latest one (20261208)
+        nccpl._scan_boot["done"] = True
+        self.addCleanup(nccpl._scan_boot.update, done=True)
+        drop("NCCPL_FIPI_LIPI_20261206.xml", "2026-12-05", 100)
+        drop("NCCPL_FIPI_LIPI_20261207.xml", "2026-12-06", 200)
+        drop("NCCPL_FIPI_LIPI_20261208.xml", "2026-12-07", 300)
+
+        self.assertIsNone(nccpl.maybe_scan(T(8, 8, 44)))
+        r = nccpl.maybe_scan(T(8, 8, 45))
+        self.assertEqual(r["read"], 1)
+        self.assertEqual(r["picked"], ["NCCPL_FIPI_LIPI_20261208.xml"])
+        self.assertEqual(db.rows("SELECT date, net_val FROM nccpl_flows"), [{"date": "2026-12-07", "net_val": 300.0}])
+        self.assertIsNone(nccpl.maybe_scan(T(8, 8, 46)))
+
+        # Next morning (including weekend/Saturday): if latest file is still being written at 08:45, wait & retry at 08:47
+        f_new = drop("NCCPL_FIPI_LIPI_20261209.xml", "2026-12-08", 450, age=0)
+        r_wait = nccpl.maybe_scan(T(9, 8, 45))
+        self.assertEqual((r_wait["read"], r_wait["waiting"]), (0, 1))
+        os.utime(f_new, (time.time() - 60, time.time() - 60))
+        r_retry = nccpl.maybe_scan(T(9, 8, 47))
+        self.assertEqual(r_retry["read"], 1)
+        self.assertEqual(r_retry["picked"], ["NCCPL_FIPI_LIPI_20261209.xml"])
+        self.assertEqual(db.row("SELECT net_val FROM nccpl_flows WHERE date='2026-12-08'")["net_val"], 450.0)
 
 
 if __name__ == "__main__":

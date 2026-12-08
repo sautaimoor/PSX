@@ -465,15 +465,15 @@ INBOX_NOTE = """NCCPL inbox
 ===========
 Drop the daily NCCPL XML file here. The name must look like NCCPL_FIPI_LIPI_20261206.xml (NCCPL_FIPI_LIPI_, then the date as YYYYMMDD, anything after it, .xml).
 
-- The PSX Smart Advisor app looks in this folder when it starts, on Monday to Friday at 19:30 and 20:30 (Pakistan time),
-  and when you press "Scan folder now". Every file that is new or has changed is read, oldest first.
+- The PSX Smart Advisor app looks in this folder when it starts, every morning at 08:45 (Pakistan time),
+  and when you press "Scan folder now". By default, scheduled morning runs pick the latest matching XML file.
 - A file is read once it has not changed for 10 seconds. A file that does not match the name above is ignored.
 - Your files are never moved, renamed or deleted.
 - All actionable market types (REG, FUT, NDM, GEM, BNB) of the FIPI and LIPI sector tables are stored; TOTAL / GRAND-TOTAL summary rows are skipped, and BNB (debt/bonds) is strictly isolated from equity sector scores.
 - The trade date is taken from inside the file, not from the file name. Reading the same trade date again replaces it, so nothing is doubled.
 """
 FILE_RE = re.compile(r"^NCCPL_FIPI_LIPI_(20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[^/\\]*\.xml$", re.I)
-SCAN_TIMES_DEFAULT = "19:30,20:30"
+SCAN_TIMES_DEFAULT = "08:45"
 MAX_BACKLOG = 10                   # at most this many of the newest matching files are looked at in one scan
 INBOX_QUIET_SECONDS = 10           # a file is read only when it has not been touched for this long (the other program may still be writing it)
 
@@ -624,14 +624,25 @@ def import_xml(text, filename="file.xml"):
     return rec
 
 
-def run_inbox(quiet=None, force=False):
-    """Read every matching XML file in the inbox that is new or has changed, oldest first (at most the newest MAX_BACKLOG files). Files are never
-    moved: what was read is remembered by name, time and size, so a file is read again only when it changes (or when force=True, the
-    "Scan folder now" button). A file still being written is left for the next scan. Reading a trade date again replaces it.
-    Returns {read, failed, waiting, messages}."""
+def run_inbox(quiet=None, force=False, latest_only=False):
+    """Read matching XML files in the inbox that are new or have changed.
+    When `latest_only=True` (default for the daily 08:45 scheduled scan), picks ONLY the latest matching file
+    (by filename date YYYYMMDD, breaking ties by modification time); if that latest file is still being written,
+    waits and reports waiting=1 so the scheduler retries in 2 minutes rather than loading an older file.
+    When `latest_only=False`, reads all new/changed files oldest first (up to MAX_BACKLOG).
+    Files are never moved. Reading a trade date again replaces it. Returns {read, failed, waiting, messages, picked}."""
     ready, busy = inbox_files(quiet)
-    out = {"read": 0, "failed": 0, "waiting": len(busy), "messages": []}
-    files = sorted(ready, key=lambda p: (_file_day(p), p.stat().st_mtime, p.name))[-MAX_BACKLOG:]
+    out = {"read": 0, "failed": 0, "waiting": len(busy), "messages": [], "picked": []}
+    if latest_only:
+        newest = _newest(ready + busy)
+        if newest is None:
+            return out
+        if newest in busy:
+            out["waiting"] = max(out["waiting"], 1)
+            return out
+        files = [newest]
+    else:
+        files = sorted(ready, key=lambda p: (_file_day(p), p.stat().st_mtime, p.name))[-MAX_BACKLOG:]
     seen = db.get_kv("nccpl_inbox_seen") or {}
     for f in files:
         old = seen.get(f.name)
@@ -644,6 +655,7 @@ def run_inbox(quiet=None, force=False):
             rec = import_xml(f.read_text(encoding="utf-8-sig"), f.name)
             entry.update(ok=True, date=rec["date"])
             out["read"] += 1
+            out["picked"].append(f.name)
             out["messages"].append(rec["message"])
         except (ValueError, UnicodeDecodeError, OSError) as e:
             why = "The file is not UTF-8 text" if isinstance(e, UnicodeDecodeError) else str(e)[:300]
@@ -659,19 +671,19 @@ def run_inbox(quiet=None, force=False):
     return out
 
 
-# ---- when the folder is looked at: on start, Monday-Friday at the scan times, and on the button ----
+# ---- when the folder is looked at: on start, daily at the scan times (default 08:45 PKT), and on the button ----
 _scan_lock = threading.Lock()
 _scan_boot = {"done": False}
 
 
 def scan_times():
-    """The weekday scan times as [(hour, minute)], from the setting nccpl_scan_times ('19:30,20:30')."""
+    """The daily scan times as [(hour, minute)], from the setting nccpl_scan_times ('08:45' by default)."""
     out = []
     for part in str(db.get_setting("nccpl_scan_times") or SCAN_TIMES_DEFAULT).split(","):
         m = re.fullmatch(r"\s*([01]?\d|2[0-3]):([0-5]\d)\s*", part)
         if m:
             out.append((int(m.group(1)), int(m.group(2))))
-    return sorted(set(out)) or [(19, 30), (20, 30)]
+    return sorted(set(out)) or [(8, 45)]
 
 
 def set_scan_times(text):
@@ -681,20 +693,23 @@ def set_scan_times(text):
         return scan_times()
     for t in parts:
         if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t):
-            raise ValueError(f"'{t}' is not a time like 19:30 (24-hour clock, Pakistan time)")
+            raise ValueError(f"'{t}' is not a time like 08:45 (24-hour clock, Pakistan time)")
     db.set_setting("nccpl_scan_times", ",".join(f"{int(t.split(':')[0]):02d}:{t.split(':')[1]}" for t in parts))
     return scan_times()
 
 
-def scan_now(trigger="manual", quiet=None, force=None, now=None):
+def scan_now(trigger="manual", quiet=None, force=None, now=None, latest_only=None):
     """Look at the folder now and remember what happened (kv nccpl_scan). trigger: 'start' | 'HH:MM' | 'retry' | 'manual'."""
     force = trigger == "manual" if force is None else force
     quiet = 0 if trigger == "manual" and quiet is None else quiet
+    if latest_only is None:
+        latest_only = bool(db.get_setting("nccpl_latest_only"))
     with _scan_lock:
-        out = run_inbox(quiet=quiet, force=force)
+        out = run_inbox(quiet=quiet, force=force, latest_only=latest_only)
         st = db.get_kv("nccpl_scan", None) or {}
         now = now or now_pkt()
-        st["last"] = {"at": iso(now), "trigger": trigger, "read": out["read"], "failed": out["failed"], "waiting": out["waiting"]}
+        st["last"] = {"at": iso(now), "trigger": trigger, "read": out["read"], "failed": out["failed"], "waiting": out["waiting"],
+                      "latest_only": bool(latest_only), "picked": out.get("picked", [])}
         if out["waiting"] and trigger != "manual":
             st["retry_at"] = iso(now + timedelta(minutes=2))            # a file is still being written: look again in two minutes
         else:
@@ -706,9 +721,9 @@ def scan_now(trigger="manual", quiet=None, force=None, now=None):
 
 
 def maybe_scan(now=None):
-    """Called from the scheduler tick (every minute). Scans the folder once when the app starts, then on Monday to Friday at each scan time
-    (19:30 and 20:30 by default) once per day per time, and again two minutes later while a file is still being written.
-    Returns the scan result, or None when nothing was due."""
+    """Called from the scheduler tick (every minute). Scans the folder once when the app starts, then daily at each scan time
+    (08:45 PKT by default, picking the latest NCCPL file after the 08:30 morning update) once per day per time, and retries
+    two minutes later while a file is still being written. Returns the scan result, or None when nothing was due."""
     now = now or now_pkt()
     if not _scan_boot["done"]:
         _scan_boot["done"] = True
@@ -719,8 +734,6 @@ def maybe_scan(now=None):
         retry = retry.replace(tzinfo=config.TZ)
     if retry and retry <= now:
         return scan_now("retry", now=now)
-    if now.weekday() >= 5:
-        return None
     today = now.date().isoformat()
     slots = st.get("slots") if st.get("day") == today else []
     due = [t for t in scan_times() if (now.hour, now.minute) >= t and f"{t[0]:02d}:{t[1]:02d}" not in slots]
@@ -732,12 +745,10 @@ def maybe_scan(now=None):
 
 
 def next_scan(now=None):
-    """The next weekday scan time after now, as an ISO string (Pakistan time)."""
+    """The next daily scan time after now, as an ISO string (Pakistan time)."""
     now = now or now_pkt()
     for add in range(8):
         d = (now + timedelta(days=add)).date()
-        if d.weekday() >= 5:
-            continue
         for h, m in scan_times():
             at = datetime(d.year, d.month, d.day, h, m, tzinfo=config.TZ)
             if at > now:
@@ -751,14 +762,17 @@ def inbox_status():
     files = ready + busy
     seen = db.get_kv("nccpl_inbox_seen") or {}
     newest = _newest(files)
-    todo = [f for f in files if f in busy or (seen.get(f.name) or {}).get("sig") != _sig(f)]
+    latest_only = bool(db.get_setting("nccpl_latest_only"))
+    cand = [newest] if (latest_only and newest) else files
+    todo = [f for f in cand if f in busy or (seen.get(f.name) or {}).get("sig") != _sig(f)]
     recent = sorted(seen.items(), key=lambda kv: kv[1]["at"], reverse=True)
     st = db.get_kv("nccpl_scan", None) or {}
     return {"dir": str(d), "custom": bool(str(db.get_setting("nccpl_inbox_dir") or "").strip()), "files": len(files),
             "newest": newest.name if newest else "", "waiting": [f.name for f in todo][-MAX_BACKLOG:],
             "done": [f"{n} (data of {e['date']})" for n, e in recent if e.get("ok")][:3],
             "failed": [f"{n}: {e['why']}" for n, e in recent if not e.get("ok")][:2],
-            "times": [f"{h:02d}:{m:02d}" for h, m in scan_times()], "next_scan": next_scan(), "last_scan": st.get("last")}
+            "times": [f"{h:02d}:{m:02d}" for h, m in scan_times()], "latest_only": latest_only,
+            "next_scan": next_scan(), "last_scan": st.get("last")}
 
 
 # ---------------- storing ----------------

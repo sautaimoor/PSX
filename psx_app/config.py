@@ -72,7 +72,8 @@ DEFAULT_SETTINGS = {
     "nccpl_engine": "scrapling",  # how NCCPL pages are downloaded: "scrapling" (default) or "builtin"
     "nccpl_mode": "http",       # Scrapling mode: "http" (plain request) or "browser" (hidden browser, for pages filled in by JavaScript)
     "nccpl_inbox_dir": "",      # folder where another program drops the daily NCCPL XML files; blank = data/nccpl_inbox
-    "nccpl_scan_times": "19:30,20:30",   # Monday-Friday times (Pakistan time) at which the inbox folder is scanned, besides on app start and the button
+    "nccpl_scan_times": "08:45",         # Daily morning scan time(s) (Pakistan time) at which the inbox folder is scanned, besides on app start and the button
+    "nccpl_latest_only": True,           # Pick only the latest matching NCCPL XML file on scheduled scans (ordered by filename date then mtime)
     "nccpl_daily": False,       # save the NCCPL VaR margins and investor flows once a day after the market closes (switch on once the page reads correctly)
     "nccpl_urls": {},           # optional address overrides: {"var": "https://www.nccpl.com.pk/..."}
     "loss_cooldown_days": 5,    # trading days (weekends and holidays skipped) before an automated sale at a loss can be bought again; 0 = same as cooldown_days

@@ -2807,7 +2807,7 @@ class TestNccplXml(Base):
         self.assertEqual(db.row("SELECT COUNT(*) n FROM nccpl_flows WHERE date='2026-12-04'")["n"], 226)
         self.assertEqual(sorted(p.name for p in self.inbox.iterdir() if p.is_file()),
                          ["NCCPL_FIPI_LIPI_20261204.xml", "NCCPL_FIPI_LIPI_20261205.xml", "README.txt", "notes.txt"])      # nothing moved or deleted
-        self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 0, "messages": []})        # nothing is read twice
+        self.assertEqual(self.nc.run_inbox(), {"read": 0, "failed": 0, "waiting": 0, "messages": [], "picked": []})        # nothing is read twice
         st = self.nc.status()["inbox"]
         self.assertEqual((st["newest"], st["waiting"], st["files"]), ("NCCPL_FIPI_LIPI_20261205.xml", [], 2))
         self.assertIn("data of 2026-12-04", " ".join(st["done"]))
@@ -2872,47 +2872,40 @@ class TestNccplXml(Base):
         self.nc._scan_boot["done"] = False
         self.addCleanup(self.nc._scan_boot.update, done=True)
         self.drop("NCCPL_FIPI_LIPI_20261204.xml", self.day_xml("2026-12-03", 1))
-        r = self.nc.maybe_scan(T(7, 9, 0))                                                                      # first look after the app starts
+        r = self.nc.maybe_scan(T(7, 8, 0))                                                                      # first look after the app starts
         self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "start"))
-        self.assertIsNone(self.nc.maybe_scan(T(7, 9, 1)))
-        self.assertIsNone(self.nc.maybe_scan(T(7, 19, 29)))
+        self.assertIsNone(self.nc.maybe_scan(T(7, 8, 44)))
         self.drop("NCCPL_FIPI_LIPI_20261207.xml", self.day_xml("2026-12-04", 2))
-        r = self.nc.maybe_scan(T(7, 19, 30))
-        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "19:30"))
-        self.assertIsNone(self.nc.maybe_scan(T(7, 19, 31)))                                                     # once per time per day
-        self.drop("NCCPL_FIPI_LIPI_20261207.xml", self.day_xml("2026-12-04", 3), age=20)
-        r = self.nc.maybe_scan(T(7, 20, 30))
-        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "20:30"))
-        self.assertIsNone(self.nc.maybe_scan(T(7, 22, 0)))
-        r = self.nc.maybe_scan(T(8, 21, 0))                                                                     # the app was down at 19:30 and 20:30: one catch-up scan, both times done
-        self.assertEqual(self.nc.status()["inbox"]["last_scan"]["trigger"], "20:30")
-        self.assertIsNone(self.nc.maybe_scan(T(8, 21, 1)))
-        self.assertIsNone(self.nc.maybe_scan(T(12, 19, 30)))                                                    # Saturday
-        self.assertIsNone(self.nc.maybe_scan(T(13, 20, 30)))                                                    # Sunday
-        self.assertTrue(self.nc.maybe_scan(T(14, 19, 30)) is not None)                                          # Monday again
-        self.assertTrue(self.nc.next_scan(T(11, 20, 31)).startswith("2026-12-14T19:30"))                       # Friday night -> Monday
-        self.assertTrue(self.nc.next_scan(T(9, 8, 0)).startswith("2026-12-09T19:30"))
+        r = self.nc.maybe_scan(T(7, 8, 45))
+        self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "08:45"))
+        self.assertIsNone(self.nc.maybe_scan(T(7, 8, 46)))                                                      # once per time per day
+        r = self.nc.maybe_scan(T(8, 9, 15))                                                                     # catch-up if app was down at 08:45
+        self.assertEqual(self.nc.status()["inbox"]["last_scan"]["trigger"], "08:45")
+        self.assertIsNone(self.nc.maybe_scan(T(8, 9, 16)))
+        self.assertTrue(self.nc.maybe_scan(T(12, 8, 45)) is not None)                                           # Saturday morning 08:45 picks up Friday's file
+        self.assertTrue(self.nc.next_scan(T(11, 8, 46)).startswith("2026-12-12T08:45"))                         # Friday after 08:45 -> Saturday 08:45
+        self.assertTrue(self.nc.next_scan(T(9, 8, 0)).startswith("2026-12-09T08:45"))
 
     def test_a_file_being_written_at_the_scan_time_is_looked_at_again_two_minutes_later(self):
         from datetime import datetime
         T = lambda h, m: datetime(2026, 12, 7, h, m, tzinfo=config.TZ)
         self.nc._scan_boot["done"] = True
         f = self.drop("NCCPL_FIPI_LIPI_20261207.xml", self.day_xml("2026-12-04", 2), age=0)
-        r = self.nc.maybe_scan(T(19, 30))
+        r = self.nc.maybe_scan(T(8, 45))
         self.assertEqual((r["read"], r["waiting"]), (0, 1))
-        self.assertIsNone(self.nc.maybe_scan(T(19, 31)))
+        self.assertIsNone(self.nc.maybe_scan(T(8, 46)))
         os.utime(f, (time.time() - 60, time.time() - 60))
-        r = self.nc.maybe_scan(T(19, 32))
+        r = self.nc.maybe_scan(T(8, 47))
         self.assertEqual((r["read"], self.nc.status()["inbox"]["last_scan"]["trigger"]), (1, "retry"))
-        self.assertIsNone(self.nc.maybe_scan(T(19, 33)))
+        self.assertIsNone(self.nc.maybe_scan(T(8, 48)))
 
     def test_scan_times_can_be_changed_and_are_checked(self):
-        self.assertEqual(self.nc.scan_times(), [(19, 30), (20, 30)])
+        self.assertEqual(self.nc.scan_times(), [(8, 45)])
         self.assertEqual(self.nc.set_scan_times("21:00, 7:15"), [(7, 15), (21, 0)])
         self.assertEqual(self.nc.status()["inbox"]["times"], ["07:15", "21:00"])
         with self.assertRaises(ValueError):
             self.nc.set_scan_times("25:00")
-        self.assertEqual(self.nc.set_scan_times(""), [(19, 30), (20, 30)])
+        self.assertEqual(self.nc.set_scan_times(""), [(8, 45)])
 
     def test_a_file_that_cannot_be_read_is_reported_once_and_kept(self):
         self.drop("NCCPL_FIPI_LIPI_20261206.xml", "<NCCPL><Tab")
