@@ -23,33 +23,47 @@ button.sm{padding:3px 8px;font-size:12px}button:disabled{opacity:.5;cursor:defau
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .card .l{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.card .v{font-size:22px;font-weight:650;margin-top:4px}
 .card .s{font-size:12px;color:var(--mut);margin-top:2px}.pos{color:var(--green)}.neg{color:var(--red)}
-.topwrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:14px;align-items:stretch;margin-bottom:6px}
-.topwrap .cards{grid-template-columns:repeat(2,1fr);margin-bottom:0;align-content:stretch}.topwrap .cards .card:last-child{grid-column:1/-1}
-.topwrap .cards .card{display:flex;flex-direction:column;justify-content:center}.topwrap.nochart .cards .card{display:block}
-.topwrap.nochart{grid-template-columns:1fr}.topwrap.nochart .cards{grid-template-columns:repeat(5,1fr)}.topwrap.nochart .cards .card:last-child{grid-column:auto}
-.topwrap.nochart .fdpanel{display:none}
-@media(max-width:1100px){.topwrap{grid-template-columns:1fr}.topwrap .cards,.topwrap.nochart .cards{grid-template-columns:repeat(2,1fr)}}
-.fdpanel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px 10px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 2px rgba(16,24,40,.04)}
-.fdhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.fdt{font-size:15px;font-weight:650}.fds{font-size:12px;color:var(--mut);margin-top:1px}
-.fdbtn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer;white-space:nowrap}.fdbtn:hover{border-color:var(--blue);color:var(--blue)}
-.fdshow{display:none;justify-content:flex-end;margin:2px 0 6px}
-.fdstats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 4px}
-.fdstat{background:#f7f9fc;border:1px solid var(--line);border-radius:10px;padding:7px 10px;min-width:0}
-.fdstat .l{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}.fdstat .v{font-size:15px;font-weight:650;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fdstat .d{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fdchart{position:relative;flex:1;min-height:250px}.fdchart svg{width:100%;height:auto;display:block;overflow:visible}
-.fdchart text{font-family:inherit}
-.fdbar{transform-box:fill-box;transform-origin:50% 100%;animation:fdgrow .7s cubic-bezier(.2,.8,.2,1) both}
-@keyframes fdgrow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
-@media(prefers-reduced-motion:reduce){.fdbar{animation:none}}
-.fdhl{fill:#1f6feb;opacity:0;transition:opacity .15s}.fdg:hover .fdhl{opacity:.07}.fdg{cursor:default}
-.fdgrid{stroke:#e9edf3;stroke-width:1}.fdgrid.base{stroke:#cfd6e2}
-.fdaxis{font-size:10px;fill:#8791a3}.fdval{font-size:10px;fill:#4b5565;font-weight:600}.fdband{font-size:10px;fill:#8791a3;letter-spacing:.06em;font-weight:600}
-.fdday{font-size:11px;fill:#4b5565}.fdday.today{fill:#1f6feb;font-weight:700}
-.fdtip{position:absolute;pointer-events:none;background:#1d2433;color:#fff;border-radius:10px;padding:8px 11px;font-size:12px;line-height:1.55;box-shadow:0 8px 24px rgba(16,24,40,.25);opacity:0;transition:opacity .12s;z-index:5;white-space:nowrap}
-.fdtip b{display:block;margin-bottom:2px}.fdtip i{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:6px}
-.fdleg{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--mut);padding:4px 0 2px;justify-content:center}.fdleg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.fdempty{display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);font-size:13px;min-height:230px;padding:0 20px}
+.pw{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 12px;box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:hidden}
+.pwbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:5px 12px;background:#f8fafc;border-bottom:1px solid var(--line)}
+.pw.min .pwbar{border-bottom:0}
+.pwl,.pwr{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.pwtag{background:#e7f6ec;color:#067647;font:700 11px ui-monospace,Menlo,Consolas,monospace;padding:1px 6px;border-radius:5px}
+.pwbar .t{font-size:13px;font-weight:700}
+.pwlive{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;letter-spacing:.06em;padding:2px 9px;border-radius:999px;background:#e7f6ec;color:#067647;white-space:nowrap}
+.pwlive i{width:7px;height:7px;border-radius:50%;background:#12b76a;animation:pwpulse 1.6s infinite}
+.pwlive.warn{background:#fef0c7;color:#b54708}.pwlive.warn i{background:#f79009;animation:none}
+.pwlive.off{background:#eef0f4;color:#667085}.pwlive.off i{background:#98a2b3;animation:none}
+@keyframes pwpulse{0%{box-shadow:0 0 0 0 rgba(18,183,106,.55)}70%{box-shadow:0 0 0 7px rgba(18,183,106,0)}100%{box-shadow:0 0 0 0 rgba(18,183,106,0)}}
+.pwts{font:11px ui-monospace,Menlo,Consolas,monospace;color:var(--mut);white-space:nowrap}
+.pwmini{display:none;align-items:center;gap:12px;padding-left:10px;border-left:1px solid var(--line);font:11.5px ui-monospace,Menlo,Consolas,monospace;flex-wrap:wrap}
+.pw.min .pwmini{display:inline-flex}.pw.min .pwbody{display:none}
+.pwseg{display:inline-flex;padding:2px;background:#eef0f4;border-radius:8px;border:1px solid var(--line)}
+.pwseg button{border:0;background:transparent;font-size:11px;font-weight:600;padding:2px 9px;border-radius:6px;color:#475467;cursor:pointer}.pwseg button.on{background:var(--blue);color:#fff}
+.pw.min .pwseg{display:none}
+.pwhide{border:1px solid #b2ccff;background:#eff4ff;color:#1849a9;border-radius:8px;padding:2px 10px;font-size:11px;font-weight:650;cursor:pointer;display:inline-flex;align-items:center;gap:4px}.pwhide:hover{background:#dbe7ff}
+.pwhide svg{width:11px;height:11px;transition:transform .2s}.pw.min .pwhide svg{transform:rotate(180deg)}
+.pwbody{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:10px;padding:10px}
+.pwcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pwcards .card{padding:7px 10px;border-radius:10px;background:#f8fafc;position:relative;overflow:hidden;min-width:0;display:flex;flex-direction:column;justify-content:space-between}
+.pwcards .card .l{font-size:10px;font-weight:650;letter-spacing:.05em}
+.pwcards .card .v{font:650 15px ui-monospace,Menlo,Consolas,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;z-index:1}
+.pwcards .card .s{font-size:10.5px;margin-top:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;z-index:1}
+.pwcards .card.fu{animation:pwup 1.3s ease-out}.pwcards .card.fdn{animation:pwdn 1.3s ease-out}
+@keyframes pwup{0%{background:#c9f1d9;box-shadow:inset 0 0 0 1px #12b76a}100%{background:#f8fafc;box-shadow:inset 0 0 0 1px transparent}}
+@keyframes pwdn{0%{background:#fdd3d0;box-shadow:inset 0 0 0 1px #f04438}100%{background:#f8fafc;box-shadow:inset 0 0 0 1px transparent}}
+.pwdelta{position:absolute;right:8px;top:5px;font:700 10px ui-monospace,Menlo,Consolas,monospace;opacity:0;z-index:2}
+.pwdelta.go{animation:pwfloat 2s ease-out}.pwdelta.g{color:#067647}.pwdelta.b{color:#b42318}
+@keyframes pwfloat{0%{opacity:0;transform:translateY(7px)}15%{opacity:1;transform:translateY(0)}70%{opacity:1}100%{opacity:0;transform:translateY(-4px)}}
+.pwspark{position:absolute;left:0;right:0;bottom:0;width:100%;height:30px;opacity:.3;pointer-events:none;z-index:0}
+.pwchart{border:1px solid var(--line);border-radius:10px;padding:6px 10px 2px;background:#fcfdff;min-width:0;display:flex;flex-direction:column}
+.pwch{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.pwch .st{font-size:11px;font-weight:650;color:#475467}
+.pwser{display:flex;gap:10px;flex-wrap:wrap}.pwser label{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:650;cursor:pointer}.pwser input{width:12px;height:12px;margin:0}
+.pwcv{position:relative;height:clamp(104px,14vh,150px)}
+.pwempty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;color:var(--mut);font-size:12px;padding:0 16px}
+@media(max-width:1000px){.pwbody{grid-template-columns:1fr}.pwcv{height:150px}}
+@media(max-width:560px){.pwcards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.pwlive i,.pwcards .card.fu,.pwcards .card.fdn,.pwdelta.go{animation:none}}
 
 .sub{color:var(--mut);font-size:12.5px;margin:2px 2px 14px}
 nav{display:flex;gap:4px;flex-wrap:wrap}
@@ -350,22 +364,34 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
 </header>
 <main>
   <div id="alertBox" class="alertbox" style="display:none" role="alert"></div>
-  <div class="topwrap" id="topWrap">
-  <div class="cards">
-    <div class="card"><div class="l">Total Invested</div><div class="v" id="sInvested">-</div><div class="s" id="sInvestedS"></div></div>
-    <div class="card"><div class="l">Available Mock Cash</div><div class="v" id="sCash">-</div><div class="s" id="sCashS"></div></div>
-    <div class="card"><div class="l">Total Profit</div><div class="v pos" id="sProfit">-</div><div class="s" id="sProfitS"></div></div>
-    <div class="card"><div class="l">Total Loss</div><div class="v neg" id="sLoss">-</div><div class="s" id="sLossS"></div></div>
-    <div class="card rtcard" id="rtCard" title="Click for the details and every charge"><div class="l">Realized Profit Today</div><div class="v" id="sRealized">-</div><div class="s" id="sRealizedS"></div></div>
-  </div>
-  <section class="fdpanel" id="fdPanel" aria-label="Last 5 days">
-    <div class="fdhead"><div><div class="fdt">Last 5 days</div><div class="fds" id="fdSub">Net value, invested, profit and loss at each day's close</div></div><button class="fdbtn" id="fdHide" aria-expanded="true" title="Hide this chart. It stays hidden until you open it again.">Hide</button></div>
-    <div class="fdstats" id="fdStats"></div>
-    <div class="fdchart" id="fdChart"><div class="fdempty">Loading...</div></div>
-    <div class="fdleg"><span><i style="background:#1f6feb"></i>Net value</span><span><i style="background:#12a4b4"></i>Total invested</span><span><i style="background:#12a150"></i>Total profit</span><span><i style="background:#e5484d"></i>Total loss</span></div>
+  <section class="pw" id="pw" aria-label="Portfolio overview">
+    <div class="pwbar">
+      <div class="pwl"><span class="pwtag">PSX</span><span class="t">Portfolio Overview</span>
+        <span class="pwlive off" id="pwLive" title="Live status of the prices behind these numbers"><i></i><span id="pwLiveTxt">CONNECTING</span></span>
+        <span class="pwts" id="pwTs"></span>
+        <span class="pwmini" id="pwMini"><span>Net <b id="pwMiniNet">-</b></span><span>Inv <b id="pwMiniInv">-</b></span><span>Open P&amp;L <b id="pwMiniPl">-</b></span></span>
+      </div>
+      <div class="pwr">
+        <div class="pwseg" id="pwTabs" role="group" aria-label="Chart type"><button type="button" data-ty="bar" class="on">Bar</button><button type="button" data-ty="line">Line</button><button type="button" data-ty="combo">Combo</button><button type="button" data-ty="doughnut">Donut</button></div>
+        <button type="button" class="pwhide" id="pwHide" aria-expanded="true" title="Hide or show this strip. It stays as you leave it."><span id="pwHideTxt">Hide</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg></button>
+      </div>
+    </div>
+    <div class="pwbody" id="pwBody">
+      <div class="pwcards">
+        <div class="card"><div class="l">Net Value Now</div><div class="v" id="sNet" style="color:#1f6feb">-</div><div class="s" id="sNetS"></div><span class="pwdelta" id="sNetD"></span><svg class="pwspark" id="pwSp_net" viewBox="0 0 100 22" preserveAspectRatio="none"></svg></div>
+        <div class="card"><div class="l">Total Invested</div><div class="v" id="sInvested">-</div><div class="s" id="sInvestedS"></div><span class="pwdelta" id="sInvestedD"></span></div>
+        <div class="card"><div class="l">Available Mock Cash</div><div class="v" id="sCash">-</div><div class="s" id="sCashS"></div><span class="pwdelta" id="sCashD"></span></div>
+        <div class="card"><div class="l">Total Profit</div><div class="v pos" id="sProfit">-</div><div class="s" id="sProfitS"></div><span class="pwdelta" id="sProfitD"></span><svg class="pwspark" id="pwSp_pro" viewBox="0 0 100 22" preserveAspectRatio="none"></svg></div>
+        <div class="card"><div class="l">Total Loss</div><div class="v neg" id="sLoss">-</div><div class="s" id="sLossS"></div><span class="pwdelta" id="sLossD"></span><svg class="pwspark" id="pwSp_los" viewBox="0 0 100 22" preserveAspectRatio="none"></svg></div>
+        <div class="card rtcard" id="rtCard" title="Click for the details and every charge"><div class="l">Realized Profit Today</div><div class="v" id="sRealized">-</div><div class="s" id="sRealizedS"></div></div>
+      </div>
+      <div class="pwchart">
+        <div class="pwch"><span class="st" id="pwSub">Last 5 days &middot; today moves with live prices</span>
+          <span class="pwser" id="pwSer"><label style="color:#1f6feb"><input type="checkbox" data-k="net" checked>Net Value</label><label style="color:#0e8f9c"><input type="checkbox" data-k="inv" checked>Invested</label><label style="color:#12a150"><input type="checkbox" data-k="pro" checked>Profit</label><label style="color:#e5484d"><input type="checkbox" data-k="los" checked>Loss</label></span></div>
+        <div class="pwcv"><canvas id="pwCv" role="img" aria-label="Last 5 days: net value, total invested, total profit and total loss"></canvas><div class="pwempty" id="pwEmpty">No history yet. Once the profile has money or a position, its daily values appear here.</div></div>
+      </div>
+    </div>
   </section>
-  </div>
-  <div class="fdshow" id="fdShowRow"><button class="fdbtn" id="fdShow">Show 5-day chart</button></div>
   <div class="rtbox" id="rtBox" style="display:none"></div>
   <div class="sub" id="scoreSub"></div>
   <nav id="groups">
@@ -543,7 +569,7 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
     <article class="panel tutsec" id="tut7"><h3>7. Automation &amp; alerts</h3>
       <div class="tutitem"><h4>The unified pipeline</h4><p>Auto-buy only buys a stock with a fresh <b>STRONG BUY</b> verdict. One autopilot cycle runs in this order: <b>exits</b> (sell what hit its target or stop) &rarr; <b>scanner</b> (rank stocks after the turnover floor, risk limits, chase limits and Score Lab guardrails) &rarr; <b>Asad validation</b> (the back-test must say BUY) &rarr; <b>auto-trader</b> (size inside the budget and caps, save the horizon plan, buy). The result of each scan is the table at the bottom of the Auto-buy settings, one row per stock with the reason it was bought or skipped.</p></div>
       <div class="tutitem"><h4>All tiers: Low / Medium / High pools</h4><p>Pick <b>All tiers: Low / Medium / High pools</b> as the risk level and the robots' budget is split into three pools, <b>Cautious 60% Low / 30% Medium / 10% High</b> by default (Balanced 40 / 40 / 20 and Growth 25 / 45 / 30 are presets; the three must add up to 100). <b>Low Risk</b>: Long-Term and Medium-Term set-ups, a stop-out costs 1.0% of your equity. <b>Medium Risk</b>: Medium-Term and Short-Term set-ups, Auto-buy score of at least 72 and institutions net buying the stock's sector in the NCCPL files. <b>High Risk</b>: Short-Term only, a fresh STRONG BUY, not <b>Extended</b>, turnover of at least PKR 10 million, a hard -2.5% stop and 0.5% of equity at risk. A stock that is not rated yet is never bought in this mode, and a full pool skips its stocks.</p></div>
-      <div class="tutitem"><h4>The last 5 days chart</h4><p>Beside the five scorecards at the top, the <b>Last 5 days</b> chart shows, for each trading day, your <b>net value</b> (cash plus shares), <b>total invested</b>, <b>total profit</b> and <b>total loss</b> at the close; today uses live prices. Hover a day for the exact figures. <b>Hide</b> closes it and the scorecards use the full width until you press <b>Show 5-day chart</b>; the choice is remembered in your browser.</p></div>
+      <div class="tutitem"><h4>The live portfolio strip</h4><p>At the top of every page, the slim <b>Portfolio Overview</b> strip shows six scorecards (net value, total invested, available mock cash, total profit, total loss, realized today) and, beside them, a chart of the last 5 trading days: <b>net value</b>, <b>total invested</b>, <b>total profit</b> and <b>total loss</b>. Today's bars use live prices. The numbers re-read every few seconds: they count up to the new value, flash green or red, show the change, and the badge says <b>LIVE</b> while the market is open and quotes are fresh (<b>DELAYED</b>, <b>MARKET CLOSED</b> or <b>DEMO DATA</b> otherwise). Switch the chart between <b>Bar, Line, Combo and Donut</b>, or tick series on and off. <b>Hide</b> shrinks the strip to one live line (net value, invested, open profit or loss) until you press <b>Show</b>; your choices are remembered in this browser.</p></div>
       <div class="tutitem"><h4>Export and import your settings</h4><p>At the top of <b>Settings &gt; Auto-Trading &amp; Horizons</b>, <b>Export All Settings (.json)</b> saves the profile's Auto-Trading, Horizon, Asad Agent and Risk &amp; Costs numbers in one file; <b>Import Settings (.json)</b> restores them. The file has no passwords or keys, and importing never turns Auto-buy, Auto-sell or Asad on or off.</p></div>
       <div class="tutitem"><h4>Profiles</h4><p>A profile is a separate simulated account with its own cash, positions, watchlist, Auto-buy settings and history. Select one in the header. Resetting a profile starts a new epoch without deleting old records. Pause stops all automatic trading for that profile.</p></div>
       <div class="tutitem"><h4>WAHA WhatsApp</h4><p>WAHA is a self-hosted WhatsApp gateway. Enter its URL, session and API key in <i>Settings &gt; Autopilot Settings</i>, add recipients (numbers or groups), then switch WhatsApp on for a profile. The app sends autopilot updates, day summaries, price-order results and Watchlist alerts.</p></div>
@@ -1137,72 +1163,96 @@ async function loadProfiles(){
 }
 $('profileSel').onchange=async e=>{S.pid=+e.target.value;await loadScore();loadPortfolio();renderProfiles();loadAuto();if($('t-time').classList.contains('on'))loadTimeline(true);if($('t-ledg').classList.contains('on'))loadLedger(true);if($('t-perf').classList.contains('on'))loadPerf();if($('t-stk').classList.contains('on'))loadStockLists()};
 async function loadScore(){
-  if(!S.pid){['sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Buying</a> and create one (name + starting cash) to see these figures.';return}
+  if(!S.pid){['sNet','sInvested','sCash','sProfit','sLoss'].forEach(i=>$(i).textContent='-');$('scoreSub').innerHTML='<b>No profile yet.</b> Open <a href="#" onclick="document.querySelector(\'[data-t=prof]\').click();return false">Profiles &amp; Buying</a> and create one (name + starting cash) to see these figures.';return}
   const [pf0,rt]=await Promise.all([api('/api/portfolio/'+S.pid),api('/api/realized/'+S.pid).catch(()=>null)]);const pf=S.pf=pf0,c=pf.scorecard;S.rt=rt;renderRealized();
-  $('sInvested').textContent='PKR '+fmt(c.total_invested);$('sInvestedS').textContent=`Market value PKR ${fmt(c.market_value)}`;
-  $('sCash').textContent='PKR '+fmt(c.available_cash);$('sCashS').textContent=`Started with PKR ${fmt(c.start_cash)}`;
-  $('sProfit').textContent='+PKR '+fmt(c.total_profit);$('sProfitS').textContent=`+${fmt(c.total_profit_pct)}% on winning positions`;
-  $('sLoss').textContent='-PKR '+fmt(c.total_loss);$('sLossS').textContent=`-${fmt(c.total_loss_pct)}% on losing positions`;
-  $('scoreSub').innerHTML=`Equity PKR ${fmt(c.equity)} &middot; Overall ${pl(c.overall_pl)} (${fmt(c.overall_pl_pct)}%) &middot; Realized ${pl(c.realized)} &middot; Fees paid PKR ${fmt(c.fees)}`;
-  loadFiveDay();
+  pwRender(c);PW.sync=Date.now();$('scoreSub').innerHTML=scoreSubHtml(c);
 }
 
-/* ---- last 5 days chart (next to the scorecards) ---- */
-const FD={open:true,sig:'',t:0,r:null,days:[]};
-try{FD.open=localStorage.getItem('psx_fd_open')!=='0'}catch(e){}
-function fdApply(){$('topWrap').classList.toggle('nochart',!FD.open);$('fdShowRow').style.display=FD.open?'none':'flex';$('fdHide').setAttribute('aria-expanded',FD.open?'true':'false')}
-function fdSet(open){FD.open=open;try{localStorage.setItem('psx_fd_open',open?'1':'0')}catch(e){}fdApply();if(open)loadFiveDay(true)}
-$('fdHide').onclick=()=>fdSet(false);$('fdShow').onclick=()=>fdSet(true);fdApply();
-const fdM=v=>{const a=Math.abs(v);return a>=1e6?(v/1e6).toFixed(a>=1e7?1:2)+'M':a>=1e3?(v/1e3).toFixed(a>=1e5?0:1)+'K':String(Math.round(v))};
-const fdNice=v=>{if(!(v>0))return 1;const p=Math.pow(10,Math.floor(Math.log10(v))),m=v/p;return(m<=1?1:m<=2?2:m<=2.5?2.5:m<=5?5:10)*p};
-const fdSign=v=>(v>0?'+':v<0?'-':'')+'PKR '+fmt(Math.abs(v),0);
-async function loadFiveDay(force){
-  if(!FD.open)return;
-  if(!S.pid){$('fdStats').innerHTML='';$('fdChart').innerHTML='<div class="fdempty">Create a profile and buy a stock, and the last 5 days will show here.</div>';return}
-  const c=S.pf&&S.pf.scorecard,sig=S.pid+'|'+(c?[c.available_cash,c.total_invested,c.equity].join('|'):'');
-  if(!force&&sig===FD.sig&&Date.now()-FD.t<60000)return;
-  FD.sig=sig;FD.t=Date.now();
-  try{FD.r=await api('/api/performance/'+S.pid+'?period=day');fdRender()}
-  catch(e){$('fdChart').innerHTML='<div class="fdempty">Could not load the last 5 days. It will try again with the next refresh.</div>';FD.sig=''}
-}
-function fdRender(){
-  const r=FD.r,per=(r&&r.periods||[]).filter(x=>{const w=new Date(x.end+'T00:00:00').getDay();return(w!==0&&w!==6)||x.end===r.as_of}).slice(-5);
-  const days=FD.days=per.map(x=>{const d=new Date(x.end+'T00:00:00');return{date:x.end,wd:d.toLocaleDateString('en-GB',{weekday:'short'}),dm:d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'}),today:x.end===r.as_of,
-    net:x.equity,inv:x.invested,pro:x.unrealized_profit,los:x.unrealized_loss}});
-  if(!days.length||days.every(d=>!d.net&&!d.inv)){$('fdStats').innerHTML='';$('fdChart').innerHTML='<div class="fdempty">No history yet. Once the profile has money or a position, its daily values appear here.</div>';return}
-  const f=days[0],l=days[days.length-1],ch=l.net-f.net,chp=f.net?ch/f.net*100:0,open=l.pro-l.los;
-  $('fdSub').textContent=days.length>1?`${f.dm} to ${l.dm}, value at each day's close (today uses live prices)`:`${l.dm}, value at the close (today uses live prices)`;
-  const cl=v=>v>0?'pos':v<0?'neg':'';
-  $('fdStats').innerHTML=`<div class="fdstat"><div class="l">Net value now</div><div class="v">PKR ${fmt(l.net,0)}</div><div class="d ${cl(ch)}" title="Change since ${f.wd} ${f.dm}">${days.length>1?`${fdSign(ch)} (${ch>=0?'+':''}${fmt(chp,1)}%)`:'cash + shares'}</div></div>
-   <div class="fdstat"><div class="l">Invested now</div><div class="v">PKR ${fmt(l.inv,0)}</div><div class="d">${l.net?fmt(l.inv/l.net*100,1):'0.0'}% of net value</div></div>
-   <div class="fdstat"><div class="l">Open profit / loss</div><div class="v ${cl(open)}">${fdSign(open)}</div><div class="d">profit ${fmt(l.pro,0)} &middot; loss ${fmt(l.los,0)}</div></div>`;
-  const W=600,H=322,L=46,R=8,n=days.length,gw=(W-L-R)/n,bw=Math.max(14,Math.min(36,gw*.3)),gap=6;
-  const aTop=26,aH=146,aBase=aTop+aH,bTop=216,bH=60,bBase=bTop+bH;
-  const maxA=fdNice(Math.max(...days.map(d=>Math.max(d.net,d.inv)),1)),maxB=fdNice(Math.max(...days.map(d=>Math.max(d.pro,d.los)),1));
-  const yA=v=>aBase-v/maxA*aH,yB=v=>bBase-v/maxB*bH;
-  let g=`<defs>${[['N','#5b9bff','#1f6feb'],['I','#4fd1d9','#12a4b4'],['P','#4ade80','#12a150'],['L','#ff8a8e','#e5484d']].map(([k,a,b])=>`<linearGradient id="fdg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`).join('')}</defs>`;
-  g+=`<text class="fdband" x="${L}" y="14">NET VALUE &amp; INVESTED (PKR)</text><text class="fdband" x="${L}" y="${bTop-12}">PROFIT &amp; LOSS (PKR)</text>`;
-  for(const k of [0,.5,1]){const y=aBase-k*aH;g+=`<line class="fdgrid${k?'':' base'}" x1="${L}" x2="${W-R}" y1="${y}" y2="${y}"/><text class="fdaxis" x="${L-6}" y="${y+3}" text-anchor="end">${k?fdM(maxA*k):'0'}</text>`}
-  for(const k of [0,1]){const y=bBase-k*bH;g+=`<line class="fdgrid${k?'':' base'}" x1="${L}" x2="${W-R}" y1="${y}" y2="${y}"/><text class="fdaxis" x="${L-6}" y="${y+3}" text-anchor="end">${k?fdM(maxB):'0'}</text>`}
-  const bar=(x,y,base,w,fill,i,val,top)=>{const h=Math.max(base-y,val>0?2:0);return val>0?`<rect class="fdbar" style="animation-delay:${i*70}ms" x="${x}" y="${base-h}" width="${w}" height="${h}" rx="4" fill="url(#fdg${fill})"/>`:''};
-  days.forEach((d,i)=>{
-    const cx=L+gw*i+gw/2,x1=cx-bw-gap/2,x2=cx+gap/2;
-    g+=`<g class="fdg" data-i="${i}"><rect class="fdhl" x="${L+gw*i+3}" y="4" width="${gw-6}" height="${H-12}" rx="8"/>`;
-    g+=bar(x1,yA(d.net),aBase,bw,'N',i,d.net)+bar(x2,yA(d.inv),aBase,bw,'I',i,d.inv);
-    g+=`<text class="fdval" x="${x1+bw/2}" y="${yA(d.net)-4}" text-anchor="middle">${fdM(d.net)}</text><text class="fdval" x="${x2+bw/2}" y="${yA(d.inv)-4}" text-anchor="middle">${d.inv?fdM(d.inv):'0'}</text>`;
-    g+=bar(x1,yB(d.pro),bBase,bw,'P',i,d.pro)+bar(x2,yB(d.los),bBase,bw,'L',i,d.los);
-    g+=`<text class="fdval" x="${x1+bw/2}" y="${yB(d.pro)-4}" text-anchor="middle" fill="#067647" style="fill:#067647">${d.pro?fdM(d.pro):'0'}</text><text class="fdval" x="${x2+bw/2}" y="${yB(d.los)-4}" text-anchor="middle" style="fill:#b42318">${d.los?fdM(d.los):'0'}</text>`;
-    g+=`<text class="fdday${d.today?' today':''}" x="${cx}" y="${bBase+16}" text-anchor="middle">${d.today?'Today':d.wd}</text><text class="fdaxis" x="${cx}" y="${bBase+29}" text-anchor="middle">${d.dm}</text></g>`;
-  });
-  $('fdChart').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Bar chart of net value, total invested, total profit and total loss for the last ${n} days">${g}</svg><div class="fdtip" id="fdTip"></div>`;
-}
-(()=>{const box=$('fdChart');
-  const tip=e=>{const t=$('fdTip');if(!t)return;const g=e.target.closest&&e.target.closest('.fdg');if(!g){t.style.opacity=0;return}
-    const d=FD.days[+g.dataset.i],prev=FD.days[+g.dataset.i-1],ch=prev?d.net-prev.net:null;
-    t.innerHTML=`<b>${d.today?'Today':d.wd}, ${d.dm}</b><i style="background:#5b9bff"></i>Net value PKR ${fmt(d.net,0)}${ch==null?'':` <span style="color:${ch>=0?'#6ee7a0':'#ff8a8e'}">(${ch>=0?'+':'-'}${fmt(Math.abs(ch),0)})</span>`}<br><i style="background:#4fd1d9"></i>Total invested PKR ${fmt(d.inv,0)}<br><i style="background:#4ade80"></i>Total profit +PKR ${fmt(d.pro,0)}<br><i style="background:#ff8a8e"></i>Total loss -PKR ${fmt(d.los,0)}`;
-    const b=box.getBoundingClientRect();let x=e.clientX-b.left+14,y=e.clientY-b.top+14;if(x+t.offsetWidth>b.width)x=e.clientX-b.left-t.offsetWidth-14;if(y+t.offsetHeight>b.height)y=Math.max(0,b.height-t.offsetHeight);t.style.left=Math.max(0,x)+'px';t.style.top=y+'px';t.style.opacity=1};
-  box.addEventListener('mousemove',tip);box.addEventListener('mouseleave',()=>{const t=$('fdTip');if(t)t.style.opacity=0});
-})();
+/* ---- portfolio strip: live scorecards + 5-day chart (header of the page) ---- */
+const PW={open:true,type:'bar',ser:{net:true,inv:true,pro:true,los:true},hist:null,histT:0,histPid:null,chart:null,sig:'',live:null,ticks:{},sync:0,quoteAt:null,market:null,demo:false,pid:null,
+  reduce:!!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)};
+try{PW.open=localStorage.getItem('psx_pw_open')!=='0';const ty=localStorage.getItem('psx_pw_type');if(['bar','line','combo','doughnut'].includes(ty))PW.type=ty;
+  const sj=JSON.parse(localStorage.getItem('psx_pw_ser')||'null');if(sj&&typeof sj==='object')for(const k of['net','inv','pro','los'])if(k in sj)PW.ser[k]=!!sj[k]}catch(e){}
+const pwSave=()=>{try{localStorage.setItem('psx_pw_open',PW.open?'1':'0');localStorage.setItem('psx_pw_type',PW.type);localStorage.setItem('psx_pw_ser',JSON.stringify(PW.ser))}catch(e){}};
+const pwM=v=>{const a=Math.abs(v);return a>=1e6?(v/1e6).toFixed(a>=1e7?1:2)+'M':a>=1e3?(v/1e3).toFixed(a>=1e5?0:1)+'K':String(Math.round(v))};
+const PWC={net:'#1f6feb',inv:'#12a4b4',pro:'#12a150',los:'#e5484d'};
+function pwApply(){$('pw').classList.toggle('min',!PW.open);$('pwHide').setAttribute('aria-expanded',PW.open?'true':'false');$('pwHideTxt').textContent=PW.open?'Hide':'Show';
+  document.querySelectorAll('#pwTabs button').forEach(b=>b.classList.toggle('on',b.dataset.ty===PW.type));
+  document.querySelectorAll('#pwSer input').forEach(i=>{i.checked=!!PW.ser[i.dataset.k];})}
+$('pwHide').onclick=()=>{PW.open=!PW.open;pwSave();pwApply();if(PW.open)pwDraw(true)};
+document.querySelectorAll('#pwTabs button').forEach(b=>b.onclick=()=>{PW.type=b.dataset.ty;pwSave();pwApply();pwDraw(true)});
+document.querySelectorAll('#pwSer input').forEach(i=>i.onchange=()=>{PW.ser[i.dataset.k]=i.checked;pwSave();pwDraw(true)});
+pwApply();
+/* a number that counts to its new value, flashes green / red and shows the change; goodUp=false for figures where more is worse (loss) */
+function pwSet(id,val,f,goodUp){const el=$(id);if(!el)return;const prev=el._v;el._v=val;cancelAnimationFrame(el._raf);
+  if(prev==null||prev===val||PW.reduce){el.textContent=f(val);return}
+  const t0=performance.now(),dur=750,step=t=>{const k=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k,3);el.textContent=f(prev+(val-prev)*e);if(k<1)el._raf=requestAnimationFrame(step);else el.textContent=f(val)};el._raf=requestAnimationFrame(step);
+  const good=goodUp===false?val<prev:val>prev,card=el.closest('.card'),d=val-prev,chip=$(id+'D');
+  if(card){card.classList.remove('fu','fdn');void card.offsetWidth;card.classList.add(good?'fu':'fdn')}
+  if(chip){chip.textContent=(d>0?'+':'-')+fmt(Math.abs(d),0);chip.className='pwdelta '+(good?'g':'b');void chip.offsetWidth;chip.classList.add('go')}}
+function pwSpark(key,val){const a=PW.ticks[key]||(PW.ticks[key]=[val]);a.push(val);if(a.length>60)a.shift();const svg=$('pwSp_'+key);if(!svg)return;
+  const mn=Math.min(...a),mx=Math.max(...a),r=mx-mn,pts=a.map((v,i)=>(i/(a.length-1)*100).toFixed(1)+','+(r?(20-(v-mn)/r*18):11).toFixed(1)).join(' ');
+  svg.innerHTML=`<polyline points="${pts}" fill="none" stroke="${PWC[key]}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`}
+function pwRender(c){
+  if(PW.pid!==S.pid){PW.pid=S.pid;PW.ticks={};PW.live=null;for(const id of['sNet','sInvested','sCash','sProfit','sLoss'])if($(id))$(id)._v=null}
+  const money=x=>'PKR '+fmt(x,0);
+  pwSet('sNet',c.equity,money);$('sNetS').innerHTML=`<span class="${c.overall_pl>0?'pos':c.overall_pl<0?'neg':''}">${c.overall_pl>0?'+':''}${fmt(c.overall_pl,0)} (${c.overall_pl_pct>0?'+':''}${fmt(c.overall_pl_pct)}%)</span> since start`;
+  pwSet('sInvested',c.total_invested,money);$('sInvestedS').textContent=`${c.equity?fmt(c.total_invested/c.equity*100,1):'0.0'}% of net value`;
+  pwSet('sCash',c.available_cash,money);$('sCashS').textContent=`Started with PKR ${fmt(c.start_cash,0)}`;
+  pwSet('sProfit',c.total_profit,x=>'+PKR '+fmt(x,0));$('sProfitS').textContent=`+${fmt(c.total_profit_pct)}% on winning positions`;
+  pwSet('sLoss',c.total_loss,x=>'-PKR '+fmt(x,0),false);$('sLossS').textContent=`-${fmt(c.total_loss_pct)}% on losing positions`;
+  const op=c.net_unrealized;$('pwMiniNet').textContent=money(c.equity);$('pwMiniInv').textContent=money(c.total_invested);
+  const mp=$('pwMiniPl');mp.textContent=(op>0?'+':op<0?'-':'')+'PKR '+fmt(Math.abs(op),0);mp.className=op>0?'pos':op<0?'neg':'';
+  pwSpark('net',c.equity);pwSpark('pro',c.total_profit);pwSpark('los',c.total_loss);
+  PW.live={net:c.equity,inv:c.total_invested,pro:c.total_profit,los:c.total_loss};
+  if(PW.open){if(PW.histPid!==S.pid||Date.now()-PW.histT>300000)pwHist().then(()=>pwDraw(true));else pwDraw(false)}}
+async function pwHist(force){if(!S.pid)return;if(!force&&PW.histPid===S.pid&&Date.now()-PW.histT<300000)return;PW.histPid=S.pid;PW.histT=Date.now();
+  try{PW.hist=await api('/api/performance/'+S.pid+'?period=day')}catch(e){PW.histT=0}}
+function pwDays(){const r=PW.hist;if(!r||!r.periods)return[];
+  const days=r.periods.filter(x=>{const w=new Date(x.end+'T00:00:00').getDay();return(w!==0&&w!==6)||x.end===r.as_of}).map(x=>({date:x.end,today:x.end===r.as_of,net:x.equity,inv:x.invested,pro:x.unrealized_profit,los:x.unrealized_loss}));
+  if(PW.live){let t=days.find(d=>d.today);if(!t){t={date:r.as_of,today:true};days.push(t)}Object.assign(t,PW.live)}   /* today is the live scorecard, not the last stored close */
+  return days.slice(-5).map(d=>({...d,label:d.today?'Today':new Date(d.date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short'})}))}
+function pwDraw(rebuild){
+  if(!PW.open)return;const cv=$('pwCv'),em=$('pwEmpty');if(!cv)return;
+  const days=pwDays(),empty=!days.length||days.every(d=>!d.net&&!d.inv);
+  em.style.display=empty?'flex':'none';
+  if(empty){if(PW.chart){PW.chart.destroy();PW.chart=null;PW.sig=''}return}
+  if(typeof Chart==='undefined')return;
+  const keys=['net','inv','pro','los'].filter(k=>PW.ser[k]),names={net:'Net Value',inv:'Total Invested',pro:'Total Profit',los:'Total Loss'};
+  const sig=PW.type+'|'+keys.join(',');
+  if(PW.chart&&!rebuild&&PW.sig===sig){const ch=PW.chart;ch.data.labels=days.map(d=>d.label);
+    if(PW.type==='doughnut'){const t=days[days.length-1];ch.data.datasets[0].data=keys.map(k=>Math.max(0,t[k]))}else ch.data.datasets.forEach(ds=>{ds.data=days.map(d=>d[ds.pwk])});
+    ch.update();return}
+  if(PW.chart){PW.chart.destroy();PW.chart=null}
+  const grid='rgba(16,24,40,.07)',tick='#667085',mono={family:'ui-monospace,Menlo,Consolas,monospace',size:10};
+  const tip={backgroundColor:'#1d2433',padding:8,titleFont:{size:11},bodyFont:mono,callbacks:{label:c=>` ${c.dataset.label||c.label}: PKR ${fmt(c.parsed&&c.parsed.y!=null?c.parsed.y:c.parsed,0)}`}};
+  if(PW.type==='doughnut'){const t=days[days.length-1];
+    PW.chart=new Chart(cv.getContext('2d'),{type:'doughnut',data:{labels:keys.map(k=>names[k]),datasets:[{data:keys.map(k=>Math.max(0,t[k])),backgroundColor:keys.map(k=>PWC[k]),borderWidth:2,borderColor:'#fff'}]},
+      options:{responsive:true,maintainAspectRatio:false,cutout:'62%',animation:{duration:PW.reduce?0:700},plugins:{legend:{position:'right',labels:{boxWidth:10,font:{size:11},color:tick}},tooltip:{...tip,callbacks:{label:c=>` ${c.label}: PKR ${fmt(c.parsed,0)}`}}}}});
+    PW.chart.pwType=PW.type;PW.sig=sig;$('pwSub').textContent="Today's mix (live)";return}
+  const line=PW.type==='line',combo=PW.type==='combo';
+  const ds=keys.map(k=>{const money=k==='net'||k==='inv',asLine=line||(combo&&k==='net');
+    return{pwk:k,type:asLine?'line':'bar',label:names[k],data:days.map(d=>d[k]),yAxisID:money?'y':'y1',borderColor:PWC[k],backgroundColor:asLine?(k==='net'?'rgba(31,111,235,.12)':PWC[k]+'22'):PWC[k],
+      borderWidth:asLine?2:0,borderRadius:4,fill:asLine&&k==='net',tension:.35,pointRadius:asLine?3:0,pointBackgroundColor:'#fff',pointBorderColor:PWC[k],pointBorderWidth:2,borderSkipped:false,barPercentage:.82,categoryPercentage:.78,order:asLine?0:1}});
+  const need1=keys.some(k=>k==='pro'||k==='los'),needY=keys.some(k=>k==='net'||k==='inv');
+  const scales={x:{grid:{display:false},ticks:{color:tick,font:{size:10.5,weight:'600'}}},
+    y:{display:needY,position:'left',beginAtZero:true,grid:{color:grid},ticks:{color:tick,maxTicksLimit:4,font:mono,callback:v=>pwM(v)}},
+    y1:{display:need1,position:needY?'right':'left',beginAtZero:true,grid:{drawOnChartArea:!needY,color:grid},ticks:{color:'#12a150',maxTicksLimit:4,font:mono,callback:v=>pwM(v)}}};
+  PW.chart=new Chart(cv.getContext('2d'),{type:line?'line':'bar',data:{labels:days.map(d=>d.label),datasets:ds},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},animation:{duration:PW.reduce?0:700,easing:'easeOutQuart'},plugins:{legend:{display:false},tooltip:tip},scales}});
+  PW.chart.pwType=PW.type;PW.sig=sig;$('pwSub').textContent='Last 5 days · today moves with live prices'}
+/* live: the scorecards re-read every 5 s, the badge / quote time every 20 s, the "synced" clock every second */
+async function pwTick(){if(document.hidden||!S.pid)return;try{const pf=await api('/api/portfolio/'+S.pid);S.pf=pf;PW.sync=Date.now();pwRender(pf.scorecard);$('scoreSub').innerHTML=scoreSubHtml(pf.scorecard)}catch(e){}}
+async function pwStatus(){if(document.hidden)return;try{const s=await api('/api/status');PW.market=!!s.market_open;PW.demo=!!s.demo;PW.quoteAt=s.last_quotes?new Date(s.last_quotes):null;pwClock()}catch(e){}}
+function pwClock(){const L=$('pwLive'),T=$('pwLiveTxt'),ts=$('pwTs');if(!L)return;
+  const q=PW.quoteAt&&!isNaN(PW.quoteAt)?PW.quoteAt:null,age=q?(Date.now()-q.getTime())/60000:null;
+  let cls='off',txt='CONNECTING';
+  if(PW.market!==null){if(PW.demo){cls='warn';txt='DEMO DATA'}else if(!PW.market){cls='off';txt='MARKET CLOSED'}else if(age!=null&&age<=10){cls='';txt='LIVE'}else{cls='warn';txt='DELAYED'}}
+  L.className='pwlive '+cls;T.textContent=txt;
+  const hm=d=>d.toLocaleTimeString('en-GB',{hour12:false});
+  ts.textContent=(q?'Prices '+hm(q)+' · ':'')+(PW.sync?'synced '+Math.max(0,Math.round((Date.now()-PW.sync)/1000))+'s ago':'')}
+const scoreSubHtml=c=>`Equity PKR ${fmt(c.equity)} &middot; Overall ${pl(c.overall_pl)} (${fmt(c.overall_pl_pct)}%) &middot; Realized ${pl(c.realized)} &middot; Fees paid PKR ${fmt(c.fees)}`;
+setInterval(pwTick,5000);setInterval(pwStatus,20000);setInterval(pwClock,1000);pwStatus();
 function renderRealized(){
   const r=S.rt,v=$('sRealized');
   if(!r){v.textContent='-';$('sRealizedS').textContent='';return}

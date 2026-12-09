@@ -8168,16 +8168,20 @@ class TestUnifiedPages(Base):
         from pathlib import Path
         cls.html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
 
-    def test_header_has_a_hideable_five_day_chart_beside_the_scorecards(self):
+    def test_header_is_a_slim_live_strip_with_six_scorecards_a_chart_and_a_hide_button(self):
         h = self.html
-        top = h[h.index('id="topWrap"'):h.index('id="rtBox"')]
-        for needle in ('id="sInvested"', 'id="sCash"', 'id="sProfit"', 'id="sLoss"', 'id="sRealized"', 'id="fdPanel"', 'id="fdChart"', 'id="fdHide"', 'id="fdShow"', "Last 5 days"):
+        top = h[h.index('id="pw"'):h.index('id="rtBox"')]
+        for needle in ('id="sNet"', 'id="sInvested"', 'id="sCash"', 'id="sProfit"', 'id="sLoss"', 'id="sRealized"', 'id="pwLive"', 'id="pwTs"', 'id="pwCv"', 'id="pwHide"', 'id="pwMini"',
+                       'data-ty="bar"', 'data-ty="line"', 'data-ty="combo"', 'data-ty="doughnut"', 'data-k="net"', 'data-k="inv"', 'data-k="pro"', 'data-k="los"', "Portfolio Overview"):
             self.assertIn(needle, top, needle)
-        self.assertLess(top.index('id="sRealized"'), top.index('id="fdPanel"'))                 # the chart sits beside the cards
-        for needle in ("psx_fd_open", "/api/performance/'+S.pid+'?period=day", "unrealized_profit", "unrealized_loss", "x.equity", "x.invested", "slice(-5)", "loadFiveDay();", ".topwrap.nochart"):
+        self.assertLess(top.index('id="sNet"'), top.index('id="pwCv"'))                             # the cards sit beside the chart
+        for needle in ("psx_pw_open", "psx_pw_type", "/api/performance/'+S.pid+'?period=day", "unrealized_profit", "unrealized_loss", "x.equity", "x.invested", "slice(-5)",
+                       "setInterval(pwTick,5000)", "setInterval(pwStatus,20000)", "setInterval(pwClock,1000)", "if(document.hidden", "ch.update()", "pwSet('sLoss'", "false);$('sLossS')",
+                       ".pw.min .pwbody{display:none}", "clamp(104px,14vh,150px)", "MARKET CLOSED", "DELAYED", "DEMO DATA", "pwRender(c);"):
             self.assertIn(needle, h, needle)
-        self.assertIn("try{FD.open=localStorage.getItem('psx_fd_open')!=='0'}catch(e){}", h)  # storage can be unavailable
-        self.assertIn("if(!FD.open)return;", h)                                                  # a hidden chart is not fetched
+        self.assertIn("PW.open=localStorage.getItem('psx_pw_open')!=='0'", h)                       # a stored choice; storage may be unavailable (inside try / catch)
+        self.assertIn("if(PW.open){if(PW.histPid", h)                                               # a hidden strip does not fetch or draw the chart
+        self.assertNotIn("loadFiveDay", h)
 
     def test_trade_pages_offer_horizon_filters_badges_levels_and_three_cards(self):
         for needle in ('data-h="${k}"', "'Short-Term'", "'Medium-Term'", "'Long-Term'", "const hzBadge", "const hzLevels", "function hzDrawer", "toggleOpp(",
