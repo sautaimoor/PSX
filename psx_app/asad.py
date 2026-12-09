@@ -52,19 +52,22 @@ def invested(pid):
 
 
 def check_split(pid, auto_budget=None, asad_budget=None):
-    """The two budgets together cannot be more than the profile is worth. Only checked while Asad is on, so a profile that
-    does not use Asad behaves exactly as before."""
-    a_cfg, s_cfg = scanner.get_cfg(pid), get_cfg(pid)
+    """The managers' budgets together cannot be more than the profile is worth. Only checked while Asad or Gemini is on,
+    so a profile that uses only Auto-buy behaves exactly as before."""
+    from . import gemini_trader
+    a_cfg, s_cfg, g_cfg = scanner.get_cfg(pid), get_cfg(pid), gemini_trader.get_cfg(pid)
     asad_on = s_cfg["on"] or asad_budget is not None
-    if not asad_on:
+    gem_on = bool(g_cfg["on"])
+    if not asad_on and not gem_on:
         return
     auto = (scanner.get_cfg(pid)["budget"] if auto_budget is None else auto_budget) if (a_cfg["on"] or auto_budget is not None) else 0.0
-    mine = s_cfg["budget"] if asad_budget is None else asad_budget
+    mine = (s_cfg["budget"] if asad_budget is None else asad_budget) if asad_on else 0.0
+    gem = g_cfg["budget"] if gem_on else 0.0
     equity = trading.portfolio(pid)["scorecard"]["equity"]
-    if auto + mine > equity + 0.5:
+    if auto + mine + gem > equity + 0.5:
         raise trading.OrderError(
-            f"Auto-buy (PKR {auto:,.0f}) and Asad (PKR {mine:,.0f}) together are more than this profile is worth (PKR {equity:,.0f}). "
-            f"Lower one of the two so they fit: they share the same money.")
+            f"Auto-buy (PKR {auto:,.0f}), Asad (PKR {mine:,.0f}) and Gemini AI (PKR {gem:,.0f}) together are more than this profile is worth (PKR {equity:,.0f}). "
+            f"Lower one of the budgets so they fit: they share the same money.")
 
 
 def set_cfg(pid, raw):
@@ -305,19 +308,21 @@ def actions(res):
 # ---------------------------------------------------------------- what the page shows
 def managers(pid, holdings=None):
     """Who manages how much of the profile, and how each manager's budget is used."""
+    from . import gemini_trader
     pf = trading.portfolio(pid) if holdings is None else holdings
     hs, sc = pf["holdings"], pf["scorecard"]
-    out = {k: {"count": 0, "cost": 0.0, "value": 0.0} for k in ("auto", "asad", "manual")}
+    out = {k: {"count": 0, "cost": 0.0, "value": 0.0} for k in ("auto", "asad", "gemini", "manual")}
     for h in hs:
         m = out.get(h.get("owner") or "auto", out["auto"])
         m["count"] += 1
         m["cost"] = round(m["cost"] + h["cost"], 2)
         m["value"] = round(m["value"] + h["value"], 2)
-    a, s = scanner.get_cfg(pid), get_cfg(pid)
+    a, s, g = scanner.get_cfg(pid), get_cfg(pid), gemini_trader.get_cfg(pid)
     out["auto"].update(on=bool(a["on"]), budget=a["budget"], max_positions=a["max_positions"])
     out["asad"].update(on=bool(s["on"]), budget=s["budget"], max_positions=s["max_positions"])
+    out["gemini"].update(on=bool(g["on"]), budget=g["budget"], max_positions=g["max_positions"])
     eq = sc["equity"]
-    assigned = (a["budget"] if a["on"] else 0.0) + (s["budget"] if s["on"] else 0.0)
+    assigned = (a["budget"] if a["on"] else 0.0) + (s["budget"] if s["on"] else 0.0) + (g["budget"] if g["on"] else 0.0)
     out["equity"] = eq
     out["cash"] = sc["available_cash"]
     out["unassigned"] = round(max(eq - assigned, 0.0), 2)

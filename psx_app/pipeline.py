@@ -90,10 +90,10 @@ def validator(cfg):
 
 # ---------------------------------------------------------------- stage 3: caps and the plan
 def managed_budget(pid):
-    """What the robots may have invested together: the Auto-buy limit plus Asad's money, each only when switched on."""
-    from . import asad, scanner
-    a, s = scanner.get_cfg(pid), asad.get_cfg(pid)
-    return (a["budget"] if a["on"] else 0.0) + (s["budget"] if s["on"] else 0.0)
+    """What the robots may have invested together: Auto-buy + Asad + Gemini AI budgets, each only when switched on."""
+    from . import asad, gemini_trader, scanner
+    a, s, g = scanner.get_cfg(pid), asad.get_cfg(pid), gemini_trader.get_cfg(pid)
+    return (a["budget"] if a["on"] else 0.0) + (s["budget"] if s["on"] else 0.0) + (g["budget"] if g["on"] else 0.0)
 
 
 def cap_base(pid, own_budget):

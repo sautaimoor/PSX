@@ -112,6 +112,11 @@ def tick():
         for pid in autopilot.due_profiles():      # each profile runs in its own thread, so a slow scan only delays itself
             _dispatch_cycle(pid)
         try:
+            from . import gemini_trader
+            gemini_trader.maybe_run()
+        except Exception:
+            log.exception("gemini trader")
+        try:
             from .agents import watch
             watch.review_due()
         except Exception:

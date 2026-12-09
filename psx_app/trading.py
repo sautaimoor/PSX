@@ -239,7 +239,8 @@ def owners(pid):
                     (pid, h["symbol"], h["opened"] or ""))
              or db.row("SELECT source FROM trades WHERE profile_id=? AND symbol=? AND side='BUY' AND ts>=? ORDER BY id LIMIT 1",
                        (pid, h["symbol"], h["opened"] or "")))
-        out[h["symbol"]] = "asad" if r and r["source"] == "ASAD" else "auto"
+        src = r["source"] if r else ""
+        out[h["symbol"]] = "asad" if src == "ASAD" else ("gemini" if src == "GEMINI" else "auto")
     return out
 
 

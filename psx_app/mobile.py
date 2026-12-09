@@ -648,6 +648,20 @@ CATALOG = [
                                       "title": "Sold 500 OGDC", "body": ["Sold 500 OGDC @ PKR 308.69 (+4,210.00 realised) - reached max profit"],
                                       "trades": [{"side": "SELL", "symbol": "OGDC", "shares": 500, "price": 308.69, "amount": 154345.0, "source": "AUTOPILOT",
                                                   "reason": "reached max profit", "realized": 4210.0}]}], "cursor": 124}),
+    dict(id="ai_snapshot", group="AI Manager", method="GET", path="/profiles/{id}/ai/snapshot", scope="read", title="AI decision snapshot",
+         desc="Complete market, NCCPL institutional flow, self-learning archetype, open holdings and top liquid candidate bundle for Gemini AI or an external AI agent.",
+         params=[{"name": "id", "in": "path", "required": True, "desc": "Profile id", "example": 1}],
+         response={"generated_at": "2026-12-09T09:30:00+05:00", "profile": {"id": 1, "name": "Asad"}, "market_regime": {"tag": "KSE100_BULL"},
+                   "nccpl_5d_sectors": [], "self_learning": {"kpis": {}, "archetypes": []}, "gemini_holdings": [], "other_holdings": [],
+                   "candidates": [], "rules": {"round_trip_fee_pct": 0.43, "min_expected_edge_pct": 2.0}}),
+    dict(id="ai_decisions", group="AI Manager", method="POST", path="/profiles/{id}/ai/decisions", scope="trade", title="Upload AI trading decisions",
+         desc="Validate and execute structured BUY / SELL / HOLD / SET_PLAN decisions under all server risk guardrails (budget, turnover, sector cap, Shariah, Fee-Edge Gate, and automatic Horizon plans).",
+         params=[{"name": "id", "in": "path", "required": True, "desc": "Profile id", "example": 1}],
+         body=[{"name": "market_stance", "required": False, "desc": "bullish, neutral, or defensive", "example": "bullish"},
+               {"name": "summary", "required": False, "desc": "Short market & portfolio thesis", "example": "KSE-100 uptrend; deploying into liquid KSE-30 leaders"},
+               {"name": "decisions", "required": True, "type": "array", "desc": "List of {action, symbol, allocation_pct, horizon, confidence, reason}", "example": [{"action": "BUY", "symbol": "FFC", "allocation_pct": 15, "horizon": "medium", "confidence": 82, "reason": "Strong institutional inflow"}]}],
+         response={"ts": "2026-12-09T09:31:00+05:00", "actor": "GEMINI", "model": "gemini-2.5-flash", "market_stance": "bullish",
+                   "summary": "KSE-100 uptrend", "bought": [], "sold": [], "held": [], "skipped": [], "notes": [], "trade_ids": []}),
 ]
 BY_ID = {e["id"]: e for e in CATALOG}
 
@@ -819,7 +833,7 @@ def register(app):
         except ValueError:
             raise ValueError("offset must be a number")
 
-    from . import stockview
+    from . import gemini_trader, stockview
     try:
         uploads.ensure()                                     # the Uploads folder exists from the first start
     except OSError:
@@ -859,4 +873,8 @@ def register(app):
     add("/uploads", lambda token: upload_list(token, lim(50, 200), off()), "m_upload_list", pass_token=True)
     add("/uploads/<name>", lambda token, name: upload_get(token, name), "m_upload_get", pass_token=True)
     add("/uploads/<name>", lambda token, name: upload_delete(token, name), "m_upload_delete", methods=("DELETE",), pass_token=True)
+    add("/profiles/<int:pid>/ai/snapshot", lambda pid: gemini_trader.build_snapshot(pid), "m_ai_snapshot")
+    add("/profiles/<int:pid>/ai/decisions", lambda pid, token: gemini_trader.apply_decisions(
+        pid, body(), actor="GEMINI", allow_manual_scope=(token.get("scope") in ("trade", "trade_agent")), enforce_budget=True
+    ), "m_ai_decisions", methods=("POST",), scope="trade", pass_token=True)
     add("/openapi.json", lambda: openapi(request.host_url), "m_openapi")

@@ -356,6 +356,8 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
 .wtbar.boosted i{background:#12b76a}.wtbar.throttled i{background:#f04438}
 .lrrules{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:#475467}
 .lrrules b{color:var(--ink)}
+.split i.sg{background:#12b76a}.splegend .sg::before{background:#12b76a}
+.tag.gemini{background:#dcfae6;color:#067647;border:1px solid #abefc6}
 </style><script src="/static/js/chart.umd.min.js"></script></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -832,6 +834,34 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
         <div class="hc"><h4>What it does</h4><p><b>Asad</b> is your analyst agent (built on the PyBroker backtesting engine). He tests simple trading rules on a stock's own price history and says whether a rule has worked and what it would do now. Give him his own <b>money</b> and he invests it by himself, at the same time as Auto-buy. He can also give <b>advice only</b> on stocks you hold.</p></div>
         <div class="hc"><h4>How to set it up</h4><ol><li>Under <b>Asad invests for me</b>, tick <b>Let Asad invest</b>, enter the <b>money</b> he may use and press <b>Save</b>. Auto-buy and Asad share the profile's money, so the two budgets must fit within what the profile is worth. The bar shows the split.</li><li>If the status says <i>not installed</i>, close the app, run <b>control.bat</b> and choose <b>G</b> (it needs Python 3.11 or newer; <b>V</b> upgrades the environment), then start the app again.</li><li>Choose which stocks Asad should review (advice only): <b>my whole portfolio</b>, or <b>only the stocks I choose</b> from the list of everything you hold.</li><li>Press <b>Save &amp; review now</b>. A review takes a short while for each stock and runs in the background.</li><li>Read the answer next to each stock: <b>Supports</b>, <b>Neutral</b> or <b>Concern</b>. Press <i>Why?</i> to see the reasons.</li><li>Optional: use Asad as the extra check before buying, in the Auto-buy tab.</li></ol></div>
         <div class="hc"><h4>Good to know</h4><ul><li>Asad sells only stocks he bought himself, when his rule turns to sell. Your <b>Max profit</b>, <b>Max loss</b> and the Investing.com STRONG SELL exit still apply to every stock he holds. The Portfolio page tags each stock as Auto-buy, Asad or Manual.</li><li>A <b>Concern</b> is shown in the Timeline and in the alert box at the top. Nothing is sold because of a review.</li><li>Asad re-checks your stocks by itself about twice a day, and again when you buy a new stock it is watching.</li><li>A rule that worked in the past may not work next month. Treat the answer as one opinion among several.</li><li>A stock with too little price history cannot be checked, and the list says so.</li></ul></div></div></div></div>
+      <div class="panel" id="geminiPanel" style="margin-bottom:14px">
+        <div class="agghead" style="margin-bottom:6px">
+          <h3>Gemini AI Portfolio Manager <span class="mut small" id="gmName"></span></h3>
+          <span class="stbadge boosted">6x/day Autonomous CIO</span>
+          <span class="small mut" style="margin-left:auto">External API: <code>GET /api/m/v1/profiles/{id}/ai/snapshot</code> &middot; <code>POST .../ai/decisions</code></span>
+        </div>
+        <div class="small mut">Give <b>Gemini AI</b> its own dedicated budget alongside Auto-Buy and Asad. On a 6x/day PSX schedule (free Google AI Studio key), Gemini inspects live prices, KSE-100 regime, NCCPL institutional &amp; futures flows, self-learning strategy weights, and your open holdings, then executes BUY / SELL decisions under hard Python risk guardrails (min turnover, sector cap, Shariah, Fee-Edge Gate &ge; 2% net, and automatic Horizon exits).</div>
+        <div id="gmStatus" class="small" style="margin-top:6px"></div>
+        <div class="form" style="margin-top:8px">
+          <label class="f" style="min-width:220px">Gemini API Key (Google AI Studio)<input type="password" id="gmKey" placeholder="AIza... (saved masked)"></label>
+          <label class="f">Gemini Model<select id="gmModel"><option value="gemini-2.5-flash">gemini-2.5-flash (fast, free tier)</option><option value="gemini-2.5-pro">gemini-2.5-pro (deeper reasoning)</option><option value="gemini-2.0-flash">gemini-2.0-flash</option></select></label>
+          <label class="f" style="min-width:230px" title="Comma-separated 24-hour PKT times on PSX trading days (default 6x/day).">Daily Schedule (PKT)<input type="text" id="gmSched" value="09:30,10:30,11:30,12:30,14:00,15:15"></label>
+        </div>
+        <div class="form" style="margin-top:8px">
+          <label class="chk"><input type="checkbox" id="gmOn"> Let Gemini AI invest</label>
+          <label class="f">Budget for Gemini AI (PKR)<input type="number" id="gmBudget" min="0" step="10000" placeholder="e.g. 500000"></label>
+          <label class="f">Max stocks<input type="number" id="gmMax" min="1" max="20" value="5"></label>
+          <label class="f">Min confidence (%)<input type="number" id="gmConf" min="1" max="100" value="65"></label>
+          <label class="f">Min daily turnover (PKR)<input type="number" id="gmTurn" min="0" step="1000000" value="15000000"></label>
+          <button class="pri" id="btnGmSave">Save Gemini AI</button>
+          <button id="btnGmRun" title="Fetch live market + NCCPL snapshot now, ask Gemini AI, and execute guardrail-approved trades">Run Gemini AI now</button>
+          <button id="btnGmSnap" title="Inspect the exact JSON context snapshot sent to Gemini AI">Preview AI Snapshot</button>
+        </div>
+        <h3 style="margin-top:14px">How this profile's money is split</h3>
+        <div id="splitGemini"></div>
+        <div class="small" id="gmLast" style="margin-top:8px"></div>
+        <pre class="js" id="gmSnap" style="display:none;max-height:320px;overflow:auto;margin-top:8px"></pre>
+      </div>
       <div class="panel" id="asadPanel" style="margin-bottom:14px"><h3>Asad invests for me <span class="mut small" id="asName"></span></h3>
         <div class="small mut">Give Asad money of his own. He looks at the market's best set-ups, tests a rule on each stock's history and buys the ones where his rule says <b>buy now</b> and has a decent record. He sells the stocks he bought when his rule says <b>sell</b>. Your Max profit and Max loss limits still apply to every stock. Simulated money.</div>
         <div id="asStatus" class="small" style="margin-top:6px"></div>
@@ -1483,10 +1513,10 @@ function agCell(aw,h){if(!aw||aw.mode==='off')return '';const it=(aw.items||{})[
   if(!(aw.scope||[]).includes(h.symbol))return '<td class="mut small">not watched</td>';
   if(!it)return '<td class="mut small">not reviewed yet</td>';const l=AGL[it.stance]||AGL.unknown;
   return `<td class="l"><span class="ag-v ${l[1]}" style="font-size:12px;padding:2px 9px" title="${esc(it.error||it.meaning||'')}">${l[0]}</span></td>`}
-function ownTag(o){return o==='manual'?'<span class="tag M" title="You bought this by hand. Autopilot will not sell it on signals">manual</span>':o==='asad'?'<span class="tag asad" title="Bought and managed by Asad, your agent">Asad</span>':'<span class="tag A" title="Bought by Auto-buy and managed by the autopilot">Auto-buy</span>'}
+function ownTag(o){return o==='manual'?'<span class="tag M" title="You bought this by hand. Autopilot will not sell it on signals">manual</span>':o==='asad'?'<span class="tag asad" title="Bought and managed by Asad, your agent">Asad</span>':o==='gemini'?'<span class="tag gemini" title="Bought and managed by Gemini AI">Gemini AI</span>':'<span class="tag A" title="Bought by Auto-buy and managed by the autopilot">Auto-buy</span>'}
 function renderManagers(pf){const m=pf.managers;if(!m||!(pf.holdings||[]).length){$('mgrStrip').innerHTML='';return}
   const one=(k,label,cls)=>{const x=m[k];if(!x||(!x.count&&!x.on))return '';return `<div class="mgr"><span class="tag ${cls}" style="margin:0">${label}</span><b>${x.count} stock${x.count===1?'':'s'} &middot; PKR ${fmt(x.value)}</b>${x.budget!=null?`<span class="mut">${x.on?`budget PKR ${fmt(x.budget)}`:'off'}</span>`:''}</div>`};
-  $('mgrStrip').innerHTML=one('auto','Auto-buy','A')+one('asad','Asad','asad')+one('manual','Manual','M')}
+  $('mgrStrip').innerHTML=one('auto','Auto-buy','A')+one('asad','Asad','asad')+one('gemini','Gemini AI','gemini')+one('manual','Manual','M')}
 function holdRow(h,aw){const sw=h.vol_pct==null?'swing not measured':`swings ${fmt(h.vol_pct,1)}% a day`;
   return `<tr><td class="l"><b>${h.symbol}</b>${ownTag(h.owner)}${h.over_limit?'<span class="tag over" title="Bigger than your Max allocation per stock">over limit</span>':''}<div class="mut small">${esc(h.name||'')}</div>
    <div class="hsub" title="${esc(h.risk_why)}">${sw} &middot; ${fmt(h.weight_pct,1)}% of portfolio</div></td>
@@ -1524,7 +1554,7 @@ async function loadPortfolio(){
   const t=await api(`/api/trades/${S.pid}?all=${$('allEpochs').checked?1:0}`),f=$('srcFilter').value;
   $('tradeTable').innerHTML=`<tr><th class="l">Time (PKT)</th><th class="l">Stock</th><th>Side</th><th>Shares</th><th>Price</th><th>Fee</th><th>Realized P/L</th><th class="l">Source</th><th class="l">Reason</th></tr>`+
    (t.trades.filter(x=>!f||x.source===f).map(x=>`<tr><td class="l">${x.ts.replace('T',' ').slice(0,16)}</td><td class="l"><b>${x.symbol}</b></td><td>${x.side}</td><td>${fmt(x.shares,0)}</td><td>${fmt(x.price)}</td><td>${fmt(x.fee)}</td>
-   <td>${x.side==='SELL'?pl(x.realized):'-'}</td><td class="l"><span class="tag ${x.source==='MANUAL'?'M':x.source==='AUTOPILOT'?'A':x.source==='ASAD'?'asad':'G'}">${x.source}</span></td><td class="l mut small">${esc(x.reason||'')}</td></tr>`).join('')||'<tr><td colspan=9 class="l mut">No trades yet.</td></tr>');
+   <td>${x.side==='SELL'?pl(x.realized):'-'}</td><td class="l"><span class="tag ${x.source==='MANUAL'?'M':x.source==='AUTOPILOT'?'A':x.source==='ASAD'?'asad':x.source==='GEMINI'?'gemini':'G'}">${x.source}</span></td><td class="l mut small">${esc(x.reason||'')}</td></tr>`).join('')||'<tr><td colspan=9 class="l mut">No trades yet.</td></tr>');
   $('evTable').innerHTML=(t.events.map(e=>`<tr><td class="l small mut">${e.ts.replace('T',' ').slice(0,16)}</td><td class="l small">${e.kind}</td><td class="l small">${esc(e.message)}</td></tr>`).join('')||'<tr><td class="l mut">Nothing yet.</td></tr>');
 }
 window.sellH=async(s,n,all)=>{let q=n;if(!all){q=parseInt(prompt(`Shares of ${s} to sell (you hold ${n}):`,Math.floor(n/2)));if(!q)return}
@@ -1544,7 +1574,7 @@ async function loadAuto(){
   if(p){$('apOn').checked=!!p.autopilot_on;$('apInt').value=[6,30,60,240].includes(p.interval_min)?p.interval_min:60;$('apMaxP').value=p.max_profit_pct;$('apMaxL').value=p.max_loss_pct;
     $('apAlloc').value=p.max_alloc_pct;$('apHours').checked=!!p.market_hours_only;$('apWA').checked=!!p.whatsapp_on;$('apManage').checked=!!p.manage_manual;$('apKeep').checked=!!p.keep_if_strong;$('apTrail').value=p.trail_pct;$('apTrailBox').style.opacity=p.keep_if_strong?1:.45;
     $('apInfo').textContent=`Last run: ${p.last_run||'never'} | Next run: ${p.next_run||'at next tick'} | Last WhatsApp: ${p.last_wa||'never'}`}
-  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();loadWeeklyPerf();loadLearner();renderHealthPane();
+  loadAgents().then(()=>{loadScan();if(S.autoSub==='agents')loadAgentWatch()});loadAsad();loadGemini();loadWeeklyPerf();loadLearner();renderHealthPane();
   const hs=(S.pf&&S.pf.holdings)||[];$('rgList').innerHTML=hs.map(x=>`<option value="${esc(x.symbol)}">${esc(x.name||'')}</option>`).join('');
   const u=se.universe||{};
   const srcLabel={auto:'Auto (Investing.com if available, else PSX Algorithm)',psx:'PSX Algorithm only',investing:'Investing.com required for buys'}[se.signal_source||'auto']||'Auto';
@@ -2209,16 +2239,62 @@ function drawPerf(){
    <div class="small mut" style="margin-top:8px">${esc(r.note)}</div>`}
 $('pfSeg').onclick=e=>{const p=e.target.dataset.p;if(!p)return;S.perfPeriod=p;loadPerf()};
 
-// ---------- Asad: invests with his own budget ----------
+// ---------- Asad & Gemini AI: invest with their own budgets ----------
 function drawSplit(id,m){
   const el=$(id);if(!el||!m)return;const eq=m.equity||0;
-  const a=m.auto.on?m.auto.budget:0,b=m.asad.on?m.asad.budget:0,tot=Math.max(eq,a+b)||1;
+  const g=m.gemini||{on:false,budget:0,count:0,cost:0};
+  const a=m.auto.on?m.auto.budget:0,b=m.asad.on?m.asad.budget:0,gm=g.on?g.budget:0,tot=Math.max(eq,a+b+gm)||1;
   const w=x=>(x/tot*100).toFixed(1)+'%';
-  el.innerHTML=`<div class="split"><i class="sa" style="width:${w(a)}" title="Auto-buy"></i><i class="ss" style="width:${w(b)}" title="Asad"></i></div>
+  el.innerHTML=`<div class="split"><i class="sa" style="width:${w(a)}" title="Auto-buy"></i><i class="ss" style="width:${w(b)}" title="Asad"></i><i class="sg" style="width:${w(gm)}" title="Gemini AI"></i></div>
    <div class="splegend"><span class="sa"><b>Auto-buy</b> ${m.auto.on?`PKR ${fmt(a)} &middot; ${m.auto.count} stock${m.auto.count===1?'':'s'} bought (PKR ${fmt(m.auto.cost)})`:'off'}</span>
    <span class="ss"><b>Asad</b> ${m.asad.on?`PKR ${fmt(b)} &middot; ${m.asad.count} stock${m.asad.count===1?'':'s'} bought (PKR ${fmt(m.asad.cost)})`:'off'}</span>
+   <span class="sg"><b>Gemini AI</b> ${g.on?`PKR ${fmt(gm)} &middot; ${g.count} stock${g.count===1?'':'s'} bought (PKR ${fmt(g.cost)})`:'off'}</span>
    <span><b>Not assigned</b> PKR ${fmt(m.unassigned)}</span></div>
-   <div class="small mut" style="margin-top:3px">Profile worth PKR ${fmt(eq)}: cash PKR ${fmt(m.cash)}${m.manual.count?` &middot; ${m.manual.count} stock${m.manual.count===1?'':'s'} you bought by hand (PKR ${fmt(m.manual.value)}) are not part of either budget`:''}.</div>`}
+   <div class="small mut" style="margin-top:3px">Profile worth PKR ${fmt(eq)}: cash PKR ${fmt(m.cash)}${m.manual.count?` &middot; ${m.manual.count} stock${m.manual.count===1?'':'s'} you bought by hand (PKR ${fmt(m.manual.value)}) are not part of any robot budget`:''}.</div>`}
+async function loadGemini(){
+  if(!S.pid)return;
+  let r;try{r=await api('/api/gemini/'+S.pid)}catch(e){return}
+  S.gemini=r;const c=r.config,p=S.profiles.find(x=>x.id==S.pid);
+  $('gmName').textContent=p?'- '+p.name:'';
+  if(document.activeElement!==$('gmKey'))$('gmKey').value=r.configured?'********':'';
+  if(document.activeElement!==$('gmModel'))$('gmModel').value=r.model||'gemini-2.5-flash';
+  if(document.activeElement!==$('gmSched'))$('gmSched').value=r.schedule||'09:30,10:30,11:30,12:30,14:00,15:15';
+  if(document.activeElement!==$('gmBudget'))$('gmBudget').value=c.budget||'';
+  if(document.activeElement!==$('gmMax'))$('gmMax').value=c.max_positions;
+  if(document.activeElement!==$('gmConf'))$('gmConf').value=c.min_confidence??65;
+  if(document.activeElement!==$('gmTurn'))$('gmTurn').value=c.min_turnover??15000000;
+  $('gmOn').checked=!!c.on;
+  $('gmStatus').innerHTML=(r.configured?(c.on?`Gemini AI is <b class="pos">on</b> (${esc(r.model)}): PKR ${fmt(r.used)} of ${fmt(c.budget)} invested in ${r.positions} stock${r.positions===1?'':'s'} &middot; ${r.slots.length}x/day (${esc(r.schedule)}).${r.running?' <b>Thinking now...</b>':''}`:`Gemini AI is <b>off</b> (${esc(r.model)} ready). Tick "Let Gemini AI invest" and set a budget to activate.`):`<span class="tag unv">API key needed</span> Paste a free Google AI Studio key above and press <b>Save Gemini AI</b>.`);
+  const l=r.last;
+  if(l){
+    const trades=[...(l.bought||[]).map(b=>`<b class="pos">BOUGHT ${fmt(b.shares,0)} ${esc(b.symbol)}</b> @ ${fmt(b.price)} (${b.confidence}%: ${esc(b.reason)})`),...(l.sold||[]).map(x=>`<b class="neg">SOLD ${fmt(x.shares,0)} ${esc(x.symbol)}</b> @ ${fmt(x.price)} (${x.confidence}%: ${esc(x.reason)})`)];
+    const skips=(l.skipped||[]).map(x=>`<span class="mut">skipped ${esc(x.action)} ${esc(x.symbol)} (${esc(x.reason)})</span>`);
+    $('gmLast').innerHTML=`Last run ${esc((l.ts||'').slice(0,16).replace('T',' '))} (${esc(l.model||r.model)}) &middot; Stance: <b>${esc((l.market_stance||'neutral').toUpperCase())}</b>${l.error?` &middot; <span class="neg">${esc(l.error)}</span>`:''}`
+      +(l.summary?`<div style="margin:4px 0">${esc(l.summary)}</div>`:'')
+      +(trades.length?`<div style="margin:4px 0">${trades.join(' &middot; ')}</div>`:'<div class="mut">No trades executed.</div>')
+      +(skips.length?`<div class="small" style="margin-top:3px">${skips.slice(0,6).join(' &middot; ')}</div>`:'');
+  }else{$('gmLast').innerHTML='<span class="mut">No Gemini AI run yet.</span>'}
+  drawSplit('splitGemini',r.managers);drawSplit('splitAsad',r.managers);drawSplit('splitBuy',r.managers);
+  clearTimeout(S._gmT);if(r.running)S._gmT=setTimeout(loadGemini,3000);
+}
+$('btnGmSave').onclick=async()=>{
+  if(!S.pid)return toast('Create a profile first',true);
+  const body={api_key:$('gmKey').value,model:$('gmModel').value,schedule:$('gmSched').value,on:$('gmOn').checked,budget:+$('gmBudget').value||0,max_positions:+$('gmMax').value||5,min_confidence:+$('gmConf').value||65,min_turnover:+$('gmTurn').value||0};
+  const r=await act(()=>api('/api/gemini/'+S.pid,body),$('gmOn').checked?'Gemini AI saved & activated':'Gemini AI settings saved');
+  if(r){await loadProfiles();loadGemini();loadAsad();loadScan()}
+};
+$('btnGmRun').onclick=async()=>{
+  if(!S.pid)return toast('Create a profile first',true);
+  const r=await act(()=>api(`/api/gemini/${S.pid}/run`,{}));
+  if(r){toast(r.started?'Gemini AI is analyzing the market now...':'Gemini AI is already running');loadGemini()}
+};
+$('btnGmSnap').onclick=async()=>{
+  if(!S.pid)return toast('Create a profile first',true);
+  const box=$('gmSnap');
+  if(box.style.display==='block'){box.style.display='none';return}
+  const r=await act(()=>api(`/api/gemini/${S.pid}/snapshot`));
+  if(r){box.style.display='block';box.textContent=JSON.stringify(r,null,2)}
+};
 async function loadAsad(){
   if(!S.pid)return;
   let r;try{r=await api('/api/asad/'+S.pid)}catch(e){return}

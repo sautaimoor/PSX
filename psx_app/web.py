@@ -9,7 +9,7 @@ import time
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
-from . import auto_learner, backup, dayscore, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
+from . import auto_learner, backup, dayscore, gemini_trader, nccpl, push, investing_engine, charges, performance, pricealerts, uploads, config, db, trading, ranges, agents, signals, universe, autopilot, scanner, timeline, ledger, mobile, waha, investing, xmlstore, market, psx_source, urls, urlcheck, symbol_catalog, stockview, health, risk, topstocks, digest, asad, priceorders, ticket, horizon, pipeline, history
 from .util import pkr, iso, safe_symbol, age_minutes, to_p
 
 log = logging.getLogger("psx.web")
@@ -482,6 +482,35 @@ def create_app():
             raise ValueError("Turn Asad on and give him a budget first")
         return {"started": asad.start_background(pid)}
 
+    # ---------- Gemini AI autonomous portfolio manager ----------
+    @app.get("/api/gemini/<int:pid>")
+    @api
+    def gemini_get(pid):
+        trading.get_profile(pid)
+        return gemini_trader.state(pid)
+
+    @app.post("/api/gemini/<int:pid>")
+    @api
+    def gemini_set(pid):
+        cfg = gemini_trader.set_cfg(pid, body())
+        return {**gemini_trader.state(pid), "config": cfg}
+
+    @app.post("/api/gemini/<int:pid>/run")
+    @api
+    def gemini_run(pid):
+        trading.get_profile(pid)
+        if not gemini_trader.configured():
+            raise ValueError("Add your Gemini API key and press Save first")
+        if gemini_trader.get_cfg(pid)["budget"] <= 0:
+            raise ValueError("Enter a budget (PKR) for Gemini AI and press Save first")
+        return {"started": gemini_trader.start_background(pid)}
+
+    @app.get("/api/gemini/<int:pid>/snapshot")
+    @api
+    def gemini_snapshot(pid):
+        trading.get_profile(pid)
+        return gemini_trader.build_snapshot(pid)
+
     # ---------- data problems (the alert box) ----------
     @app.get("/api/alerts")
     @api
@@ -878,7 +907,7 @@ def create_app():
         return investing_engine.start_update(syms or None)
 
     # ---------- settings & mapping ----------
-    SECRET = {"waha_api_key"}
+    SECRET = {"waha_api_key", "gemini_api_key"}
 
     @app.get("/api/settings/export/<int:pid>")
     def settings_export(pid):
@@ -921,6 +950,11 @@ def create_app():
             if k in ("digest_start_time", "digest_mid_time", "digest_end_time"):
                 if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(v or "")):
                     raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
+            if k == "gemini_model":
+                if str(v or "") not in gemini_trader.VALID_MODELS:
+                    raise ValueError(f"Gemini model must be one of: {', '.join(gemini_trader.VALID_MODELS)}")
+            if k == "gemini_schedule":
+                v = ",".join(gemini_trader.parse_schedule(v))
             if k == "waha_url" and v and not re.match(r"^https?://", v):
                 raise ValueError("WAHA URL must start with http:// or https://")
             if k in ("investing_engine", "investing_engine_mode", "nccpl_engine", "nccpl_mode", "nccpl_urls"):
