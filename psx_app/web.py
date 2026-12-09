@@ -2,10 +2,16 @@
 import ipaddress
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
 import time
+
+# Windows Registry often maps .js to text/plain, which browsers refuse to execute under X-Content-Type-Options: nosniff
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("image/svg+xml", ".svg")
 from functools import wraps
 from flask import Response, Flask, send_file, jsonify, request, session, redirect, render_template, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -38,6 +44,8 @@ def create_app():
 
     @app.after_request
     def security_headers(resp):
+        if request.path.endswith(".js") and resp.status_code == 200:
+            resp.headers["Content-Type"] = "application/javascript; charset=utf-8"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"

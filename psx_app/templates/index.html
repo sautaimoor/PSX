@@ -1248,7 +1248,7 @@ function pwDraw(rebuild){
   const days=pwDays(),empty=!days.length||days.every(d=>!d.net&&!d.inv);
   em.style.display=empty?'flex':'none';
   if(empty){if(PW.chart){PW.chart.destroy();PW.chart=null;PW.sig=''}return}
-  if(typeof Chart==='undefined')return;
+  if(typeof Chart==='undefined'){em.textContent='Chart library did not load — hard-refresh (Ctrl+F5) after updating the server.';em.style.display='flex';return}
   const keys=['net','inv','pro','los'].filter(k=>PW.ser[k]),names={net:'Net Value',inv:'Total Invested',pro:'Total Profit',los:'Total Loss'};
   const sig=PW.type+'|'+keys.join(',');
   if(PW.chart&&!rebuild&&PW.sig===sig){const ch=PW.chart;ch.data.labels=days.map(d=>d.label);

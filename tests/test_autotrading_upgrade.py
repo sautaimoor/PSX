@@ -356,9 +356,11 @@ class TestAutoTradingUpgrade(Base):
             "/api/performance/", "renderWeeklyChart",
         ):
             self.assertIn(needle, html, needle)
-        # Verify static Chart.js bundle is served cleanly
+        # Verify static Chart.js bundle is served cleanly with executable JS MIME type (never text/plain on Windows)
         js = c.get("/static/js/chart.umd.min.js")
         self.assertEqual(js.status_code, 200)
+        self.assertIn("javascript", js.content_type)
+        self.assertNotIn("text/plain", js.content_type)
         self.assertGreater(len(js.data), 100_000)
         js.close()
 
