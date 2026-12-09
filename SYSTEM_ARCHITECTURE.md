@@ -67,6 +67,7 @@ Run it: `python psx_cli.py serve [--host 127.0.0.1] [--port 5000] [--prod]`. Oth
 | `psx_app/agents/pybroker_agent.py` | PyBroker agent (https://github.com/edtechre/pybroker, package lib-pybroker). |
 | `psx_app/agents/watch.py` | Agent watch: an optional agent keeps an eye on the stocks you hold. |
 | `psx_app/asad.py` | Asad: the agent that invests on its own, with its own budget, next to Auto-buy. |
+| `psx_app/auto_learner.py` | Closed-loop Self-Learning Auto-Trading Engine (Contextual Bandit strategy weighting + Fee-Aware Edge + Adaptive Exits + AI Tuning Log). |
 | `psx_app/autopilot.py` | Autopilot cycle: guardrails first, then technical exits, then technical entries. |
 | `psx_app/backtest.py` | Lightweight pure-Python historical backtester for PSX OHLCV bars. |
 | `psx_app/backup.py` | Settings backup: every Auto-Trading, Horizon, Asad, agent-watch and Risk & Costs parameter of one profile in one portable JSON file. |
@@ -209,6 +210,9 @@ Open positions per profile with the saved exit plan (stop, target, horizon, trai
 | `horizon` | TEXT |
 | `trail_pct` | REAL |
 | `peak_p` | INTEGER |
+| `archetype` | TEXT DEFAULT '' |
+| `regime` | TEXT DEFAULT '' |
+| `be_locked` | INTEGER DEFAULT 0 |
 | (table) | `PRIMARY KEY(profile_id, symbol)` |
 
 ### `trades`
@@ -231,6 +235,12 @@ Every simulated BUY / SELL with itemised charges (charges_json), source (MANUAL,
 | `charges_json` | TEXT |
 | `buy_fee_p` | INTEGER |
 | `buy_fee_est` | INTEGER DEFAULT 0 |
+| `archetype` | TEXT DEFAULT '' |
+| `regime` | TEXT DEFAULT '' |
+| `hold_days` | INTEGER DEFAULT 0 |
+| `entry_ts` | TEXT DEFAULT '' |
+| `horizon` | TEXT DEFAULT '' |
+| `exit_kind` | TEXT DEFAULT '' |
 
 ### `watchlist`
 Stocks a profile bookmarked with Watch (also read by watch alerts, the autopilot watchlist entries and the Investing.com refresh).
@@ -303,6 +313,9 @@ NCCPL FIPI / LIPI flows by client type and sector per day and market (REG is the
 | `net_val` | REAL |
 | `usd` | REAL |
 | `date_guess` | INTEGER DEFAULT 0 |
+| `client_group` | TEXT DEFAULT '' |
+| `implied_buy_px` | REAL |
+| `implied_sell_px` | REAL |
 | (table) | `PRIMARY KEY(date, kind, client, sec_code, market)` |
 
 ### `nccpl_settle`
@@ -735,6 +748,7 @@ All dashboard `/api/...` routes need the logged-in session; `POST` also needs th
 | GET | `/api/portfolio/<int:pid>` | Holdings, scorecard, risk mix, agent-watch light |
 | GET | `/api/realized/<int:pid>` | Realised profit and charges report for a day |
 | GET | `/api/performance/<int:pid>` | Daily / weekly / monthly performance series |
+| GET | `/api/performance/<int:pid>/weekly` |  |
 | GET | `/api/trades/<int:pid>` | Trade history |
 | GET | `/api/news/<symbol>` | Saved Investing.com news for a stock |
 | POST | `/api/autopilot/run` | Run one autopilot cycle now |
@@ -772,6 +786,8 @@ All dashboard `/api/...` routes need the logged-in session; `POST` also needs th
 | GET | `/api/timeline/<int:pid>` | Timeline tree of events and trades |
 | POST | `/api/scan/<int:pid>/config` | Save Auto-buy settings (budget, scores, caps, horizons, Score Lab guardrails, ...) |
 | POST | `/api/scan/<int:pid>/run` | Start a scan-and-buy pass in the background |
+| GET | `/api/learner/<int:pid>` |  |
+| GET | `/api/learner/<int:pid>/tuning-log.md` |  |
 | GET | `/api/whatsapp/groups` | WhatsApp groups of the WAHA account |
 | POST | `/api/whatsapp/group/resolve` | Resolve a group invite link |
 | POST | `/api/whatsapp/group/join` | Join a group from an invite |
@@ -859,7 +875,7 @@ All dashboard `/api/...` routes need the logged-in session; `POST` also needs th
 
 ## 16. Front end (`templates/index.html`)
 
-One page, one `<script>`. Top navigation (`#groups`): **Trade** (Opportunities, Stock Detail), **My Money** (Profiles & Buying, Portfolio & Trade History, Timeline, Ledger, Performance Chart), **Research** (Score Lab, Market Data (NCCPL)), **Settings** (Autopilot Settings, Data Sources, Mobile API) and **Tutorial** (the searchable operator manual). `openTab(t)` switches sections (`#t-<tab>`) and loads their data; the URL hash remembers the tab.
+One page, one `<script>`. **Header strip**: the five scorecards (Total Invested, Available Mock Cash, Total Profit, Total Loss, Realized Profit Today; `loadScore`) with the **Last 5 days** bar chart beside them (`#fdPanel`; `loadFiveDay` / `fdRender`). The chart reads `GET /api/performance/<pid>?period=day` (the same rebuild as the Performance tab), drops weekends (except today) and keeps the last 5 days: net value (`equity`), `invested`, `unrealized_profit` and `unrealized_loss`, drawn as two hand-built SVG bands (money, then profit / loss) with hover details. **Hide / Show 5-day chart** is remembered in `localStorage` key `psx_fd_open`, a hidden chart is not fetched, and the cards go back to one row of five. It refreshes when cash, invested or equity change, or after 60 seconds. Top navigation (`#groups`): **Trade** (Opportunities, Stock Detail), **My Money** (Profiles & Buying, Portfolio & Trade History, Timeline, Ledger, Performance Chart), **Research** (Score Lab, Market Data (NCCPL)), **Settings** (Autopilot Settings, Data Sources, Mobile API) and **Tutorial** (the searchable operator manual). `openTab(t)` switches sections (`#t-<tab>`) and loads their data; the URL hash remembers the tab.
 
 Global state `S = {profiles, pid, opp, pf, settings, hzf (horizon filter)}`; helpers `api()` (adds the CSRF header), `act()` (toast on error), `fmt`, `pl`, `esc`. Key renderers: `renderOpp` / `oppRow` (the unified Opportunities table with horizon pills `All | Short-Term | Medium-Term | Long-Term | Waiting for BUY | Watchlist`, **Watch** and **+ Research** toggle buttons), `hzBadge`, `zoneChip`, `renderLab` / `drawLabTable` / `showLabStock` (drill-down: `svgBandChart`, `svgCumChart`, verdict callout, More Detail), `labQueueRefresh` / `drawLabQueue` (research queue tags and table), `scBody` (Auto-buy settings), `tutFilter` (Tutorial search). Charts are plain inline SVG built in JavaScript; the light theme and card styling come from CSS variables at the top of the file.
 

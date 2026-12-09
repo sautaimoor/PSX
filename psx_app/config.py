@@ -94,10 +94,13 @@ DEFAULT_SETTINGS = {
         "5": [], "6": [],
     },
     "holidays": [],             # ["2026-12-25", ...]
-    # one WhatsApp message to every switched-on recipient when the trading day starts and when it ends
+    # 3 scheduled WhatsApp messages per trading day (Morning, Midday update, Day-End + summary)
+    "whatsapp_scheduled_only": True,   # mute per-cycle autopilot, watchlist, price-order & review WhatsApp spam; send only the 3 scheduled messages
     "digest_start_on": True,
+    "digest_mid_on": True,
     "digest_end_on": True,
     "digest_start_time": "09:30",
+    "digest_mid_time": "12:30",
     "digest_end_time": "15:30",
     "url_overrides": {},        # edited from the URL Manager page
 }

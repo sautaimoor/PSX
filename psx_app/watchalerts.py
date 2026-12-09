@@ -77,7 +77,7 @@ def check(now=None):
             fired += 1
             try:
                 p = profiles.get(pid) or profiles.setdefault(pid, trading.get_profile(pid))
-                if p["whatsapp_on"] and waha.configured():
+                if p["whatsapp_on"] and waha.configured() and not db.get_setting("whatsapp_scheduled_only"):
                     waha.send_text(msg + "\n_Simulated money. Not investment advice._")
             except Exception as e:                                    # WhatsApp trouble must not stop the other alerts
                 log.warning("watch alert whatsapp %s: %s", sym, e)

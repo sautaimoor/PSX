@@ -617,6 +617,7 @@ class TestWaha(Base):
         self.seed()
         pid = trading.create_profile("wa2", 500_000)
         trading.update_profile(pid, {"whatsapp_on": 1, "autopilot_on": 1, "market_hours_only": 0})
+        db.set_setting("whatsapp_scheduled_only", False)
         db.set_setting("waha_url", "http://nowhere.invalid")
         db.set_setting("waha_number", "923001234567")
         r = autopilot.run_cycle(pid)
@@ -1272,7 +1273,7 @@ class TestScanner(Base):
         self.assertTrue(any(a.startswith(f"SOLD") and sym in a for a in c["actions"]), c)
 
     def test_limit_caps_spending_and_remaining_budget(self):
-        scanner.set_cfg(self.pid, {"budget": 50000, "max_positions": 5, "risk": "all", "on": True})
+        scanner.set_cfg(self.pid, {"budget": 50000, "max_positions": 5, "risk": "all", "on": True, "max_score": 100})   # the demo scores move with the date: do not let the chase cap decide this test
         top = scanner._candidates(self.pid, {"risk": "all"}, trading.get_profile(self.pid))[:5]
         self.strong = {sym for _, sym, _, _ in top}                                    # the demo ranking moves with the date: use today's top five
         r = scanner.scan(self.pid, force=True)
@@ -8167,6 +8168,17 @@ class TestUnifiedPages(Base):
         from pathlib import Path
         cls.html = (Path(__file__).resolve().parent.parent / "psx_app" / "templates" / "index.html").read_text(encoding="utf-8")
 
+    def test_header_has_a_hideable_five_day_chart_beside_the_scorecards(self):
+        h = self.html
+        top = h[h.index('id="topWrap"'):h.index('id="rtBox"')]
+        for needle in ('id="sInvested"', 'id="sCash"', 'id="sProfit"', 'id="sLoss"', 'id="sRealized"', 'id="fdPanel"', 'id="fdChart"', 'id="fdHide"', 'id="fdShow"', "Last 5 days"):
+            self.assertIn(needle, top, needle)
+        self.assertLess(top.index('id="sRealized"'), top.index('id="fdPanel"'))                 # the chart sits beside the cards
+        for needle in ("psx_fd_open", "/api/performance/'+S.pid+'?period=day", "unrealized_profit", "unrealized_loss", "x.equity", "x.invested", "slice(-5)", "loadFiveDay();", ".topwrap.nochart"):
+            self.assertIn(needle, h, needle)
+        self.assertIn("try{FD.open=localStorage.getItem('psx_fd_open')!=='0'}catch(e){}", h)  # storage can be unavailable
+        self.assertIn("if(!FD.open)return;", h)                                                  # a hidden chart is not fetched
+
     def test_trade_pages_offer_horizon_filters_badges_levels_and_three_cards(self):
         for needle in ('data-h="${k}"', "'Short-Term'", "'Medium-Term'", "'Long-Term'", "const hzBadge", "const hzLevels", "function hzDrawer", "toggleOpp(",
                        "Entry / sell / stop", "async function loadHzCards", "Short-Term Setup", "Medium-Term Trend", "Long-Term Fundamentals", "Buy trigger",
@@ -8876,6 +8888,7 @@ class TestResearchTutorialAndWatch(TestHorizonRulesAndTableTask):
         v = {"v": "NEUTRAL"}
         wa, pid, sent = self._watch_setup(v)
         trading.update_profile(pid, {"whatsapp_on": 1})
+        db.set_setting("whatsapp_scheduled_only", False)
         self.assertEqual(wa.check(), 0)                                                 # first look: only remembers
         v["v"] = "SELL"
         self.assertEqual(wa.check(), 0)

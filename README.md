@@ -115,6 +115,9 @@ On Trade > Opportunities, **Watch** bookmarks a stock for the selected profile (
 
 The mobile app can be told about every buy and sell of the profile it is logged in with (automatic or by hand), autopilot and guardrail actions, price alerts and system warnings, as real push messages through Firebase Cloud Messaging. A phone gets only the profiles it registered for. Setup: create a Firebase project, generate a service-account key, save it as `data\firebase-service-account.json`, run `pip install cryptography`, restart. Check it in **Settings > Autopilot Settings > Data & Alerts > Notifications > Phone push** (ready / not sending, registered phones, **Send test push**). The app's side is in `MOBILE_API.md` (`POST /push/register`). Without the key the app still works; phones then use the `/notifications` feed.
 
+## Last 5 days chart (top of the page)
+Next to the five scorecards, a bar chart shows the last 5 trading days of the selected profile: **net value** (cash + shares), **total invested**, **total profit** and **total loss**, each at the day's close (today uses live prices). Hover a day for the exact numbers. Press **Hide** to close it; the cards then spread across the full width and stay that way (the choice is remembered in this browser) until you press **Show 5-day chart**. The numbers are rebuilt from your trades and cash ledger, the same as Money > Performance Chart.
+
 ## Menu layout
 
 The top menu has five groups; pressing one opens the page you last used in it, and its pages show as small buttons underneath.

@@ -389,21 +389,21 @@ def create_app():
         n = waha.send_text("PSX Advisor: WAHA connection test OK.")
         return {"sent": True}
 
-    # ---------- day start / day end summary ----------
+    # ---------- 3x daily WhatsApp updates (morning, midday, day end + summary) ----------
     @app.get("/api/digest")
     @api
     def digest_info():
         k = request.args.get("kind", "start")
-        if k not in ("start", "end"):
-            raise ValueError("kind must be start or end")
+        if k not in digest.KINDS:
+            raise ValueError("kind must be start, mid, or end")
         return {"status": digest.status(), "preview": digest.preview(k)}
 
     @app.post("/api/digest/send")
     @api
     def digest_send():
         k = body().get("kind", "start")
-        if k not in ("start", "end"):
-            raise ValueError("kind must be start or end")
+        if k not in digest.KINDS:
+            raise ValueError("kind must be start, mid, or end")
         digest.send_test(k)
         return {"sent": True}
 
@@ -918,7 +918,7 @@ def create_app():
                 v = waha.normalize_number(v)
             if k == "waha_group_id" and v:
                 v = waha.check_group_id(v)
-            if k in ("digest_start_time", "digest_end_time"):
+            if k in ("digest_start_time", "digest_mid_time", "digest_end_time"):
                 if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(v or "")):
                     raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
             if k == "waha_url" and v and not re.match(r"^https?://", v):

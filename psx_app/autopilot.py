@@ -283,7 +283,7 @@ def _run_cycle(pid, force=False, notify=True):
     if any(a.startswith("ALERT") for a in actions):
         title += " - needs your attention"
     db.log_event(pid, "autopilot", title, {"children": kids[:30], "trade_ids": trade_ids, "forced": bool(force)})
-    if notify and p["whatsapp_on"] and waha.configured():
+    if notify and p["whatsapp_on"] and waha.configured() and not db.get_setting("whatsapp_scheduled_only"):
         try:
             waha.notify(pid, "cycle", actions)
             summary["whatsapp"] = "sent"
@@ -313,7 +313,7 @@ def due_reviews():
     now = now_pkt()
     out = []
     for p in trading.list_profiles():
-        if p["paused"] or not p["whatsapp_on"]:
+        if p["paused"] or not p["whatsapp_on"] or db.get_setting("whatsapp_scheduled_only"):
             continue
         ref = parse_iso(p["last_review"] or p["created"])
         if ref and now - ref >= timedelta(days=days):

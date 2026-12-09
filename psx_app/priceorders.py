@@ -242,7 +242,7 @@ def cancel(pid, oid, why="Cancelled by you"):
 def _notify(pid, text):
     try:
         from . import waha
-        if trading.get_profile(pid)["whatsapp_on"]:
+        if trading.get_profile(pid)["whatsapp_on"] and not db.get_setting("whatsapp_scheduled_only"):
             waha.send_text(text)
     except Exception as e:
         log.info("price order WhatsApp not sent: %s", e)
