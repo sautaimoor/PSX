@@ -1242,36 +1242,37 @@ async function pwHist(force){if(!S.pid)return;if(!force&&PW.histPid===S.pid&&Dat
 function pwDays(){const r=PW.hist;if(!r||!r.periods)return[];
   const days=r.periods.filter(x=>{const w=new Date(x.end+'T00:00:00').getDay();return(w!==0&&w!==6)||x.end===r.as_of}).map(x=>({date:x.end,today:x.end===r.as_of,net:x.equity,inv:x.invested,pro:x.unrealized_profit,los:x.unrealized_loss}));
   if(PW.live){let t=days.find(d=>d.today);if(!t){t={date:r.as_of,today:true};days.push(t)}Object.assign(t,PW.live)}   /* today is the live scorecard, not the last stored close */
-  return days.slice(-5).map(d=>({...d,label:d.today?'Today':new Date(d.date+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short'})}))}
+  return days.slice(-5).map(d=>{const dt=new Date(d.date+'T00:00:00');const dShort=dt.toLocaleDateString('en-GB',{day:'2-digit',month:'short'});return{...d,dateLabel:dShort,label:d.today?'Today':dt.toLocaleDateString('en-GB',{weekday:'short'})}})}
 function pwDraw(rebuild){
   if(!PW.open)return;const cv=$('pwCv'),em=$('pwEmpty');if(!cv)return;
-  const days=pwDays(),empty=!days.length||days.every(d=>!d.net&&!d.inv);
+  const days=pwDays(),empty=!days.length||days.every(d=>!d.net&&!d.inv&&!d.pro&&!d.los);
   em.style.display=empty?'flex':'none';
   if(empty){if(PW.chart){PW.chart.destroy();PW.chart=null;PW.sig=''}return}
   if(typeof Chart==='undefined'){em.textContent='Chart library did not load — hard-refresh (Ctrl+F5) after updating the server.';em.style.display='flex';return}
   const keys=['net','inv','pro','los'].filter(k=>PW.ser[k]),names={net:'Net Value',inv:'Total Invested',pro:'Total Profit',los:'Total Loss'};
   const sig=PW.type+'|'+keys.join(',');
-  if(PW.chart&&!rebuild&&PW.sig===sig){const ch=PW.chart;ch.data.labels=days.map(d=>d.label);
+  if(PW.chart&&!rebuild&&PW.sig===sig){const ch=PW.chart;ch.data.labels=days.map(d=>d.label);ch._pwDays=days;
     if(PW.type==='doughnut'){const t=days[days.length-1];ch.data.datasets[0].data=keys.map(k=>Math.max(0,t[k]))}else ch.data.datasets.forEach(ds=>{ds.data=days.map(d=>d[ds.pwk])});
     ch.update();return}
   if(PW.chart){PW.chart.destroy();PW.chart=null}
   const grid='rgba(16,24,40,.07)',tick='#667085',mono={family:'ui-monospace,Menlo,Consolas,monospace',size:10};
-  const tip={backgroundColor:'#1d2433',padding:8,titleFont:{size:11},bodyFont:mono,callbacks:{label:c=>` ${c.dataset.label||c.label}: PKR ${fmt(c.parsed&&c.parsed.y!=null?c.parsed.y:c.parsed,0)}`}};
+  const tip={backgroundColor:'#1d2433',padding:8,titleFont:{size:11},bodyFont:mono,callbacks:{
+    title:items=>{const i=items&&items[0]?items[0].dataIndex:0,d=(PW.chart&&PW.chart._pwDays||days)[i];return d?`${d.label} (${d.dateLabel})`:''},
+    label:c=>{const v=c.parsed&&c.parsed.y!=null?c.parsed.y:c.parsed,k=c.dataset.pwk;const sg=k==='pro'&&v>0?'+':k==='los'&&v>0?'-':'';return` ${c.dataset.label||c.label}: ${sg}PKR ${fmt(v,0)}`}
+  }};
   if(PW.type==='doughnut'){const t=days[days.length-1];
     PW.chart=new Chart(cv.getContext('2d'),{type:'doughnut',data:{labels:keys.map(k=>names[k]),datasets:[{data:keys.map(k=>Math.max(0,t[k])),backgroundColor:keys.map(k=>PWC[k]),borderWidth:2,borderColor:'#fff'}]},
-      options:{responsive:true,maintainAspectRatio:false,cutout:'62%',animation:{duration:PW.reduce?0:700},plugins:{legend:{position:'right',labels:{boxWidth:10,font:{size:11},color:tick}},tooltip:{...tip,callbacks:{label:c=>` ${c.label}: PKR ${fmt(c.parsed,0)}`}}}}});
-    PW.chart.pwType=PW.type;PW.sig=sig;$('pwSub').textContent="Today's mix (live)";return}
+      options:{responsive:true,maintainAspectRatio:false,cutout:'62%',animation:{duration:PW.reduce?0:700},plugins:{legend:{position:'right',labels:{boxWidth:10,font:{size:11},color:tick}},tooltip:{...tip,callbacks:{title:()=>`Today (${t.dateLabel})`,label:c=>` ${c.label}: PKR ${fmt(c.parsed,0)}`}}}}});
+    PW.chart.pwType=PW.type;PW.chart._pwDays=days;PW.sig=sig;$('pwSub').textContent="Today's mix (live)";return}
   const line=PW.type==='line',combo=PW.type==='combo';
-  const ds=keys.map(k=>{const money=k==='net'||k==='inv',asLine=line||(combo&&k==='net');
-    return{pwk:k,type:asLine?'line':'bar',label:names[k],data:days.map(d=>d[k]),yAxisID:money?'y':'y1',borderColor:PWC[k],backgroundColor:asLine?(k==='net'?'rgba(31,111,235,.12)':PWC[k]+'22'):PWC[k],
-      borderWidth:asLine?2:0,borderRadius:4,fill:asLine&&k==='net',tension:.35,pointRadius:asLine?3:0,pointBackgroundColor:'#fff',pointBorderColor:PWC[k],pointBorderWidth:2,borderSkipped:false,barPercentage:.82,categoryPercentage:.78,order:asLine?0:1}});
-  const need1=keys.some(k=>k==='pro'||k==='los'),needY=keys.some(k=>k==='net'||k==='inv');
+  const ds=keys.map(k=>{const asLine=line||(combo&&k==='net');
+    return{pwk:k,type:asLine?'line':'bar',label:names[k],data:days.map(d=>d[k]),yAxisID:'y',borderColor:PWC[k],backgroundColor:asLine?(k==='net'?'rgba(31,111,235,.12)':PWC[k]+'22'):PWC[k],
+      borderWidth:asLine?2:0,borderRadius:4,minBarLength:asLine?undefined:3,fill:asLine&&k==='net',tension:.35,pointRadius:asLine?3:0,pointBackgroundColor:'#fff',pointBorderColor:PWC[k],pointBorderWidth:2,borderSkipped:false,barPercentage:.82,categoryPercentage:.78,order:asLine?0:1}});
   const scales={x:{grid:{display:false},ticks:{color:tick,font:{size:10.5,weight:'600'}}},
-    y:{display:needY,position:'left',beginAtZero:true,grid:{color:grid},ticks:{color:tick,maxTicksLimit:4,font:mono,callback:v=>pwM(v)}},
-    y1:{display:need1,position:needY?'right':'left',beginAtZero:true,grid:{drawOnChartArea:!needY,color:grid},ticks:{color:'#12a150',maxTicksLimit:4,font:mono,callback:v=>pwM(v)}}};
+    y:{display:true,position:'left',beginAtZero:true,grid:{color:grid},ticks:{color:tick,maxTicksLimit:4,font:mono,callback:v=>pwM(v)}}};
   PW.chart=new Chart(cv.getContext('2d'),{type:line?'line':'bar',data:{labels:days.map(d=>d.label),datasets:ds},
     options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},animation:{duration:PW.reduce?0:700,easing:'easeOutQuart'},plugins:{legend:{display:false},tooltip:tip},scales}});
-  PW.chart.pwType=PW.type;PW.sig=sig;$('pwSub').textContent='Last 5 days · today moves with live prices'}
+  PW.chart.pwType=PW.type;PW.chart._pwDays=days;PW.sig=sig;$('pwSub').textContent='Last 5 days · single PKR scale · uncheck Net/Invested to zoom Profit/Loss'}
 /* live: the scorecards re-read every 5 s, the badge / quote time every 20 s, the "synced" clock every second */
 async function pwTick(){if(document.hidden||!S.pid)return;try{const pf=await api('/api/portfolio/'+S.pid);S.pf=pf;PW.sync=Date.now();pwRender(pf.scorecard);$('scoreSub').innerHTML=scoreSubHtml(pf.scorecard)}catch(e){}}
 async function pwStatus(){if(document.hidden)return;try{const s=await api('/api/status');PW.market=!!s.market_open;PW.demo=!!s.demo;PW.quoteAt=s.last_quotes?new Date(s.last_quotes):null;pwClock()}catch(e){}}
