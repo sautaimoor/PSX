@@ -104,7 +104,7 @@ DEFAULT_SETTINGS = {
     "digest_end_time": "15:30",
     # Gemini AI autonomous portfolio manager (runs 6x/day PKT on trading days)
     "gemini_api_key": "",
-    "gemini_model": "gemini-2.5-flash",
+    "gemini_model": "gemini-3.5-flash-lite",
     "gemini_schedule": "09:30,10:30,11:30,12:30,14:00,15:15",
     "url_overrides": {},        # edited from the URL Manager page
 }

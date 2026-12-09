@@ -177,8 +177,68 @@ class TestGeminiTrader(Base):
         g_st = c.get(f"/api/gemini/{self.pid}").get_json()
         self.assertEqual(g_st["positions"], 1)
         html = c.get("/").get_data(as_text=True)
-        for tok in ('id="geminiPanel"', 'id="btnGmSave"', 'id="btnGmRun"', 'id="btnGmSnap"', "/api/gemini/"):
+        for tok in ('id="geminiPanel"', 'id="btnGmSave"', 'id="btnGmRun"', 'id="btnGmSnap"', 'id="btnGmModels"', "gemini-3.5-flash-lite", "deleteP(", "/api/gemini/"):
             self.assertIn(tok, html)
+
+    # 6. Profile deletion cleans up all per-profile tables and kv keys safely
+    def test_delete_profile_cleans_all_tables_and_kv(self):
+        other = trading.create_profile("KeepMe", 500_000)
+        trading.place_order(self.pid, "DEM01", "BUY", 100, "MANUAL", "buy")
+        scanner.set_cfg(self.pid, {"budget": 200_000})
+        gemini_trader.set_cfg(self.pid, {"on": True, "budget": 300_000})
+        trading.place_order(other, "DEM03", "BUY", 50, "MANUAL", "keep")
+
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as sess:
+            h = {"X-CSRF": sess["csrf"]}
+        r = c.post(f"/api/profiles/{self.pid}/delete", json={}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["deleted"])
+
+        self.assertIsNone(db.row("SELECT 1 FROM profiles WHERE id=?", (self.pid,)))
+        self.assertEqual(db.rows("SELECT 1 FROM holdings WHERE profile_id=?", (self.pid,)), [])
+        self.assertEqual(db.rows("SELECT 1 FROM trades WHERE profile_id=?", (self.pid,)), [])
+        self.assertEqual(db.rows("SELECT 1 FROM ledger WHERE profile_id=?", (self.pid,)), [])
+        self.assertIsNone(db.get_kv(f"gemini:{self.pid}", None))
+        # Other profile untouched
+        self.assertIsNotNone(db.row("SELECT 1 FROM profiles WHERE id=?", (other,)))
+        self.assertEqual(len(db.rows("SELECT 1 FROM holdings WHERE profile_id=?", (other,))), 1)
+
+    # 7. Automatic HTTP 404 fallback to Google's recommended replacement model
+    def test_gemini_404_auto_fallback_updates_model(self):
+        import json as _json
+        db.set_setting("gemini_api_key", "AIza-test-key")
+        db.set_setting("gemini_model", "gemini-2.5-flash")
+        urls_called = []
+
+        class _Resp:
+            def __init__(self, code, data):
+                self.status_code = code
+                self._data = data
+                self.text = _json.dumps(data)
+
+            def json(self):
+                return self._data
+
+        def fake_post(url, **kw):
+            urls_called.append(url)
+            if "gemini-2.5-flash" in url:
+                return _Resp(404, {"error": {"message": "This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features and improvements."}})
+            return _Resp(200, {"candidates": [{"content": {"parts": [{"text": _json.dumps({"market_stance": "bullish", "summary": "Fallback worked", "decisions": []})}]}}]})
+
+        orig_post = gemini_trader.requests.post
+        gemini_trader.requests.post = fake_post
+        self.addCleanup(setattr, gemini_trader.requests, "post", orig_post)
+
+        snap = gemini_trader.build_snapshot(self.pid)
+        out = gemini_trader.call_gemini(snap)
+        self.assertEqual(out["_model"], "gemini-3.5-flash-lite")
+        self.assertEqual(out["summary"], "Fallback worked")
+        self.assertEqual(len(urls_called), 2)
+        self.assertIn("gemini-3.5-flash-lite", urls_called[1])
+        self.assertEqual(db.get_setting("gemini_model"), "gemini-3.5-flash-lite")
 
 
 if __name__ == "__main__":

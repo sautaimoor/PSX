@@ -239,6 +239,11 @@ def create_app():
         trading.reset_profile(pid)
         return {"ok": True}
 
+    @app.post("/api/profiles/<int:pid>/delete")
+    @api
+    def delete_profile(pid):
+        return trading.delete_profile(pid)
+
     @app.post("/api/profiles/<int:pid>/watch")
     @api
     def watch(pid):
@@ -510,6 +515,11 @@ def create_app():
     def gemini_snapshot(pid):
         trading.get_profile(pid)
         return gemini_trader.build_snapshot(pid)
+
+    @app.get("/api/gemini/models")
+    @api
+    def gemini_models():
+        return {"models": gemini_trader.list_models(), "current": gemini_trader.model_name()}
 
     # ---------- data problems (the alert box) ----------
     @app.get("/api/alerts")
@@ -951,8 +961,7 @@ def create_app():
                 if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", str(v or "")):
                     raise ValueError("Time must look like 09:30 (24-hour, HH:MM)")
             if k == "gemini_model":
-                if str(v or "") not in gemini_trader.VALID_MODELS:
-                    raise ValueError(f"Gemini model must be one of: {', '.join(gemini_trader.VALID_MODELS)}")
+                v = gemini_trader.validate_model(v)
             if k == "gemini_schedule":
                 v = ",".join(gemini_trader.parse_schedule(v))
             if k == "waha_url" and v and not re.match(r"^https?://", v):

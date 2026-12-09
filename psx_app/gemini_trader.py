@@ -39,10 +39,12 @@ from .util import iso, now_pkt, pkr, safe_symbol, to_p
 
 log = logging.getLogger("psx.gemini")
 
-VALID_MODELS = ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
+VALID_MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-2.5-pro", "gemini-2.5-flash")
+MODEL_RE = re.compile(r"^gemini-[A-Za-z0-9._-]{2,70}$")
 DEFAULT_SCHEDULE = "09:30,10:30,11:30,12:30,14:00,15:15"
 SLOT_GRACE_MIN = 25
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 HISTORY_LIMIT = 20
 
 DEFAULT_CFG = {
@@ -94,9 +96,57 @@ def api_key():
     return (db.get_setting("gemini_api_key") or "").strip()
 
 
+def validate_model(raw):
+    m = str(raw or "").strip()
+    if m.startswith("models/"):
+        m = m[len("models/"):]
+    if not MODEL_RE.match(m):
+        raise ValueError("Gemini model must look like gemini-3.5-flash-lite")
+    return m
+
+
 def model_name():
     m = (db.get_setting("gemini_model") or VALID_MODELS[0]).strip()
-    return m if m in VALID_MODELS else VALID_MODELS[0]
+    if m.startswith("models/"):
+        m = m[len("models/"):]
+    return m if MODEL_RE.match(m) else VALID_MODELS[0]
+
+
+def list_models(api_key_override=None):
+    """Query Google AI Studio for live Gemini models available to this API key (supports generateContent)."""
+    key = (api_key_override or api_key()).strip()
+    if not key:
+        return list(VALID_MODELS)
+    try:
+        r = requests.get(GEMINI_MODELS_URL, params={"key": key, "pageSize": 100}, timeout=20)
+        if r.status_code >= 300:
+            raise trading.OrderError(f"Gemini API HTTP {r.status_code}: {r.text[:160]}")
+        items = r.json().get("models") or []
+    except requests.RequestException as e:
+        raise trading.OrderError(f"Could not fetch Gemini models: {e}")
+    found = []
+    for it in items:
+        nm = str(it.get("name") or "")
+        if nm.startswith("models/"):
+            nm = nm[len("models/"):]
+        methods = it.get("supportedGenerationMethods") or []
+        if nm.startswith("gemini-") and "generateContent" in methods and "embedding" not in nm and "tts" not in nm and "image" not in nm:
+            if nm not in found:
+                found.append(nm)
+    # Sort newest/recommended Flash & Pro models first
+    def _rank(name):
+        score = 0
+        m = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+        ver = float(m.group(1)) if m else 0.0
+        if "flash-lite" in name:
+            score = 3
+        elif "flash" in name:
+            score = 2
+        elif "pro" in name:
+            score = 1
+        return (-ver, -score, name)
+    found.sort(key=_rank)
+    return found or list(VALID_MODELS)
 
 
 def configured():
@@ -144,9 +194,10 @@ def set_cfg(pid, raw):
     if "api_key" in raw and raw["api_key"] != "********":
         db.set_setting("gemini_api_key", str(raw["api_key"] or "").strip())
     if "model" in raw and raw["model"]:
-        m = str(raw["model"]).strip()
-        if m not in VALID_MODELS:
-            raise trading.OrderError(f"Gemini model must be one of: {', '.join(VALID_MODELS)}")
+        try:
+            m = validate_model(raw["model"])
+        except ValueError as e:
+            raise trading.OrderError(str(e))
         db.set_setting("gemini_model", m)
     if "schedule" in raw and raw["schedule"] is not None:
         slots = parse_schedule(raw["schedule"])
@@ -422,13 +473,22 @@ SYSTEM_PROMPT = (
 )
 
 
+def _extract_suggested_model(err_msg, tried_model):
+    """Extract a recommended replacement model from a Google 404 deprecation message, else query live models."""
+    for m in re.finditer(r"models/(gemini-[A-Za-z0-9._-]+)", err_msg or ""):
+        cand = m.group(1).rstrip(".,;:")
+        if cand != tried_model and MODEL_RE.match(cand):
+            return cand
+    return None
+
+
 def call_gemini(snapshot, api_key_override=None, model_override=None):
-    """Send snapshot to Google Gemini REST API and return parsed decision dict."""
+    """Send snapshot to Google Gemini REST API and return parsed decision dict.
+    Automatically falls back once on HTTP 404 model-deprecation errors to Google's recommended replacement model."""
     key = (api_key_override or api_key()).strip()
     if not key:
         raise trading.OrderError("Gemini API key is not configured. Add your free Google AI Studio key in Settings > Asad Agent > Gemini AI.")
-    model = (model_override or model_name()).strip()
-    url = GEMINI_ENDPOINT.format(model=model)
+    model = validate_model(model_override) if model_override else model_name()
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": "Analyze this live PSX portfolio & market snapshot and output your trading decisions:\n" + json.dumps(snapshot, separators=(",", ":"))}]}],
@@ -438,11 +498,39 @@ def call_gemini(snapshot, api_key_override=None, model_override=None):
             "responseSchema": RESPONSE_SCHEMA,
         },
     }
-    try:
-        r = requests.post(url, params={"key": key}, json=payload, timeout=45)
-    except requests.RequestException as e:
-        health.fail("gemini", f"Could not reach Gemini API: {e}")
-        raise trading.OrderError(f"Could not reach Gemini API: {e}")
+
+    def _post(m_name):
+        url = GEMINI_ENDPOINT.format(model=m_name)
+        try:
+            return requests.post(url, params={"key": key}, json=payload, timeout=45)
+        except requests.RequestException as e:
+            health.fail("gemini", f"Could not reach Gemini API: {e}")
+            raise trading.OrderError(f"Could not reach Gemini API: {e}")
+
+    r = _post(model)
+    if r.status_code == 404:
+        err_msg = r.text[:400]
+        try:
+            err_msg = (r.json().get("error") or {}).get("message") or err_msg
+        except ValueError:
+            pass
+        fallback = _extract_suggested_model(err_msg, model)
+        if not fallback:
+            try:
+                avail = [x for x in list_models(key) if x != model]
+                fallback = avail[0] if avail else None
+            except Exception:
+                fallback = None
+        if fallback:
+            log.info("Gemini model %s returned 404; retrying automatically with %s", model, fallback)
+            r2 = _post(fallback)
+            if r2.status_code < 300:
+                model = fallback
+                r = r2
+                if not model_override:
+                    db.set_setting("gemini_model", fallback)
+                    db.log_event(0, "system", f"Gemini AI switched model automatically to {fallback}")
+
     if r.status_code >= 300:
         msg = r.text[:220]
         try:

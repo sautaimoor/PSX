@@ -844,7 +844,8 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
         <div id="gmStatus" class="small" style="margin-top:6px"></div>
         <div class="form" style="margin-top:8px">
           <label class="f" style="min-width:220px">Gemini API Key (Google AI Studio)<input type="password" id="gmKey" placeholder="AIza... (saved masked)"></label>
-          <label class="f">Gemini Model<select id="gmModel"><option value="gemini-2.5-flash">gemini-2.5-flash (fast, free tier)</option><option value="gemini-2.5-pro">gemini-2.5-pro (deeper reasoning)</option><option value="gemini-2.0-flash">gemini-2.0-flash</option></select></label>
+          <label class="f">Gemini Model<select id="gmModel"><option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (recommended, free tier)</option><option value="gemini-3.5-flash">gemini-3.5-flash</option><option value="gemini-3.5-pro">gemini-3.5-pro (deeper reasoning)</option><option value="gemini-2.5-pro">gemini-2.5-pro</option></select></label>
+          <button type="button" id="btnGmModels" class="sm" title="Query Google AI Studio for the exact Gemini models available to your saved API key">Load models</button>
           <label class="f" style="min-width:230px" title="Comma-separated 24-hour PKT times on PSX trading days (default 6x/day).">Daily Schedule (PKT)<input type="text" id="gmSched" value="09:30,10:30,11:30,12:30,14:00,15:15"></label>
         </div>
         <div class="form" style="margin-top:8px">
@@ -1302,7 +1303,8 @@ function renderProfiles(){
     <td>${fmt(p.start_cash)}</td><td>${fmt(p.cash)}</td><td>${p.autopilot_on?'On / '+p.interval_min+'m':'Off'}</td>
     <td><button class="sm" onclick="selectProfile(${p.id})">Select</button>
     <button class="sm" onclick="pauseP(${p.id},${p.paused?0:1})">${p.paused?'Resume':'Pause'}</button>
-    <button class="sm dng" onclick="resetP(${p.id})">Reset</button></td></tr>`).join('');
+    <button class="sm" onclick="resetP(${p.id})">Reset</button>
+    <button class="sm dng" onclick="deleteP(${p.id})">Delete</button></td></tr>`).join('');
   $('profTable').innerHTML=`<tr><th class="l">Profile</th><th>Start (PKR)</th><th>Cash (PKR)</th><th>Autopilot</th><th></th></tr>`+(rows||'<tr><td colspan=5 class="l mut">Create a profile to begin.</td></tr>');
   const p=S.profiles.find(x=>x.id==S.pid);
   $('watchList').innerHTML=p?(p.watchlist.map(s=>`<span class="pill">${s} <a href="#" onclick="unwatch('${s}');return false">&times;</a></span>`).join('')||'<span class="mut">Nothing watched yet. Use "Watch" in Opportunities.</span>'):'';
@@ -1310,6 +1312,7 @@ function renderProfiles(){
 window.selectProfile=id=>{$('profileSel').value=id;$('profileSel').onchange({target:{value:id}})};
 window.pauseP=async(id,p)=>{await act(()=>api(`/api/profiles/${id}/${p?'pause':'resume'}`,{}),p?'Paused':'Resumed');loadProfiles()};
 window.resetP=async id=>{if(!confirm('Reset this profile to its starting capital? Open positions are cleared (trade history is kept).'))return;await act(()=>api(`/api/profiles/${id}/reset`,{}),'Profile reset');loadProfiles()};
+window.deleteP=async id=>{const p=(S.profiles||[]).find(x=>x.id==id);const nm=p?p.name:('#'+id);if(!confirm(`Permanently delete profile "${nm}"?\n\nThis removes the profile, its open positions, trade history, ledger, and settings. This cannot be undone.`))return;const r=await act(()=>api(`/api/profiles/${id}/delete`,{}),`Profile "${nm}" deleted`);if(r){if(S.pid==id)S.pid=null;await loadProfiles();loadPortfolio();loadAuto()}};
 window.unwatch=async s=>{await act(()=>api(`/api/profiles/${S.pid}/watch`,{symbol:s,on:false}));loadProfiles().then(()=>{if(S.opp)renderOpp()})};
 $('btnCreate').onclick=async()=>{const r=await act(()=>api('/api/profiles',{name:$('npName').value,budget:+$('npBudget').value,shariah_only:$('npShariah').checked}),'Profile created');if(r){S.pid=r.id;$('npName').value='';await loadProfiles()}};
 $('btnCustom').onclick=async()=>{const r=await act(()=>api('/api/companies/custom',{symbol:$('ccSym').value,url:$('ccUrl').value,profile_id:S.pid}));
@@ -2257,7 +2260,7 @@ async function loadGemini(){
   S.gemini=r;const c=r.config,p=S.profiles.find(x=>x.id==S.pid);
   $('gmName').textContent=p?'- '+p.name:'';
   if(document.activeElement!==$('gmKey'))$('gmKey').value=r.configured?'********':'';
-  if(document.activeElement!==$('gmModel'))$('gmModel').value=r.model||'gemini-2.5-flash';
+  if(document.activeElement!==$('gmModel')){const curM=r.model||'gemini-3.5-flash-lite';const sel=$('gmModel');if(![...sel.options].some(o=>o.value===curM)){const op=document.createElement('option');op.value=curM;op.textContent=curM;sel.prepend(op)}sel.value=curM}
   if(document.activeElement!==$('gmSched'))$('gmSched').value=r.schedule||'09:30,10:30,11:30,12:30,14:00,15:15';
   if(document.activeElement!==$('gmBudget'))$('gmBudget').value=c.budget||'';
   if(document.activeElement!==$('gmMax'))$('gmMax').value=c.max_positions;
@@ -2294,6 +2297,14 @@ $('btnGmSnap').onclick=async()=>{
   if(box.style.display==='block'){box.style.display='none';return}
   const r=await act(()=>api(`/api/gemini/${S.pid}/snapshot`));
   if(r){box.style.display='block';box.textContent=JSON.stringify(r,null,2)}
+};
+$('btnGmModels').onclick=async()=>{
+  const r=await act(()=>api('/api/gemini/models'));
+  if(!r||!(r.models||[]).length)return;
+  const sel=$('gmModel'),cur=sel.value||r.current;
+  sel.innerHTML=r.models.map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  if(r.models.includes(cur))sel.value=cur;
+  toast(`Loaded ${r.models.length} Gemini model(s) from Google AI Studio`);
 };
 async function loadAsad(){
   if(!S.pid)return;

@@ -97,6 +97,18 @@ def reset_profile(pid):
     db.log_event(pid, "user", f"Reset the profile to PKR {pkr(p['start_cash_p']):,.2f} (open positions cleared, history kept)")
 
 
+def delete_profile(pid):
+    """Permanently delete a profile and all its holdings, trades, ledger, orders, alerts, events, and kv configs."""
+    p = get_profile(pid)
+    with db.tx() as c:
+        for tbl in ("holdings", "trades", "ledger", "watchlist", "cooldowns", "price_orders", "price_alerts", "events", "api_orders"):
+            c.execute(f"DELETE FROM {tbl} WHERE profile_id=?", (pid,))
+        c.execute("DELETE FROM kv WHERE key LIKE ? OR key LIKE ?", (f"%:{pid}", f"%:{pid}:%"))
+        c.execute("DELETE FROM profiles WHERE id=?", (pid,))
+    db.log_event(0, "profile", f"Profile deleted: {p['name']} (ID {pid})")
+    return {"deleted": True, "id": pid, "name": p["name"]}
+
+
 # ---------------- orders ----------------
 HORIZONS = ("short", "medium", "long")
 
