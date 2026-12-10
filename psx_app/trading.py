@@ -133,6 +133,7 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
             raise OrderError("The trailing stop must be a number of percent")
         if not 0 < trail_pct < 50:
             raise OrderError("The trailing stop must be more than 0% and less than 50%")
+    prev_owner = owners(pid).get(symbol) if side == "SELL" else None
     with db.tx() as c:
         p = c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone()
         if not p:
@@ -219,8 +220,11 @@ def place_order(pid, symbol, side, shares, source="MANUAL", reason="", price_p=N
         ledger.add_trade(c, pid, p["epoch"], side, symbol, shares, price, gross, fee, p["cash_p"], tid, source, now_s)
     if side == "SELL":
         try:
-            from . import auto_learner
+            from . import auto_learner, gemini_trader
             auto_learner.recalculate(pid)
+            tr_row = db.row("SELECT * FROM trades WHERE id=?", (tid,))
+            if tr_row:
+                gemini_trader.record_closed_trade(pid, tr_row, prev_owner=prev_owner)
         except Exception:
             pass
     if source == "MANUAL":                    # a buy or sell made by hand (dashboard or phone): the phone feed and push tell the profile's other devices

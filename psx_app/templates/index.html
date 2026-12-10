@@ -358,6 +358,21 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
 .lrrules b{color:var(--ink)}
 .split i.sg{background:#12b76a}.splegend .sg::before{background:#12b76a}
 .tag.gemini{background:#dcfae6;color:#067647;border:1px solid #abefc6}
+.gmsec{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.gmkpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
+@media(max-width:800px){.gmkpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gmkpi{background:#f8fafc;border:1px solid var(--line);border-radius:9px;padding:8px 11px}
+.gmkpi .l{font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.gmkpi .v{font-size:16px;font-weight:700;margin-top:2px}
+.gmkpi .s{font-size:11px;color:var(--mut)}
+.gmlsn{display:flex;align-items:baseline;gap:8px;padding:6px 9px;border-radius:8px;background:#f8fafc;border:1px solid var(--line);margin:4px 0;font-size:12.5px}
+.gmact-b{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.gmact-b.BUY,.gmact-b.DO{background:#dcfae6;color:#067647;border:1px solid #abefc6}
+.gmact-b.SELL,.gmact-b.AVOID{background:#fee4e2;color:#b42318;border:1px solid #fecdca}
+.gmact-b.HOLD,.gmact-b.SET_PLAN,.gmact-b.AI{background:#e8f1ff;color:#1849a9;border:1px solid #b2ccff}
+.gmact-b.SKIPPED,.gmact-b.ADJUST{background:#fef0c7;color:#b54708;border:1px solid #fedf89}
+.gmctx{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.gmctx span{font-size:11px;padding:1px 6px;border-radius:5px;background:#eef1f6;color:#344054;white-space:nowrap}
 </style><script src="/static/js/chart.umd.min.js"></script></head><body>
 <header>
   <h1>PSX Smart Advisor &amp; Autopilot <span class="mut small">(mock money only)</span></h1>
@@ -862,6 +877,34 @@ button.sm.on{background:#e8f1ff;border-color:var(--blue);color:#1849a9;font-weig
         <div id="splitGemini"></div>
         <div class="small" id="gmLast" style="margin-top:8px"></div>
         <pre class="js" id="gmSnap" style="display:none;max-height:320px;overflow:auto;margin-top:8px"></pre>
+
+        <div class="gmsec" id="gmLearnBox">
+          <div class="agghead" style="margin-bottom:4px">
+            <h3 style="margin:0">Gemini Self-Learning Memory &amp; Playbook</h3>
+            <span class="small mut">Automatically updated after every closed Gemini trade &amp; fed into every future run</span>
+            <button type="button" class="sm pri" id="btnGmReflect" style="margin-left:auto" title="Ask Gemini AI to audit its closed trades and distill updated DO/AVOID lessons">Reflect &amp; Update Lessons</button>
+          </div>
+          <div class="gmkpis" id="gmKpis"></div>
+          <div id="gmLessons"></div>
+          <div class="wrap" style="margin:6px 0 0"><table id="gmMemTable"></table></div>
+        </div>
+
+        <div class="gmsec" id="gmActBox">
+          <div class="agghead" style="margin-bottom:6px">
+            <h3 style="margin:0">Gemini Activity &amp; Decision Journal</h3>
+            <span class="small mut">Exact market circumstances &amp; reasoning behind every BUY, SELL, HOLD, and guardrail skip</span>
+          </div>
+          <div class="tlbar" id="gmActFilter">
+            <button type="button" class="fp on" data-ga="all">All</button>
+            <button type="button" class="fp" data-ga="BUY">Buys</button>
+            <button type="button" class="fp" data-ga="SELL">Sells</button>
+            <button type="button" class="fp" data-ga="HOLD">Holds</button>
+            <button type="button" class="fp" data-ga="SKIPPED">Skipped</button>
+            <span style="flex:1"></span>
+            <button type="button" class="sm" id="btnGmActRef">Refresh log</button>
+          </div>
+          <div class="wrap" style="margin:0"><table id="gmActTable"></table></div>
+        </div>
       </div>
       <div class="panel" id="asadPanel" style="margin-bottom:14px"><h3>Asad invests for me <span class="mut small" id="asName"></span></h3>
         <div class="small mut">Give Asad money of his own. He looks at the market's best set-ups, tests a rule on each stock's history and buys the ones where his rule says <b>buy now</b> and has a decent record. He sells the stocks he bought when his rule says <b>sell</b>. Your Max profit and Max loss limits still apply to every stock. Simulated money.</div>
@@ -2279,8 +2322,79 @@ async function loadGemini(){
       +(skips.length?`<div class="small" style="margin-top:3px">${skips.slice(0,6).join(' &middot; ')}</div>`:'');
   }else{$('gmLast').innerHTML='<span class="mut">No Gemini AI run yet.</span>'}
   drawSplit('splitGemini',r.managers);drawSplit('splitAsad',r.managers);drawSplit('splitBuy',r.managers);
+  loadGeminiActivity();
   clearTimeout(S._gmT);if(r.running)S._gmT=setTimeout(loadGemini,3000);
 }
+function gmCtxPills(ctx){
+  if(!ctx||typeof ctx!=='object')return '';
+  const p=[];
+  if(ctx.sector)p.push(ctx.sector);
+  if(ctx.verdict)p.push(ctx.verdict);
+  if(ctx.score!=null)p.push('Score '+fmt(ctx.score,0));
+  if(ctx.alpha!=null)p.push('Alpha '+fmt(ctx.alpha,0));
+  if(ctx.rsi!=null)p.push('RSI '+fmt(ctx.rsi,0));
+  if(ctx.rvol!=null)p.push('RelVol '+fmt(ctx.rvol,1)+'x');
+  if(ctx.nccpl_5d_inst_m!=null)p.push('NCCPL '+(ctx.nccpl_5d_inst_m>=0?'+':'')+fmt(ctx.nccpl_5d_inst_m,1)+'M');
+  if(ctx.fut_signal&&ctx.fut_signal!=='neutral')p.push('FUT '+ctx.fut_signal);
+  if(ctx.net_edge_pct!=null)p.push('Edge +'+(fmt(ctx.net_edge_pct,1))+'%');
+  if(ctx.pl_pct!=null)p.push('P/L '+(ctx.pl_pct>=0?'+':'')+fmt(ctx.pl_pct,1)+'%');
+  if(ctx.hold_days!=null)p.push('Held '+ctx.hold_days+'d');
+  if(ctx.archetype)p.push(ctx.archetype);
+  return p.length?`<div class="gmctx">${p.map(x=>`<span>${esc(x)}</span>`).join('')}</div>`:'';
+}
+function renderGeminiMemory(m){
+  if(!m)return;
+  const k=m.kpis||{};
+  const net=k.net_pkr??0;
+  $('gmKpis').innerHTML=`
+    <div class="gmkpi"><div class="l">Gemini Net P&amp;L (After Fees)</div><div class="v ${net>0?'pos':net<0?'neg':''}">${net>0?'+':net<0?'-':''}PKR ${fmt(Math.abs(net),0)}</div><div class="s">${k.trades||0} closed &middot; fees PKR ${fmt(k.total_fees_pkr||0,0)}</div></div>
+    <div class="gmkpi"><div class="l">Gemini Win Rate</div><div class="v">${k.trades?fmt(k.win_rate,1)+'%':'—'}</div><div class="s">${k.trades?`${k.wins}W / ${k.losses}L &middot; avg ${k.avg_net_pct>=0?'+':''}${fmt(k.avg_net_pct,2)}%`:'No closed Gemini trades yet'}</div></div>
+    <div class="gmkpi"><div class="l">Profit Factor</div><div class="v">${esc(k.pf_label||'—')}</div><div class="s">Rolling 30 closed Gemini trades</div></div>
+    <div class="gmkpi"><div class="l">Avg Hold (Win vs Loss)</div><div class="v">${k.trades?`${fmt(k.avg_hold_winners,1)}d vs ${fmt(k.avg_hold_losers,1)}d`:'—'}</div><div class="s">${m.last_reflection?'Reflected '+esc(m.last_reflection.slice(5,16).replace('T',' ')):'Auto-reflects every 3 closes'}</div></div>`;
+  const rules=m.playbook_rules||[],aiL=m.ai_lessons||[];
+  let lh='';
+  if(aiL.length)lh+=aiL.map(x=>`<div class="gmlsn"><span class="gmact-b AI">AI LESSON</span><span>${esc(x)}</span></div>`).join('');
+  if(rules.length)lh+=rules.map(x=>`<div class="gmlsn"><span class="gmact-b ${esc(x.kind)}">${esc(x.kind)}</span><span><b>${esc(x.rule)}</b> <span class="mut small">&middot; ${esc(x.evidence)}</span></span></div>`).join('');
+  if(!lh)lh='<div class="small mut" style="margin:4px 0">Playbook lessons will appear automatically as Gemini closes trades — and are injected into Gemini\'s prompt on every next run so it improves over time.</div>';
+  $('gmLessons').innerHTML=lh;
+  const rows=[...(m.by_confidence||[]).filter(x=>x.trades>0).map(x=>({...x,grp:'Confidence'})),...(m.by_archetype||[]).filter(x=>x.trades>0&&x.key!=='Unknown').map(x=>({...x,grp:'Archetype'})),...(m.by_sector||[]).filter(x=>x.trades>0&&x.key!=='Unknown').slice(0,5).map(x=>({...x,grp:'Sector'}))];
+  $('gmMemTable').innerHTML=rows.length?'<tr><th class="l">Dimension</th><th class="l">Bucket</th><th>Trades</th><th>Win Rate</th><th>Avg Net %</th><th>PF</th><th>Net PKR</th></tr>'+rows.map(x=>`<tr><td class="l mut small">${esc(x.grp)}</td><td class="l"><b>${esc(x.key)}</b></td><td>${x.trades}</td><td>${fmt(x.win_rate,1)}%</td><td>${pl(x.avg_net_pct,2)}%</td><td>${esc(x.pf_label)}</td><td>${pl(x.net_pkr,0)}</td></tr>`).join(''):'';
+}
+async function loadGeminiActivity(){
+  if(!S.pid)return;
+  const flt=S.gmActF||'all';
+  let r;try{r=await api(`/api/gemini/${S.pid}/activity?action=${encodeURIComponent(flt)}&limit=60`)}catch(e){return}
+  renderGeminiMemory(r.memory);
+  const decs=r.decisions||[];
+  if(!decs.length){
+    const runs=r.runs||[];
+    $('gmActTable').innerHTML=runs.length&&flt==='all'
+      ?'<tr><th class="l">Time (PKT)</th><th class="l">Regime &amp; Stance</th><th class="l">Run Summary (Cash / No Trades)</th></tr>'+runs.slice(0,12).map(x=>`<tr><td class="l small">${esc((x.ts||'').slice(0,16).replace('T',' '))} <span class="mut">(${esc(x.slot||'manual')})</span></td><td class="l"><span class="tag con">${esc(x.regime||'-')}</span> <span class="gmact-b HOLD">${esc((x.stance||'neutral').toUpperCase())}</span></td><td class="l small">${esc(x.summary||'No trades placed.')}</td></tr>`).join('')
+      :'<tr><td class="l mut">No matching Gemini AI decisions logged yet. Press <b>Run Gemini AI now</b> or wait for the next scheduled slot.</td></tr>';
+    return;
+  }
+  $('gmActTable').innerHTML='<tr><th class="l">Time &amp; Regime</th><th class="l">Action</th><th class="l">Stock &amp; Details</th><th class="l">Circumstances &amp; Gemini Reasoning</th></tr>'+decs.map(d=>{
+    const det=d.tag==='BUY'?`${fmt(d.shares,0)} sh @ PKR ${fmt(d.price,2)}${d.horizon?' &middot; '+esc(d.horizon):''}${d.target?'<br><span class="small mut">Tgt '+fmt(d.target,2)+' / Stop '+fmt(d.stop,2)+'</span>':''}`
+      :d.tag==='SELL'?`${fmt(d.shares,0)} sh @ PKR ${fmt(d.price,2)}${d.realized!=null?'<br>'+pl(d.realized,0)+' PKR':''}`
+      :d.tag==='SKIPPED'?`<span class="small neg">${esc(d.skip_reason||'blocked by guardrail')}</span>`
+      :`<span class="small mut">Holding${d.horizon?' ('+esc(d.horizon)+')':''}</span>`;
+    return `<tr>
+      <td class="l small" style="white-space:nowrap">${esc((d.ts||'').slice(5,16).replace('T',' '))}<div class="mut">${esc(d.regime||'')} &middot; ${esc((d.stance||'').toUpperCase())}</div></td>
+      <td class="l"><span class="gmact-b ${esc(d.tag)}">${esc(d.tag)}</span>${d.confidence!=null?`<div class="small mut" style="margin-top:2px">Conf <b>${d.confidence}%</b></div>`:''}</td>
+      <td class="l"><b>${esc(d.symbol)}</b><div class="small">${det}</div></td>
+      <td class="l" style="white-space:normal">${d.reason?`<div>${esc(d.reason)}</div>`:''}${gmCtxPills(d.circumstances)}</td>
+    </tr>`;
+  }).join('');
+}
+document.querySelectorAll('#gmActFilter .fp').forEach(b=>b.onclick=()=>{document.querySelectorAll('#gmActFilter .fp').forEach(x=>x.classList.remove('on'));b.classList.add('on');S.gmActF=b.dataset.ga;loadGeminiActivity()});
+$('btnGmActRef').onclick=()=>loadGeminiActivity();
+$('btnGmReflect').onclick=async()=>{
+  if(!S.pid)return toast('Create a profile first',true);
+  $('btnGmReflect').disabled=true;
+  const r=await act(()=>api(`/api/gemini/${S.pid}/reflect`,{}),'Gemini AI self-reflection lessons updated');
+  $('btnGmReflect').disabled=false;
+  if(r){renderGeminiMemory(r.memory);loadGeminiActivity()}
+};
 $('btnGmSave').onclick=async()=>{
   if(!S.pid)return toast('Create a profile first',true);
   const body={api_key:$('gmKey').value,model:$('gmModel').value,schedule:$('gmSched').value,on:$('gmOn').checked,budget:+$('gmBudget').value||0,max_positions:+$('gmMax').value||5,min_confidence:+$('gmConf').value||65,min_turnover:+$('gmTurn').value||0};

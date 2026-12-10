@@ -240,6 +240,124 @@ class TestGeminiTrader(Base):
         self.assertIn("gemini-3.5-flash-lite", urls_called[1])
         self.assertEqual(db.get_setting("gemini_model"), "gemini-3.5-flash-lite")
 
+    # 8. Activity journal records BUY / SELL / HOLD / SKIPPED with full circumstances & filters
+    def test_activity_journal_records_circumstances_and_filters(self):
+        gemini_trader.set_cfg(self.pid, {"on": True, "budget": 400_000, "min_turnover": 15_000_000, "min_confidence": 70, "max_per_sector": 1})
+        snap = gemini_trader.build_snapshot(self.pid)
+        gemini_trader.apply_decisions(self.pid, {
+            "market_stance": "bullish",
+            "summary": "Buying DEM01, skipping DEM04 due to thin turnover",
+            "decisions": [
+                {"action": "BUY", "symbol": "DEM01", "allocation_pct": 25, "horizon": "medium", "confidence": 86, "reason": "Strong breakout + liquid KSE-30"},
+                {"action": "BUY", "symbol": "DEM04", "allocation_pct": 20, "horizon": "short", "confidence": 80, "reason": "Speculative sugar pick"},
+            ],
+        }, actor="GEMINI", snapshot=snap, slot="09:30")
+
+        # Second run: HOLD DEM01
+        snap2 = gemini_trader.build_snapshot(self.pid)
+        gemini_trader.apply_decisions(self.pid, {
+            "market_stance": "bullish",
+            "summary": "Holding DEM01 as trend remains intact",
+            "decisions": [{"action": "HOLD", "symbol": "DEM01", "confidence": 84, "reason": "Trend intact above 20-DMA"}],
+        }, actor="GEMINI", snapshot=snap2, slot="10:30")
+
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+
+        all_act = c.get(f"/api/gemini/{self.pid}/activity?action=all").get_json()
+        self.assertEqual(len(all_act["runs"]), 2)
+        tags = [d["tag"] for d in all_act["decisions"]]
+        self.assertIn("BUY", tags)
+        self.assertIn("HOLD", tags)
+        self.assertIn("SKIPPED", tags)
+        buy_entry = next(d for d in all_act["decisions"] if d["tag"] == "BUY")
+        self.assertEqual(buy_entry["symbol"], "DEM01")
+        self.assertEqual(buy_entry["circumstances"]["sector"], "Cement")
+        self.assertIn("net_edge_pct", buy_entry["circumstances"])
+
+        only_hold = c.get(f"/api/gemini/{self.pid}/activity?action=HOLD").get_json()
+        self.assertTrue(all(d["tag"] == "HOLD" for d in only_hold["decisions"]))
+
+        # Verify UI contains both Self-Learning Memory & Activity Journal containers
+        html = c.get("/").get_data(as_text=True)
+        for tok in ('id="gmLearnBox"', 'id="gmActBox"', 'id="btnGmReflect"', 'id="gmActTable"', 'id="gmLessons"', "/activity"):
+            self.assertIn(tok, html)
+
+    # 9. Closed-loop self-learning memory, playbook synthesis, AI reflection, and next-run prompt injection
+    def test_closed_loop_self_learning_playbook_reflection_and_prompt_injection(self):
+        import json as _json
+        gemini_trader.set_cfg(self.pid, {"on": True, "budget": 500_000, "min_turnover": 15_000_000, "min_confidence": 65, "max_per_sector": 2})
+        db.set_setting("cooldown_days", 0)
+        db.set_setting("loss_cooldown_days", 0)
+
+        def _cycle(sym, buy_px, sell_px, conf, rsi, reason):
+            self._set_company(sym, price_p=buy_px)
+            with db.tx() as c:
+                c.execute("DELETE FROM cooldowns WHERE profile_id=?", (self.pid,))
+                c.execute("INSERT OR REPLACE INTO signals(symbol,source,ts,verdict,rsi,reliable) VALUES(?,'demo',?,'STRONG BUY',?,1)", (sym, util.iso(), rsi))
+            snap = gemini_trader.build_snapshot(self.pid)
+            gemini_trader.apply_decisions(self.pid, {
+                "market_stance": "bullish", "summary": f"Enter {sym}",
+                "decisions": [{"action": "BUY", "symbol": sym, "allocation_pct": 20, "horizon": "short", "confidence": conf, "reason": reason}],
+            }, actor="GEMINI", snapshot=snap)
+            self._set_company(sym, price_p=sell_px)
+            gemini_trader.apply_decisions(self.pid, {
+                "market_stance": "neutral", "summary": f"Exit {sym}",
+                "decisions": [{"action": "SELL", "symbol": sym, "confidence": 85, "reason": "Close position"}],
+            }, actor="GEMINI")
+
+        # 2 winning Cement trades at high confidence (86%) & healthy RSI (52)
+        _cycle("DEM01", 10_000, 10_800, 86, 52.0, "Cement breakout")
+        _cycle("DEM02", 10_000, 10_700, 85, 54.0, "Cement follow-through")
+        # 2 losing Fertilizer trades at medium confidence (70%) & overbought RSI (68)
+        _cycle("DEM03", 10_000, 9_550, 70, 68.0, "Chased Fertilizer high RSI")
+        _cycle("DEM03", 10_000, 9_600, 72, 67.0, "Chased Fertilizer again")
+
+        mem = gemini_trader.rebuild_memory(self.pid)
+        self.assertEqual(mem["kpis"]["trades"], 4)
+        self.assertEqual(mem["kpis"]["wins"], 2)
+        self.assertEqual(mem["kpis"]["losses"], 2)
+        self.assertEqual(mem["kpis"]["win_rate"], 50.0)
+        rule_texts = " | ".join(r["rule"] for r in mem["playbook_rules"])
+        self.assertIn("Cement", rule_texts)
+        self.assertIn("Fertilizer", rule_texts)
+        self.assertIn("80%", rule_texts)
+        self.assertIn("RSI >= 64", rule_texts)
+
+        # Prompt injection: build_snapshot embeds gemini_memory for the next Gemini run!
+        next_snap = gemini_trader.build_snapshot(self.pid)
+        self.assertIn("gemini_memory", next_snap)
+        self.assertEqual(len(next_snap["gemini_memory"]["recent_outcomes"]), 4)
+        self.assertGreater(len(next_snap["gemini_memory"]["playbook_rules"]), 0)
+
+        # AI self-reflection endpoint (/api/gemini/<pid>/reflect)
+        db.set_setting("gemini_api_key", "AIza-reflect-test")
+        class _Resp:
+            status_code = 200
+            text = ""
+            def json(self):
+                return {"candidates": [{"content": {"parts": [{"text": _json.dumps({
+                    "lessons": ["DO: Require >= 80% confidence on Cement breakouts", "AVOID: Buying stocks with RSI >= 64"],
+                    "summary": "Updated playbook",
+                })}]}}]}
+        orig_post = gemini_trader.requests.post
+        gemini_trader.requests.post = lambda *a, **kw: _Resp()
+        self.addCleanup(setattr, gemini_trader.requests, "post", orig_post)
+
+        app = web.create_app()
+        c = app.test_client()
+        c.post("/login", data={"password": "secret123"})
+        with c.session_transaction() as sess:
+            h = {"X-CSRF": sess["csrf"]}
+        rf = c.post(f"/api/gemini/{self.pid}/reflect", json={}, headers=h)
+        self.assertEqual(rf.status_code, 200, rf.get_json())
+        lessons = rf.get_json()["memory"]["ai_lessons"]
+        self.assertEqual(len(lessons), 2)
+        self.assertIn("RSI >= 64", lessons[1])
+        # Lessons now appear inside next snapshot's gemini_memory!
+        self.assertEqual(gemini_trader.build_snapshot(self.pid)["gemini_memory"]["ai_lessons"], lessons)
+
 
 if __name__ == "__main__":
     unittest.main()

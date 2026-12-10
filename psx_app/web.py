@@ -529,6 +529,19 @@ def create_app():
     def gemini_models():
         return {"models": gemini_trader.list_models(), "current": gemini_trader.model_name()}
 
+    @app.get("/api/gemini/<int:pid>/activity")
+    @api
+    def gemini_activity(pid):
+        flt = request.args.get("action") or "all"
+        lim = max(10, min(int(request.args.get("limit") or 60), 200))
+        return gemini_trader.activity_log(pid, action_filter=flt, limit=lim)
+
+    @app.post("/api/gemini/<int:pid>/reflect")
+    @api
+    def gemini_reflect(pid):
+        trading.get_profile(pid)
+        return {"memory": gemini_trader.reflect(pid)}
+
     # ---------- data problems (the alert box) ----------
     @app.get("/api/alerts")
     @api
